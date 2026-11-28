@@ -370,6 +370,29 @@ Expected for a: `pydyna_template` with `name` (about 2.2 kB each), the script wr
 `OUTPUT.write_text`, the `file_create` result shows "Champion checked the written file" with both
 checks; for d: only the reason, no code.
 
+## Live run after T1.2.2 (Linux, 28 Nov 2026)
+
+Setup: `dfb47ce`, 706 passed on Linux; doctor: plain and tool-call checks OK for the three atlas
+models; `agents.pydyna_code.model_id: atlas/glm-5.3-flash` (start line "Agent models" shown).
+
+* a passed: `pydyna_agent` -> `pydyna_code_agent`; `pydyna_template` with `name` (2229 and 2262
+  chars); `lookup_api`, `search_pydyna_api` without errors; `check_pydyna_script` on the text; one
+  `file_create` (2783 chars: the write result with both checks). The script follows the templates
+  (`OUTPUT.write_text(deck.write())`, `ro=7.85e-9`, mm-t-s) and adds `*NODE` / `*ELEMENT_SHELL` from
+  data frames. Run on serverless (ansys-dyna-core 0.12.1): exit 0, `shell_part.k` with `*TITLE`,
+  control, database, `*MAT_024`, `*SECTION_SHELL` t1-t4 = 1.5, `*PART`, 4 nodes, 1 shell. 12 model
+  calls, 91912 tokens. But the orchestrator added a 100 x 100 mm plate the user did not ask for.
+* b, c passed (`[PyDyna/Code/file_create]`, `/undo`, `[undone by #2]`).
+* d failed: "Save the same script as pandas.py" went to `coder_agent`, not PyDyna. The orchestrator
+  wrote the task itself ("... After creating the file, run the project's test suite"); Coder wrote
+  `pandas.py` with an invented API (`import pydyna as pd`, `pd.Model()`) through the core
+  `file_create` (no path guard there) and asked to run `pytest` (the user said no). `pandas.py` stayed
+  in the folder. The T1.2.2 Code rules were never reached.
+
+Needs `main` (proposed, user OK needed): CR-6 (orchestrator: never write code or content for a
+specialist, never add steps or requirements; a follow-up about a file goes to the agent that wrote
+it) and CR-10 (core write tools refuse a `.py` name that shadows a module, for every agent).
+
 ## Status
 
 T1.2 `bbaa7a0` and T1.2.1 `edfc4d7` pushed 28 Nov 2026 (user decisions); CR-7 merged (`ea9261b`,
