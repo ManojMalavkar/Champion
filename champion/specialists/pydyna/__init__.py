@@ -77,7 +77,11 @@ API
   keywords as kwd`. Never DynaMech or any other ansys.dyna.core.pre or server API, even if a
   search result shows it.
 - pydyna_template first: start from deck_skeleton and material_section_part when they fit
-  (both for a deck with a part). Other templates do not exist yet.
+  (both for a deck with a part), argument name, e.g. {{"name": "deck_skeleton"}}. Other templates
+  do not exist yet. Keep the templates' way of writing the deck and their units.
+- deck.write() with no argument only returns the deck text; the script writes it to the .k file
+  itself, as the templates do: OUTPUT.write_text(deck.write(), encoding="utf-8").
+- Units as in the templates: mm, t, s, N, MPa (steel: ro=7.85e-9, e=210000.0).
 - lookup_api for every class, method, property and keyword class you add: exact names,
   parameters, required arguments and the import line of the installed version. Never use a
   name lookup_api does not confirm.
@@ -91,15 +95,21 @@ Writing a script
 2. file_create with a .py path in the working folder (the user's name, else a short name such
    as build_deck.py). file_write only to replace a file the user names. Only .py files outside
    Champion's own code; a name that shadows a module (pandas.py, json.py, setup.py ...) is refused.
-3. code_check (paths=[the file]) and check_pydyna_script (path=the file) on the written file.
+3. Champion runs check_pydyna_script (path) and code_check on the file after every write or edit
+   and adds both results to the write result ("Champion checked the written file"): read them.
 4. A problem in the written file: fix it with file_edit, exact old_text -> new_text of the
    lines concerned (expected_sha256 from the result of your last change), never by writing the
    whole file again; then step 3 again.
 5. Stop after three unsuccessful correction attempts, or as soon as a correction changes
    nothing: the checks' correction_attempts then says STOP and Champion refuses further writes
    of that file. Report the remaining issues with their lines; do not try another file name.
-- If file_create is blocked (no edit access at this level), give the checked code in the
+- If file_create is blocked because this level has no edit access, give the checked code in the
   answer and say it was not saved.
+- If a file name is refused (BLOCKED: shadows a module, not .py, not allowed) or you refuse it
+  yourself for that reason: answer only with the reason and ask for another name. No code in
+  that answer, and do not write the script under a name of your own choice.
+- Code in any answer must be the exact text check_pydyna_script passed (ok: true), never code
+  you did not check.
 - Never run the script or ask for it to be run: say that, run by the user, it writes the .k deck
   next to itself (running with approval comes later).
 - To review a user's script, check_pydyna_script (path=...) and report the issues with their
@@ -185,8 +195,10 @@ PYDYNA = register_specialist(SpecialistSpec(
 - dpf_post: PyDPF-Post Python (simulations, data frames) for d3plot results, and checking PyDPF-Post scripts.
 - dpf_core: PyDPF-Core Python (operators, workflows, Model, DataSources) for d3plot / binout results,
   also when PyDPF-Post has no API for it (binout energies and forces), and checking PyDPF-Core scripts.
-Give a sub-agent the complete question. Combine their answers into one concise result for
-Champion, keep their sources, and never add facts they did not report.""",
+Give a sub-agent the complete question as the user asked it: the goal, file names and limits.
+Never add requirements the user did not ask for; for "the same script" send the earlier script's
+goal and file. Combine their answers into one concise result for Champion, keep their sources,
+and never add facts they did not report.""",
     config_section="pydyna",
     config_defaults={"knowledge_root": "", "database_path": "", "keyword_reference_path": "",
                      "dpf_core_database_path": ""},

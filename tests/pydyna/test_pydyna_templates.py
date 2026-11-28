@@ -142,7 +142,7 @@ def test_code_sub_agent_writes_with_core_tools_and_cannot_run_anything():
     assert not any(n.startswith("program_") or "write_pydyna" in n for n in names)
     rules = CODE.instructions
     for phrase in ("DynaMech", "check_pydyna_script (code=...) on the complete text before writing",
-                   "code_check (paths=[the file]) and check_pydyna_script (path=the file)",
+                   "Champion runs check_pydyna_script (path) and code_check on the file after every write",
                    "file_edit, exact old_text -> new_text", "three unsuccessful correction attempts",
                    "Never run the script"):
         assert phrase in rules

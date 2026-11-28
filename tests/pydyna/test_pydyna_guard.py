@@ -230,3 +230,74 @@ def test_code_agent_runs_nothing_and_takes_no_programs(setup):
     by_name = {t.name: t for t in CODE.tools}
     for name, original in core.items():  # the Code sub-agent has the guarded copies, never the originals
         assert by_name[name] is not original and by_name[name].params_json_schema == original.params_json_schema
+
+
+# ------------------------------------------------------------------ T1.2.2 (Linux live run, 28 Nov 2026)
+
+def call_tool(config, tool, args: str) -> str:
+    from agents.tool_context import ToolContext
+
+    from champion.core.context import ChampionContext
+
+    context = ChampionContext.from_config(config, level="1.2", audit=AuditLog())
+    tc = ToolContext(context=context, tool_name=tool.name, tool_call_id="t1", tool_arguments=args)
+    return asyncio.run(tool.on_invoke_tool(tc, args))
+
+
+def test_template_name_is_required_and_a_wrong_argument_says_how(setup):
+    """Live: the model sent {"Name": "deck_skeleton"} twice and got the template list, never the code."""
+    from champion.specialists.pydyna.tools import pydyna_template
+
+    config, _ = setup
+    assert pydyna_template.params_json_schema["required"] == ["name"]
+    for wrong in ('{"Name": "deck_skeleton"}', "{}"):
+        out = call_tool(config, pydyna_template, wrong)
+        assert out.startswith("ERROR: pydyna_template takes one argument, name (lowercase): deck_skeleton, "
+                              "material_section_part, or \"\" for the list"), out
+        assert '"templates"' not in out and '"code"' not in out  # neither the list nor template code
+    assert "templates" in json.loads(call_tool(config, pydyna_template, '{"name": ""}'))
+    assert "OUTPUT.write_text(deck.write()" in json.loads(call_tool(config, pydyna_template,
+                                                                    '{"name": "deck_skeleton"}'))["code"]
+
+
+def test_every_write_runs_both_checks_on_the_file_and_counts_the_cycle(setup):
+    """Live: after file_create the model ran only code_check; check_pydyna_script never saw the file."""
+    pytest.importorskip("ansys.dyna.core")  # check_pydyna_script reports ok only with the package
+    config, work = setup
+    inner = [("file_create", {"path": "x.py", "content": "x = (\n"}),
+             ("file_edit", {"path": "x.py", "old_text": "x = (", "new_text": "x = 1", "expected_sha256": sha("x = (\n")})]
+    runtime, _, audit = drive(config, code_turn("Write x.py.", inner), ["Write x.py."])
+    created, edited = outputs_of(runtime, "file_create")[0], outputs_of(runtime, "file_edit")[0]
+    for out in (created, edited):
+        checks = out.split(guard.CHECKED)[1]
+        assert "\ncheck_pydyna_script: " in checks and "\ncode_check: " in checks
+        assert "code_check: code_check:" not in out
+    assert '"ok": false' in created and "\nERROR  " in created  # both checks see the broken first version
+    assert "first version has problems" in created  # the cycle is counted
+    assert '"ok": true' in edited and "\nOK     " in edited and "both checks pass; correction count reset" in edited
+    state = guard.attempts(runtime.context)[str((work / "x.py").resolve())]
+    assert state.cycles == 0 and state.passed == guard.VALIDATORS
+    assert {r["tool"] for r in audit.recent(50)} >= {"file_create", "file_edit", "code_check", "check_pydyna_script"}
+
+
+def test_no_checks_after_a_refused_write_or_a_dry_run(setup):
+    config, work = setup
+    inner = [("file_create", {"path": "pandas.py", "content": "x = 1\n"}),
+             ("file_create", {"path": "y.py", "content": "x = 1\n", "dry_run": True})]
+    runtime, _, _ = drive(config, code_turn("Write scripts.", inner), ["Write scripts."])
+    blocked, dry = outputs_of(runtime, "file_create")
+    assert blocked.startswith("BLOCKED") and guard.CHECKED not in blocked
+    assert guard.CHECKED not in dry and not list(work.iterdir())
+    assert guard.attempts(runtime.context) == {}
+
+
+def test_code_instructions_from_the_live_run():
+    """Live: deck.write() without a file wrote nothing; ro=7850 with MPa; for pandas.py the answer had
+    unchecked code (4 errors); PyDyna added geometry the user never asked for."""
+    rules = CODE.instructions
+    for phrase in ('{"name": "deck_skeleton"}', "deck.write() with no argument only returns the deck text",
+                   "OUTPUT.write_text(deck.write(), encoding=\"utf-8\")", "mm, t, s, N, MPa (steel: ro=7.85e-9",
+                   "answer only with the reason and ask for another name. No code in",
+                   "must be the exact text check_pydyna_script passed (ok: true)"):
+        assert phrase in rules, phrase
+    assert "Never add requirements the user did not ask for" in PYDYNA.instructions

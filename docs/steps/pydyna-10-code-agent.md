@@ -310,8 +310,69 @@ code or file content for a specialist; send the user's goal", so no agent receiv
 orchestrator invented. Open question: the Linux and Coder agents' `file_create` can still write a
 `.py` that shadows a module (`pandas.py`); the path guard is only in the PyDyna Code sub-agent.
 
+## Live run after T1.2.1 and CR-7 (Linux, 28 Nov 2026)
+
+Setup: `track/pydyna` `ea9261b` (T1.2.1 + CR-7 merged), `llm.api: chat`, `atlas/gpt-oss-120b`,
+level 1.2, empty folder. 687 passed on Linux; doctor: Chat Completions OK for the three atlas models.
+
+* Routing worked: `pydyna_agent` -> `pydyna_code_agent`; no `mcp_call` / `RateLimitError`
+  (16 model calls, 114105 tokens). `/changes` showed `[PyDyna/Code/file_create]`, `/undo` removed
+  the file, the folder was empty after `/exit`.
+* `pydyna_template` was called twice with `{"Name": ...}` and returned the template list (1140
+  chars) both times: `name` had a default, so the unknown `Name` was dropped and the list came
+  back. The sub-agent never saw the template code.
+* The script (`shell_part.py`) passed `check_pydyna_script` (0 errors) but wrote nothing:
+  `deck.write()` without a buffer only returns the text (checked: ran it, exit 0, no file).
+  Units were mixed (`ro=7850` with `e=210000` MPa); the templates use `OUTPUT.write_text(deck.write())`
+  and mm, t, s, N, MPa (`ro=7.85e-9`). The checker does not check values or logic.
+* After `file_create` the model ran only `code_check`, not `check_pydyna_script` on the file.
+* "Save the same script as pandas.py": PyDyna sent a new task with geometry the user never asked
+  for; the Code sub-agent refused the name itself (the guard was never reached) and answered with
+  a full script it had not checked: `check_pydyna_script` finds 4 errors (`Deck.add_keyword` does not
+  exist) and 6 unknown fields (`thk`, `nids` ...).
+* `lookup_keyword` / `search_pydyna_api` failed: the Linux config still had the old
+  `pydyna.keyword_reference_path: ./knowledge-base/...` (not the M1 layout). Fixed in the config
+  (`null`): 3686 keywords from `knowledge/pydyna/knowledge-base`. `champion doctor` showed the
+  knowledge as OK, so it did not catch this.
+
+## T1.2.2 (built and committed 28 Nov 2026, user OK)
+
+* `pydyna_template(name)`: `name` is required (`""` gives the list). A wrong or missing argument
+  gets `ERROR: pydyna_template takes one argument, name (lowercase): deck_skeleton,
+  material_section_part, or "" for the list; ...` (own `failure_error_function`: the SDK's own text
+  is only "An error occurred while running the tool.").
+* Guard rule 3 (`guard.py`): after every write or edit that changed the file, the wrapper runs
+  `check_pydyna_script` (path) and `code_check` on it through the validator wrappers (the cycle is
+  counted) and adds both results to the write result ("Champion checked the written file:"). A
+  refused, failed or dry-run write runs no check. `tools.CODE_CHECKS`.
+* Code instructions: the template argument; `deck.write()` returns text, write it as the templates
+  do; the templates' units; step 3 now reads the checks in the write result; a refused file name
+  gets only the reason and a request for another name, no code; code in any answer must be the
+  exact text `check_pydyna_script` passed.
+* PyDyna instructions: send the user's request as asked; never add requirements; for "the same
+  script" send the earlier goal and file.
+
+Tests (`tests/pydyna/test_pydyna_guard.py`, 4 new): template argument error for `{"Name": ...}` and
+`{}`, list for `""`, template code for `deck_skeleton`; both checks after `file_create` and
+`file_edit` (broken first version counted, the fix resets the count; audited); no check after a
+refused write or a dry run; the instruction rules. One phrase of the T1.2 instruction test
+changed with step 3. Mutation checks, each 1 failure: name optional again; no checks after a
+write; write tools without checks; checks after a refused write. Serverless (with
+ansys-dpf-post / -core): 701 passed, 5 skipped, on openai-agents 0.26.0 and 0.24.0 (Linux).
+
+Not in T1.2.2 (needs `main`, proposed as CR-9): `champion doctor` / `kb status` cannot run an
+agent's own checks, so the old-key mismatch stays a tool error. Proposal: an optional
+`KnowledgeSpec.check(config) -> list[str]` that `knowledge_status` reports as FAIL lines; PyDyna
+would declare `check_search_paths` and the keyword files.
+
+Linux check after the push: `git pull`, `pytest -q`, then steps a-e again in an empty folder.
+Expected for a: `pydyna_template` with `name` (about 2.2 kB each), the script writes its deck with
+`OUTPUT.write_text`, the `file_create` result shows "Champion checked the written file" with both
+checks; for d: only the reason, no code.
+
 ## Status
 
-T1.2 `bbaa7a0` pushed 28 Nov 2026 (user decision). Linux tests and templates passed; the live
-level-1.2 chat failed on routing (above). T1.2.1 routing fix built, not committed; then the
-live chat again. CR-5 approved, mandatory before T1.4.
+T1.2 `bbaa7a0` and T1.2.1 `edfc4d7` pushed 28 Nov 2026 (user decisions); CR-7 merged (`ea9261b`,
+pushed); CR-8 merged (`1e7513f`). Live run after CR-7: routing and the session controls
+passed, the script content did not (above). T1.2.2 committed and pushed 28 Nov 2026 (user OK);
+next: the Linux check and the live chat again. CR-5 approved, mandatory before T1.4.

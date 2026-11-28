@@ -393,16 +393,26 @@ async def check_pydyna_script(ctx: RunContextWrapper[ChampionContext], path: str
                              lambda: script_check(ctx.context, installed_catalog(), path, code))
 
 
-@function_tool
-async def pydyna_template(ctx: RunContextWrapper[ChampionContext], name: str | None = None) -> str:
+def template_argument_error(ctx: Any, error: Exception) -> str:
+    """T1.2.2: what the model gets for wrong pydyna_template arguments (the SDK's own text names nothing)."""
+    names = ", ".join(item["name"] for item in tpl.listing())
+    return (f"ERROR: pydyna_template takes one argument, name (lowercase): {names}, or \"\" for the list; "
+            f"for example {{\"name\": \"deck_skeleton\"}}")
+
+
+@function_tool(failure_error_function=template_argument_error)
+async def pydyna_template(ctx: RunContextWrapper[ChampionContext], name: str) -> str:
     """Checked PyDyna (ansys-dyna-core) starter script, built only with the offline Deck and keywords
-    API (no server, no DynaMech). Without name: the list of templates. With name: the script text,
-    which writes a .k deck next to itself when the user runs it. Start from a template when one fits.
+    API (no server, no DynaMech). name "" gives the list of templates; a template name gives the
+    script text, which writes a .k deck next to itself when the user runs it. Start from a template
+    when one fits.
 
     Args:
         name: deck_skeleton (control and output keywords) or material_section_part
-            (*MAT_024, *SECTION_SHELL, *PART). Empty for the list.
+            (*MAT_024, *SECTION_SHELL, *PART); "" for the list.
     """
+    # T1.2.2 (Linux, 28 Nov 2026): name is required, so {"Name": ...} is an argument error the
+    # model sees, not a silent list without the template code.
     return await run_guarded(ctx, "pydyna_template", {"name": name}, lambda: template_result(name))
 
 
@@ -510,9 +520,11 @@ search_pydpf_core = _search_tool(
     "lookup_dpf_api. Query: what to do with DPF, for example \"read part energies from a binout with operators\".")
 
 KEYWORD_TOOLS = (lookup_keyword, search_keyword, validate_keyword_params, lookup_api)
-# T1.2: the core write tools and both validators through guard.py (Code sub-agent only)
-CODE_TOOLS = (pydyna_template, lookup_api, search_pydyna_api, lookup_keyword, guard.validator_tool(check_pydyna_script),
-              guard.write_tool(file_create), guard.write_tool(file_edit), guard.write_tool(file_write),
-              guard.validator_tool(code_check))
+# T1.2: the core write tools and both validators through guard.py (Code sub-agent only);
+# T1.2.2: every write that changes a file runs both validators on it (guard rule 3)
+CODE_CHECKS = (guard.validator_tool(check_pydyna_script), guard.validator_tool(code_check))
+CODE_TOOLS = (pydyna_template, lookup_api, search_pydyna_api, lookup_keyword, CODE_CHECKS[0],
+              *(guard.write_tool(tool, CODE_CHECKS) for tool in (file_create, file_edit, file_write)),
+              CODE_CHECKS[1])
 DPF_POST_TOOLS = (search_pydpf_post, lookup_dpf_api, find_dpf_operators, check_dpf_script)
 DPF_CORE_TOOLS = (search_pydpf_core, lookup_dpf_api, find_dpf_operators, check_dpf_script)

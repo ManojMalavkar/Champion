@@ -24,6 +24,12 @@ path policy, approval, ``/changes``, ``/undo``, audit. The wrappers add two rule
    checks of code text are not counted. A cycle in which both validators pass resets the count.
    The validator result says where the count stands (``correction_attempts``).
 
+3. Checks after a write (T1.2.2; Linux live run, 28 Nov 2026: the model ran only ``code_check`` on the
+   saved file). After every write or edit that changed the file, the wrapper itself runs
+   ``check_pydyna_script`` (``path``) and ``code_check`` (``paths``) on it, through the same
+   validator wrappers (so the cycle is counted), and adds both results to the write result. A
+   refused, failed or dry-run write changes nothing and runs no check.
+
 Limits: a different file name starts its own count; the count lives in the session's
 ``ChampionContext`` (a new chat starts at zero).
 """
@@ -164,8 +170,31 @@ def _arguments(raw: str) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
-def write_tool(tool: Any) -> Any:
-    """``tool`` (file_create / file_write / file_edit) with the path rules and the attempt stop."""
+CHECKED = "Champion checked the written file:"
+
+
+def check_arguments(tool_name: str, path: str) -> dict:
+    return {"path": path} if tool_name == "check_pydyna_script" else {"paths": [path]}
+
+
+async def _check_written(ctx: Any, path: str, result: Any, checks: tuple) -> Any:
+    """Rule 3: the results of ``checks`` on the written file, after the write result."""
+    if not checks or not isinstance(result, str):
+        return result
+    parts = [result, "", CHECKED]
+    for check in checks:
+        try:
+            out = await check.on_invoke_tool(ctx, json.dumps(check_arguments(check.name, path)))
+        except Exception as exc:  # a broken check must not hide the write result
+            out = f"ERROR: {type(exc).__name__}"
+        out = str(out)
+        parts.append(out if out.startswith(f"{check.name}:") else f"{check.name}: {out}")  # code_check names itself
+    return "\n".join(parts)
+
+
+def write_tool(tool: Any, checks: tuple = ()) -> Any:
+    """``tool`` (file_create / file_write / file_edit) with the path rules, the attempt stop and
+    (rule 3) ``checks``, the validator tools run on the file after every write that changed it."""
     async def invoke(ctx: Any, raw: str) -> Any:
         context, args = ctx.context, _arguments(raw)
         path = args.get("path") if args else None
@@ -183,6 +212,7 @@ def write_tool(tool: Any) -> Any:
         after = _digest(file)
         if after is not None and after != before:  # written (not refused, not a dry run)
             attempts(context).setdefault(str(file), Attempts()).wrote(after)
+            result = await _check_written(ctx, path, result, checks)
         return result
 
     return dataclasses.replace(tool, on_invoke_tool=invoke)
