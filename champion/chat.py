@@ -241,6 +241,10 @@ async def chat_loop(runtime: ChampionRuntime, read_line: Callable[[str], str] = 
                             for name in runtime.context.specialists) or "none yet"
     write(f"Champion {__version__} - model {runtime.config.get('llm.model_id')}, "
           f"access level {runtime.context.level.describe()}, specialists: {specialists}. /help for commands.")
+    agent_models = getattr(runtime, "agent_models", {}) or {}  # CR-8
+    if agent_models:
+        write("Agent models: " + ", ".join(f"{name} {model}" for name, model in agent_models.items())
+              + "; all other agents: " + str(runtime.config.get("llm.model_id")) + ".")
     program_tools = getattr(runtime, "program_tools", [])
     if program_tools:
         write(f"Programs: {', '.join(program_tools)}.")

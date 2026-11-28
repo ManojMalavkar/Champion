@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from agents import Agent, FunctionTool, RunConfig, RunContextWrapper
 from agents.agent import ToolsToFinalOutputResult
@@ -223,20 +223,25 @@ def stop_after_decline(ctx: RunContextWrapper[ChampionContext], results: list) -
     return ToolsToFinalOutputResult(is_final_output=False)
 
 
+# CR-8: the model of one agent (spec, its group or None); None = every agent uses the one model
+Models = Callable[[SpecialistSpec, "SpecialistSpec | None"], Model]
+
+
 def build_specialist_agent(spec: SpecialistSpec, model: Model, config: Config | None = None,
-                           parent: SpecialistSpec | None = None) -> Agent[ChampionContext]:
+                           parent: SpecialistSpec | None = None,
+                           models: Models | None = None) -> Agent[ChampionContext]:
     instructions = spec.instructions.strip()
     if spec.members:
         instructions += GROUP_RULES.format(entries=member_entries(spec.members))
     render = with_current_level(instructions + SPECIALIST_RULES)
     if "run_check" in spec.tool_names:
         render = with_configured_checks(render)
-    members = [build_specialist_tool(member, model, config, parent=spec) for member in spec.members]
+    members = [build_specialist_tool(member, model, config, parent=spec, models=models) for member in spec.members]
     return Agent[ChampionContext](
         name=display_name(spec, parent),
         instructions=render,
         tools=[*spec.tools, *members],
-        model=model,
+        model=models(spec, parent) if models is not None else model,
         tool_use_behavior=stop_after_decline,
     )
 
@@ -289,13 +294,13 @@ def specialist_enabled(spec: SpecialistSpec):
 
 
 def build_specialist_tool(spec: SpecialistSpec, model: Model, config: Config | None,
-                          parent: SpecialistSpec | None = None) -> FunctionTool:
+                          parent: SpecialistSpec | None = None, models: Models | None = None) -> FunctionTool:
     """Turn a spec into the ``<name>_agent`` tool of the orchestrator (or of its group), guarded
     and audited."""
     register(ToolRule(spec.tool_name, "none",
                       f"Specialist agent {display_name(spec, parent)}; its own tools check their rights"))
     max_turns = spec.max_turns or (config.get("orchestration.specialist_max_turns") if config else 20)
-    tool = build_specialist_agent(spec, model, config, parent).as_tool(
+    tool = build_specialist_agent(spec, model, config, parent, models).as_tool(
         tool_name=spec.tool_name,
         tool_description=spec.description.strip(),
         max_turns=max_turns,
@@ -313,12 +318,14 @@ def build_specialist_tool(spec: SpecialistSpec, model: Model, config: Config | N
 
 
 def build_orchestrator(model: Model, specs: Iterable[SpecialistSpec] = (),
-                       config: Config | None = None) -> Agent[ChampionContext]:
+                       config: Config | None = None, models: Models | None = None) -> Agent[ChampionContext]:
+    """The orchestrator always uses ``model`` (llm.model_id); with ``models`` (CR-8) each specialist
+    and sub-agent gets its own."""
     specs = list(specs)
     return Agent[ChampionContext](
         name=ORCHESTRATOR_NAME,
         instructions=with_current_level(orchestrator_instructions(specs)),
-        tools=[session_info, *FILE_TOOLS, *(build_specialist_tool(s, model, config) for s in specs)],
+        tools=[session_info, *FILE_TOOLS, *(build_specialist_tool(s, model, config, models=models) for s in specs)],
         model=model,
         tool_use_behavior=stop_after_decline,
     )

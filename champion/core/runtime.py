@@ -44,7 +44,8 @@ from agents import (Agent, OpenAIChatCompletionsModel, OpenAIResponsesModel, Run
 from agents.models.interface import Model
 from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 
-from champion.core.config import PLACEHOLDER_MODEL, Config, get_openai_api_key, model_api
+from champion.core.config import (PLACEHOLDER_MODEL, Config, agent_model_id, agent_model_ids, get_openai_api_key,
+                                  model_api)
 from champion.core.context import ChampionContext
 from champion.core.hooks import ToolEvent, ToolEventRecorder
 from champion.storage.audit import AuditLog
@@ -65,8 +66,9 @@ def build_client(config: Config, env: Mapping[str, str] | None = None) -> AsyncO
     return AsyncOpenAI(api_key=key, base_url=config.get("llm.base_url"), http_client=http_client)
 
 
-def build_model(config: Config, client: AsyncOpenAI) -> Model:
-    model_id = config.get("llm.model_id")
+def build_model(config: Config, client: AsyncOpenAI, model_id: str | None = None) -> Model:
+    """The model ``model_id`` (CR-8: an agent's own model) or llm.model_id, with the API of llm.api."""
+    model_id = model_id or config.get("llm.model_id")
     if model_id == PLACEHOLDER_MODEL:
         raise RuntimeSetupError("llm.model_id is not set in config.yaml; run 'champion doctor'")
     if model_api(config) == "chat":
@@ -123,6 +125,18 @@ class TurnResult:
     usage: TurnUsage = field(default_factory=TurnUsage)
 
 
+def check_agent_model_names(config: Config) -> None:
+    """CR-8, fail closed: every agents.<name>.model_id must name a registered agent or sub-agent
+    (also a switched-off one), so a typo never leaves an agent on the wrong model unnoticed."""
+    from champion.specialists.registry import registered_specialists
+
+    known = {item.name for spec in registered_specialists() for item in (spec, *spec.members)}
+    unknown = sorted(set(agent_model_ids(config)) - known)
+    if unknown:
+        raise RuntimeSetupError(f"agents.{unknown[0]}.model_id: there is no agent {unknown[0]!r} "
+                                f"(agents: {', '.join(sorted(known))}); fix or remove it in config.yaml")
+
+
 class ChampionRuntime:
     def __init__(self, config: Config, *, model: Model | None = None,
                  env: Mapping[str, str] | None = None,
@@ -137,14 +151,17 @@ class ChampionRuntime:
         self.audit = audit if audit is not None else AuditLog(config.get("storage.audit_db"))
         self.context = ChampionContext.from_config(config, level=level, audit=self.audit, access_file=access_file,
                                                    read=tuple(read), edit=tuple(edit), outside=outside)
-        self.model = model if model is not None else build_model(config, build_client(config, env))
+        client = None if model is not None else build_client(config, env)
+        self.model = model if model is not None else build_model(config, client)
+        self.agent_models: dict[str, str] = {}  # CR-8: agent (tool name) -> its own model, if not llm.model_id
         if agent_factory is not None:
             self.specialists, self.specialist_problems = [], []
             self.agent = agent_factory(self.model)
         else:
             self.specialists, self.specialist_problems = select_specialists(config)
             self._attach_programs(config)
-            self.agent = build_orchestrator(self.model, self.specialists, config)
+            models = self._agent_models(config, client)
+            self.agent = build_orchestrator(self.model, self.specialists, config, models=models)
         self.context.specialists = [spec.tool_name for spec in self.specialists]
         self.context.sub_agents = {spec.tool_name: [m.tool_name for m in spec.members]
                                    for spec in self.specialists if spec.members}
@@ -158,6 +175,31 @@ class ChampionRuntime:
         self.max_turns = config.get("orchestration.max_steps")
         self.total_usage = TurnUsage()
         self.new_session()
+
+    def _agent_models(self, config: Config, client: AsyncOpenAI | None):
+        """CR-8: the model of each specialist and sub-agent (own agents.<name>.model_id, else its group's,
+        else llm.model_id), one model object per model ID on the same client. None when every agent
+        uses llm.model_id, or when a model was given to the runtime (tests: no client to build others)."""
+        check_agent_model_names(config)  # fail closed, also with a given model
+        default = config.get("llm.model_id")
+        for spec in self.specialists:
+            for item, parent in ((spec, None), *((member, spec) for member in spec.members)):
+                model_id = agent_model_id(config, item.name, parent.name if parent else None)
+                if model_id != default:
+                    self.agent_models[item.tool_name] = model_id
+        if not self.agent_models or client is None:
+            self.agent_models = {} if client is None else self.agent_models
+            return None
+        built: dict[str, Model] = {}
+
+        def models(spec, parent) -> Model:
+            model_id = agent_model_id(config, spec.name, parent.name if parent else None)
+            if model_id == default:
+                return self.model
+            if model_id not in built:
+                built[model_id] = build_model(config, client, model_id)
+            return built[model_id]
+        return models
 
     def _attach_programs(self, config: Config) -> None:
         """M2: add the user's trusted programs to their agents; a failure here never stops Champion."""

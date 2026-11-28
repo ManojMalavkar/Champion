@@ -90,8 +90,14 @@ storage:
 agents:
   linux_coder:
     enabled: true
+    # model_id: atlas/glm-5.3-flash  # CR-8: this agent's own model; without it: llm.model_id
   coder:
     enabled: true
+  # A group's model_id is used by its sub-agents unless a sub-agent sets its own, e.g.
+  # pydyna:      {model_id: atlas/qwen3.8-27b}
+  # pydyna_code: {model_id: atlas/glm-5.3-flash}
+  # The orchestrator and memory summaries always use llm.model_id. All models share llm.base_url,
+  # the key and llm.api; an unknown agent name stops Champion at start.
 
 # M1: limits of the core file tools (were pydyna.*; the old names still work with a warning)
 files:
