@@ -123,6 +123,16 @@ def describe(change: dict) -> str:
             f" [{change['agent'] or '-'}/{change['tool']}]{detail}{state}")
 
 
+def changed_files(context: ChampionContext, limit: int = 10) -> list[dict]:
+    """CR-6: the files agents changed in this session, newest last: path, action, the agent that changed
+    it (``PyDyna/Code``), and whether it was undone. Undo rows themselves are left out."""
+    changes = context.audit.session_changes() if context.audit is not None else []
+    rows = [{"number": c["number"], "path": c["new_path"] or c["path"], "action": c["action"],
+             "agent": c["agent"] or "-", "undone": bool(c["undone_by"])}
+            for c in changes if c["action"] != "undone" and c["agent"]]
+    return rows[-limit:]
+
+
 def changes_text(context: ChampionContext) -> str:
     changes = context.audit.session_changes() if context.audit is not None else []
     if not changes:

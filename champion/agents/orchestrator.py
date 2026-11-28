@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from agents import Agent, FunctionTool, RunConfig, RunContextWrapper
@@ -42,6 +43,7 @@ from champion.core.context import ChampionContext
 from champion.core.hooks import SpecialistHooks
 from champion.policy.tool_policy import ToolRule, register
 from champion.specialists.base import SpecialistSpec, all_tool_names, all_tools
+from champion.tools.changes import changed_files
 from champion.tools.filesystem import FILE_TOOLS
 from champion.tools.guard import run_guarded_async
 from champion.tools.session_info import session_info
@@ -99,6 +101,13 @@ How to use specialists:
   or file questions yourself.
 - Give the specialist a complete, self-contained task in `input`: the user's goal,
   paths, file names and what to return. It does not see the conversation.
+- Send the request as the user asked it: their goal, names, values and limits. Never write
+  code, a script or file content for a specialist (it writes and checks its own; pass on code
+  only when the user gave it, exactly), and never add requirements or steps the user did not
+  ask for (sizes, geometry, values, "run the tests").
+- A follow-up about a file changed in this session ("the same script", "save it as", "change
+  it", "undo that and ...") goes to the specialist that changed it, named under "Files changed
+  in this session" below, with the file name; also when the file was undone.
 - Use the specialist's answer to reply to the user; say which specialist did the work.
 - Describe the goal, not values from earlier turns ("set TIMEOUT to 60", not "from 30
   to 60"): files can change between turns (/undo, other programs); the specialist reads them.
@@ -142,7 +151,9 @@ How to use them:
 - Combine their answers into one answer; say which sub-agent did what. Copy diffs, file contents
   and check results exactly as returned.
 - If a sub-agent reports BLOCKED or that the user did not approve, stop and pass that on; do not
-  give the same task to another sub-agent or tool to get around it."""
+  give the same task to another sub-agent or tool to get around it.
+- Pass the task on as you got it: never write code or file content for a sub-agent (pass on code
+  only as given, exactly) and never add requirements or steps."""
 
 
 def member_entries(specs: Iterable[SpecialistSpec]) -> str:
@@ -171,14 +182,34 @@ def orchestrator_instructions(specs: Iterable[SpecialistSpec]) -> str:
     return text
 
 
-def with_current_level(instructions: str):
+def changed_files_block(context: ChampionContext, owners: dict[str, str]) -> str:
+    """CR-6: the orchestrator's list of the files changed in this session and the specialist to send
+    a follow-up to (``owners``: specialist title -> tool name)."""
+    rows = changed_files(context)
+    if not rows:
+        return ""
+    lines = []
+    for row in rows:
+        path = Path(row["path"])
+        if path.is_relative_to(context.working_directory):
+            path = path.relative_to(context.working_directory)
+        owner = owners.get(row["agent"].split("/")[0])
+        lines.append(f"- {path}: {row['action']} by {row['agent']}" + (f" -> {owner}" if owner else "")
+                     + (" (undone)" if row["undone"] else ""))
+    return "\n\nFiles changed in this session (oldest first):\n" + "\n".join(lines)
+
+
+def with_current_level(instructions: str, owners: dict[str, str] | None = None):
     """Instructions with the current access level; M6: plus the memory notes (preferences for every
-    agent; summaries and working memory only for the orchestrator)."""
+    agent; summaries and working memory only for the orchestrator); CR-6: with ``owners`` (only the
+    orchestrator) the files changed in this session and who changed them."""
     def render(ctx: RunContextWrapper[ChampionContext], agent: Agent[ChampionContext]) -> str:
         text = (f"{instructions}\n\nCurrent access level: {ctx.context.level.describe()}. "
                 "This current level supersedes any earlier level mentioned in the conversation. "
                 "Tools enforce the actual policy and may still block an operation. "
                 f"Working folder: {ctx.context.working_directory} (relative paths start here).")
+        if owners is not None:
+            text += changed_files_block(ctx.context, owners)
         memory = getattr(ctx.context, "memory", None)
         if memory is not None:
             text += memory.instruction_blocks(orchestrator=getattr(agent, "name", "") == ORCHESTRATOR_NAME)
@@ -324,7 +355,7 @@ def build_orchestrator(model: Model, specs: Iterable[SpecialistSpec] = (),
     specs = list(specs)
     return Agent[ChampionContext](
         name=ORCHESTRATOR_NAME,
-        instructions=with_current_level(orchestrator_instructions(specs)),
+        instructions=with_current_level(orchestrator_instructions(specs), {s.title: s.tool_name for s in specs}),
         tools=[session_info, *FILE_TOOLS, *(build_specialist_tool(s, model, config, models=models) for s in specs)],
         model=model,
         tool_use_behavior=stop_after_decline,
