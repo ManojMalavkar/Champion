@@ -16,7 +16,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Callable, Mapping
 
-from champion.core.config import PLACEHOLDER_MODEL, Config, get_openai_api_key, model_api
+from champion.core.config import PLACEHOLDER_MODEL, Config, agent_model_ids, get_openai_api_key, model_api
 
 OK, WARN, FAIL = "OK", "WARN", "FAIL"
 API_NAMES = {"chat": "Chat Completions API", "responses": "Responses API"}  # CR-7: llm.api
@@ -73,6 +73,10 @@ def check_config(config: Config) -> list[CheckResult]:
         fallback = config.get("llm.model_ids") or []
         extra = f", fallback: {', '.join(fallback)}" if fallback else ""
         results.append(CheckResult("Model", OK, f"{model}{extra}"))
+    own = agent_model_ids(config)  # CR-8
+    if own:
+        results.append(CheckResult("Agent models", OK, ", ".join(f"{name} {model}" for name, model in own.items())
+                                   + f"; all other agents: {model}"))
     api = model_api(config)  # CR-7
     results.append(CheckResult("Model API", OK, f"{API_NAMES[api]} (llm.api: {config.get('llm.api')})"))
     level = config.get("policy.default_level")
@@ -177,6 +181,69 @@ def check_memory(config: Config) -> CheckResult:
     return CheckResult("Memory", OK, f"on: {', '.join(layers) or 'working memory only'}; {root}")
 
 
+def models_to_check(config: Config) -> list[str]:
+    """llm.model_id, the fallback list and (CR-8) every agent's own model, each once."""
+    return list(dict.fromkeys([
+        config.get("llm.model_id"),
+        *(config.get("llm.model_ids") or []),
+        *agent_model_ids(config).values(),
+    ]))
+
+
+PING_TOOL = {"name": "ping", "description": "Connection test: call it with text 'ok'.",
+             "parameters": {"type": "object", "properties": {"text": {"type": "string"}},
+                            "required": ["text"]}}
+PING_PROMPT = "Call the tool ping with text 'ok'. Do not answer in text."
+
+
+def check_tool_calls(config: Config, env: Mapping[str, str] | None = None) -> list[CheckResult]:
+    """CR-8: can each model call a tool through the API the chat uses? One small request per model
+    with one test tool (the tool is never run). WARN: answered without a tool call, or (Responses
+    API) the call came back as an ``mcp_call`` item (CR-7: use llm.api: chat)."""
+    key, _ = get_openai_api_key(config.root, env, config.get("llm.api_key_env"))
+    if key is None:
+        return [CheckResult("Tool calls", FAIL, "skipped: no key")]
+    chat = model_api(config) == "chat"
+    try:
+        from openai import OpenAI
+
+        http_client = None
+        if not config.get("llm.verify_tls"):  # like curl -k; only with an internal llm.base_url
+            from openai import DefaultHttpxClient
+
+            http_client = DefaultHttpxClient(verify=False)
+        client = OpenAI(api_key=key, base_url=config.get("llm.base_url"), timeout=30, max_retries=0,
+                        http_client=http_client)
+    except Exception as exc:  # report the error type only; messages may echo request details
+        return [CheckResult("Tool calls", FAIL, type(exc).__name__)]
+    results = []
+    for model in models_to_check(config):
+        name = f"Model {model} tools"
+        try:
+            if chat:
+                response = client.chat.completions.create(
+                    model=model, max_tokens=256, messages=[{"role": "user", "content": PING_PROMPT}],
+                    tools=[{"type": "function", "function": PING_TOOL}])
+                kinds = ["function_call" for _ in (response.choices[0].message.tool_calls or [])]
+            else:
+                response = client.responses.create(
+                    model=model, max_output_tokens=256, tools=[{"type": "function", **PING_TOOL}],
+                    input=[{"role": "user", "content": [{"type": "input_text", "text": PING_PROMPT}]}])
+                kinds = [getattr(item, "type", "") for item in (response.output or [])]
+        except Exception as exc:  # report the error type only; messages may echo request details
+            status = getattr(exc, "status_code", None)
+            results.append(CheckResult(name, FAIL, f"{type(exc).__name__}" + (f" (HTTP {status})" if status else "")))
+            continue
+        if "function_call" in kinds:
+            results.append(CheckResult(name, OK, f"tool call returned ({API_NAMES['chat' if chat else 'responses']})"))
+        elif "mcp_call" in kinds:
+            results.append(CheckResult(name, WARN, "the tool call came back as an mcp_call item, which Champion "
+                                                   "cannot use: set llm.api: chat (CR-7)"))
+        else:
+            results.append(CheckResult(name, WARN, "answered without calling the tool"))
+    return results
+
+
 def check_online(config: Config, env: Mapping[str, str] | None = None) -> list[CheckResult]:
     """Check the primary model and configured alternatives with one small request each.
 
@@ -187,10 +254,7 @@ def check_online(config: Config, env: Mapping[str, str] | None = None) -> list[C
     if key is None:
         return [CheckResult("OpenAI connection", FAIL, "skipped: no key")]
 
-    models = list(dict.fromkeys([
-        config.get("llm.model_id"),
-        *(config.get("llm.model_ids") or []),
-    ]))
+    models = models_to_check(config)
     try:
         from openai import OpenAI
 
@@ -245,6 +309,7 @@ def run_checks(config: Config, *, online: bool = False,
             results.append(CheckResult("Doctor", FAIL, f"check crashed: {type(exc).__name__}: {exc}"))
     if online:
         results.extend(check_online(config, env))
+        results.extend(check_tool_calls(config, env))  # CR-8
     return results
 
 

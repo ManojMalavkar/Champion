@@ -606,6 +606,9 @@ def validate(data: dict) -> list[str]:
     for name, agent in data["agents"].items():
         if not isinstance(agent, Mapping) or not isinstance(agent.get("enabled", True), bool):
             errors.append(f"agents.{name} must be a mapping with 'enabled: true/false'")
+        elif "model_id" in agent and not (isinstance(agent["model_id"], str) and agent["model_id"].strip()):
+            # CR-8: an agent's own model; leave the key out to use llm.model_id
+            errors.append(f"agents.{name}.model_id must be a model name (leave it out to use llm.model_id)")
     errors.extend(_validate_memory(data["memory"]))
     return errors
 
@@ -641,6 +644,20 @@ def model_api(config: Config) -> str:
     if api == "auto":
         return "chat" if config.get("llm.provider") == "databricks" else "responses"
     return api
+
+
+def agent_model_ids(config: Config) -> dict[str, str]:
+    """CR-8: agents.<name>.model_id of every agent that sets one (names as in the config)."""
+    agents = config.get("agents") or {}
+    return {name: entry["model_id"].strip() for name, entry in agents.items()
+            if isinstance(entry, Mapping) and isinstance(entry.get("model_id"), str) and entry["model_id"].strip()}
+
+
+def agent_model_id(config: Config, name: str, parent: str | None = None) -> str:
+    """CR-8: the model of agent ``name``: its own agents.<name>.model_id, else its group's
+    (``parent``), else llm.model_id."""
+    own = agent_model_ids(config)
+    return own.get(name) or (own.get(parent) if parent else None) or config.get("llm.model_id")
 
 
 def get_openai_api_key(root: Path | None = None,
