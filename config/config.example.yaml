@@ -104,6 +104,8 @@ files:
   large_file_bytes: 104857600       # 100 MiB: files this size or larger use large-file mode
   max_model_bytes: 8589934592       # 8 GiB: larger files are refused
   model_timeout_seconds: 120        # time limit of one pass over a large file
+  allow_module_names: []            # CR-10: new .py files never shadow a module (pandas.py, json.py ...);
+                                    # names listed here are allowed anyway, for example ["test"]
 
 # M1: knowledge layer. Each agent's root is <section>.knowledge_root in its own section
 # (default knowledge/<agent> in the project folder); see config/examples/.

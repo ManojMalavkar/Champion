@@ -17,6 +17,7 @@ from agents import RunContextWrapper, function_tool
 
 from champion import __version__
 from champion.core.config import agent_model_ids
+from champion.tools.changes import changed_files
 from champion.core.context import ChampionContext
 from champion.policy.tool_policy import ToolRule, register
 from champion.tools.guard import run_guarded
@@ -49,6 +50,7 @@ def describe_session(context: ChampionContext) -> dict:
         "sub_agents": dict(getattr(context, "sub_agents", {}) or {}),  # group -> its sub-agents (M0)
         "model": context.config.get("llm.model_id"),
         "agent_models": agent_model_ids(context.config),  # CR-8: agents with their own model
+        "files_changed": changed_files(context),  # CR-6: which agent changed which file (last 10)
     }
 
 

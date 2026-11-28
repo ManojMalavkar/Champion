@@ -116,6 +116,7 @@ DEFAULTS: dict[str, Any] = {
         "large_file_bytes": 100 * MiB,  # files this size or larger: no whole read, grep skips them
         "max_model_bytes": 8 * GiB,  # larger files are refused (edit, hash)
         "model_timeout_seconds": 120,  # time limit of one pass over a large file
+        "allow_module_names": [],  # CR-10: new .py names allowed although they shadow a module (e.g. "test")
     },
     "knowledge": {  # M1: knowledge layer (champion/knowledge/), roots in <section>.knowledge_root
         "offline": True,  # embedding model from the local cache only (HF_HUB_OFFLINE=1)
@@ -587,6 +588,10 @@ def validate(data: dict) -> list[str]:
     if _is_int(files["large_file_bytes"]) and _is_int(files["max_model_bytes"]) \
             and files["large_file_bytes"] > files["max_model_bytes"]:
         errors.append("files.large_file_bytes cannot be larger than files.max_model_bytes")
+    names = files.get("allow_module_names")
+    if not isinstance(names, list) or not all(isinstance(n, str) and n.isidentifier() for n in names):
+        errors.append("files.allow_module_names must be a list of module names, for example [\"test\"] "
+                      f"(got {names!r})")
     boolean("knowledge.offline")
     boolean("knowledge.verify_hash")
     positive_int("knowledge.max_results", 100)
