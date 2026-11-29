@@ -133,6 +133,24 @@ def changed_files(context: ChampionContext, limit: int = 10) -> list[dict]:
     return rows[-limit:]
 
 
+def changes_note(context: ChampionContext, count_before: int) -> str:
+    """CR-11: the changes made since ``count_before`` (``audit.change_count()``) as one line for a
+    failed specialist's result, so nobody says that nothing was changed; "" when there were none."""
+    if context.audit is None:
+        return ""
+    rows = [c for c in context.audit.session_changes()[count_before:] if c["action"] != "undone"]
+    if not rows:
+        return ""
+    items = []
+    for c in rows:
+        path = Path(c["new_path"] or c["path"])
+        if path.is_relative_to(context.working_directory):
+            path = path.relative_to(context.working_directory)
+        items.append(f"{c['action']} {path} (by {c['agent'] or '-'})")
+    return ("\nChanges made before the failure (they stay; /changes lists them, /undo removes them): "
+            + "; ".join(items) + ". Tell the user about them; never say that nothing was created or changed.")
+
+
 def changes_text(context: ChampionContext) -> str:
     changes = context.audit.session_changes() if context.audit is not None else []
     if not changes:
