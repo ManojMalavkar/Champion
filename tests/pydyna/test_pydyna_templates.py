@@ -225,7 +225,9 @@ def test_script_is_checked_written_checked_again_and_never_run_at_1_2(setup):
                                ("file_create", {"path": "shell_part.py", "content": script}),
                                ("code_check", {"paths": ["shell_part.py"]}),
                                ("check_pydyna_script", {"path": "shell_part.py"})], "Wrote shell_part.py.")
+    outputs = outputs[1:]  # CR-16: "deck" routes to PyDyna directly, no orchestrator call
     runtime, out = drive(config, outputs, [task, "/changes"], level="1.2")
+    assert runtime.route == "pydyna_agent"
     assert (work / "shell_part.py").read_text() == script
     checks = [json.loads(o) for o in outputs_of(runtime, "check_pydyna_script")]
     assert [(c["ok"], c["script"]) for c in checks] == [(True, "<code>"), (True, str(work / "shell_part.py"))]
