@@ -60,6 +60,7 @@ from __future__ import annotations
 import difflib
 import json
 import os
+import re
 import stat
 import threading
 from pathlib import Path
@@ -461,6 +462,23 @@ async def lookup_keyword(ctx: RunContextWrapper[ChampionContext], keyword_name: 
     """
     arguments = {"keyword_name": keyword_name}
     return await run_guarded(ctx, "lookup_keyword", arguments, lambda: lookup(ctx.context.config, keyword_name))
+
+
+FIELDS_WORDS = re.compile(r"(?i)\b(fields?|cards?|units?|parameters?|params)\b")
+# T1.1.3: words of other requests (code, checks, choices, values): those stay with the models
+OTHER_WORDS = re.compile(r"(?i)\b(write|create|build|make|generate|script|code|python|deck|check|validate|verify|"
+                         r"compare|which|recommend|choose|values?|set|change|edit|explain|why|how|difference)\b")
+KEYWORD_NAME = re.compile(r"\*[A-Za-z][A-Za-z0-9_]*[A-Za-z0-9]")
+
+
+def fields_request(message: str) -> dict | None:
+    """T1.1.3 / CR-15 (Linux 29 Nov 2026: Keyword chose lookup_keyword and wrote CSV): a request for the
+    fields, cards, units or parameters of exactly one keyword named with * (and nothing else, see
+    OTHER_WORDS) -> the arguments of keyword_fields, which Champion then runs with no model."""
+    names = {name.upper() for name in KEYWORD_NAME.findall(message or "")}
+    if len(names) != 1 or not FIELDS_WORDS.search(message) or OTHER_WORDS.search(message):
+        return None
+    return {"keyword_name": names.pop()}
 
 
 @function_tool

@@ -78,6 +78,7 @@ def test_the_user_sees_the_table_from_the_code_unchanged_and_as_plain_text(confi
     models = {"pydyna": group, "pydyna_keyword": keyword}
     rt = ChampionRuntime(config, model=top, audit=AuditLog(), agent_factory=lambda model: orch.build_orchestrator(
         model, [PYDYNA], config, models=lambda spec, parent: models.get(spec.name) or FakeModel([text("x")])))
+    rt.agent.champion_direct = ()  # T1.1.3: this test is the model path (CR-15 direct answer off)
     lines, shown = [], []
     assert asyncio.run(answer(rt, question, lines.append, show_answer=shown.append))
     expected = f"{HEADER}\n{pt.fields_table(config, '*MAT_024')}"
@@ -124,3 +125,45 @@ def test_t1121_too_long_leaves_out_meaning_then_is_an_error_never_a_cut_table(tm
     assert len([r for r in short.splitlines() if re.match(r"\| F\d", r)]) == 36
     with pytest.raises(ToolError, match="more than execution.max_output_chars"):
         pt.fields_table(config_with_limit(tmp_path, 500), "*MAT_024")
+
+
+
+@pytest.mark.parametrize("message, keyword", [
+    ("Show the fields of *MAT_024 with their units and source.", "*MAT_024"),
+    ("fields of *mat_024", "*MAT_024"),
+    ("List the cards of *SECTION_SHELL", "*SECTION_SHELL"),
+    ("What are the units of *MAT_PIECEWISE_LINEAR_PLASTICITY?", "*MAT_PIECEWISE_LINEAR_PLASTICITY"),
+    ("*MAT_024 parameters", "*MAT_024"),
+])
+def test_t113_a_fields_request_for_one_keyword_is_a_direct_answer(message, keyword):
+    assert pt.fields_request(message) == {"keyword_name": keyword}
+
+
+@pytest.mark.parametrize("message", [
+    "hello", "Explain *MAT_024.", "Show the fields of *MAT_024 and *SECTION_SHELL.",
+    "Write a PyDyna script shell_part.py that builds a deck with one shell part: steel *MAT_024, 1.5 mm shells.",
+    "Check these *SECTION_SHELL values: T1=1.5", "Which material model for aluminium extrusions? fields please",
+    "Show the fields of MAT_024",  # no * : the models decide
+    "Show *MAT_024 for steel",  # one keyword, no fields word
+    "Write a script that sets the fields of *MAT_024",  # fields word and one keyword, but a script request
+    "Check the parameters of *SECTION_SHELL: T1=1.5", "Which fields of *MAT_024 should I set?",
+])
+def test_t113_other_requests_stay_with_the_models(message):
+    assert pt.fields_request(message) is None
+
+
+def test_t113_the_fields_question_is_answered_with_no_model_call(config):
+    question = "Show the fields of *MAT_024 with their units and source."
+    top = FakeModel([])  # any model call fails
+    rt = ChampionRuntime(config, model=top, audit=AuditLog(), agent_factory=lambda model: orch.build_orchestrator(
+        model, [PYDYNA], config, models=lambda spec, parent: FakeModel([])))
+    lines, shown = [], []
+    assert asyncio.run(answer(rt, question, lines.append, show_answer=shown.append))
+    expected = ("PyDyna/Keyword answered directly with keyword_fields (Champion ran the tool on your message; "
+                f"no model was used):\n{pt.fields_table(config, '*MAT_024')}")
+    assert lines[0] == '          [PyDyna/Keyword] -> keyword_fields({"keyword_name": "*MAT_024"})'
+    assert lines[lines.index("champion>") + 1] == expected and shown == [] and top.calls == []
+    assert "  [0 tokens, 0 model call(s)]" in lines
+    assert [(r["tool"], r["agent"], r["decision"]) for r in rt.audit.recent(5)] == [
+        ("keyword_fields", "PyDyna/Keyword", "allow")]
+    assert KEYWORD.direct_answers[0].tool == "keyword_fields" and check_spec(PYDYNA) == []

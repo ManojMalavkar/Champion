@@ -101,3 +101,23 @@ model-written answer, and Champion rewrote both (with defaults "from my own know
 Tests (2 new): 36 fields with 300-character meanings give 5634 characters, every row present, every
 meaning <= 60 and ending "..."; limit just under the full table drops Meaning (36 rows kept); limit 500 is
 an error. Mutations: no cut 1 failed, no fallback 1, cut table instead of error 1.
+
+## T1.1.3 (29 Nov 2026): a fields question is answered with no model (CR-15)
+
+Linux run (`a3d1bc6`): Keyword (gpt-oss-120b) chose `lookup_keyword` and wrote CSV (6 model calls);
+the rule "call keyword_fields" is not followed reliably and tool_choice is ignored by the server.
+
+* `tools.fields_request(message)`: exactly one keyword named with `*` (any case), one of the words
+  fields / cards / units / parameters, and none of the words of other requests (write, create, build,
+  make, generate, script, code, python, deck, check, validate, verify, compare, which, recommend,
+  choose, value(s), set, change, edit, explain, why, how, difference) -> `{"keyword_name": "*NAME"}`.
+* `KEYWORD.direct_answers = (DirectAnswer(tool="keyword_fields", match=fields_request),)`: Champion runs
+  `keyword_fields` itself; the user sees "PyDyna/Keyword answered directly with keyword_fields (...
+  no model was used):" and the table from `fields_table()`; 0 model calls. An unknown keyword
+  (ToolError) goes to the models as before.
+
+Tests (in `test_pydyna_keyword_fields.py`): 5 messages that match, 11 that do not (each rule has one
+that only it rejects); end to end with the real PyDyna specs: no model call, tool line, header + table,
+"0 model call(s)", audit row PyDyna/Keyword. The T1.1.2 model-path test now switches direct answers off.
+Mutations: no direct answer 1 failed, other words ignored 1, several keywords 1, no fields word needed 1.
+Serverless track 805 passed, 5 skipped. Linux check pending.

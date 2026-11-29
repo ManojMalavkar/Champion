@@ -27,8 +27,8 @@ imports register collections but never open or rebuild databases.
 
 from __future__ import annotations
 
-from champion.specialists.base import SpecialistSpec
-from champion.specialists.pydyna.tools import CODE_TOOLS, DPF_CORE_TOOLS, DPF_POST_TOOLS, KEYWORD_TOOLS
+from champion.specialists.base import DirectAnswer, SpecialistSpec
+from champion.specialists.pydyna.tools import CODE_TOOLS, DPF_CORE_TOOLS, DPF_POST_TOOLS, KEYWORD_TOOLS, fields_request
 from champion.specialists.registry import register_specialist
 
 SHARED_RULES = """Rules:
@@ -67,6 +67,8 @@ KEYWORD = SpecialistSpec(
 {SHARED_RULES}""",
     tools=KEYWORD_TOOLS,
     stop_at_tools=("keyword_fields",),  # T1.1.2 / CR-13.1: the table is built in code, not by the model
+    # T1.1.3 / CR-15: "fields of *MAT_024" is answered by keyword_fields itself, before any model call
+    direct_answers=(DirectAnswer(tool="keyword_fields", match=fields_request),),
     routing_hints=("which fields does *MAT_024 have", "which material model for aluminium extrusions",
                    "which contact for self contact of a crushing rail", "check these *SECTION_SHELL values"),
 )
