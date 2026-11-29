@@ -29,7 +29,7 @@ attributes of `eval()` / output values). Not run against a binout: no DPF server
 
 `tests/pydyna/test_pydyna_dpf_templates.py` (7); mutations 5, all caught (no SHA check, not offered to
 DPF-Post, no "not available", wrong operator name with a matching SHA, no rule). Serverless track
-[32m[32m[1m838 passed, 5 skipped.
+838 passed, 5 skipped.
 
 ## Still open in T1.3
 
