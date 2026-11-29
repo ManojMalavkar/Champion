@@ -76,6 +76,7 @@ DEFAULTS: dict[str, Any] = {
         "specialist_max_turns": 20,  # nested runs (PyDyna: 20 tool rounds)
         "history_turns": 10,  # earlier conversation turns sent with each request
         "prevent_repeated_action": True,
+        "route_first_call": True,  # CR-14: a message matching a specialist's route_patterns goes to it first
     },
     "policy": {
         "default_level": "1.1",
@@ -514,6 +515,7 @@ def validate(data: dict) -> list[str]:
     positive_int("orchestration.specialist_max_turns", 100)
     positive_int("orchestration.history_turns", 100)
     boolean("orchestration.prevent_repeated_action")
+    boolean("orchestration.route_first_call")
 
     level = data["policy"]["default_level"]
     if level not in ACCESS_LEVELS:

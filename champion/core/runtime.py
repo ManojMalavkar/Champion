@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from agents import (Agent, OpenAIChatCompletionsModel, OpenAIResponsesModel, RunConfig, Runner,
+from agents import (Agent, ModelSettings, OpenAIChatCompletionsModel, OpenAIResponsesModel, RunConfig, Runner,
                     SQLiteSession)
 from agents.models.interface import Model
 from openai import AsyncOpenAI, DefaultAsyncHttpxClient
@@ -237,6 +237,22 @@ class ChampionRuntime:
         return ("[Note from the Champion chat, not typed by the user: since the last answer\n"
                 f"{lines}\nEarlier file contents, values and diffs in this conversation may be out of date.]\n\n")
 
+    def routed_agent(self, text: str) -> Agent:
+        """CR-14: the orchestrator for this turn. When the user's message matches a specialist's
+        route_patterns, its first model call must call that specialist (tool_choice; the SDK resets
+        it after the first tool call). ``self.route`` is the choice, None when the model decides."""
+        from champion.agents.orchestrator import enabled_tool_names, route_choice
+
+        self.route = None
+        routes = getattr(self.agent, "champion_routes", ())
+        if not routes or not self.config.get("orchestration.route_first_call"):
+            return self.agent
+        self.route = route_choice(text, routes, enabled_tool_names(self.agent, self.context))
+        if self.route is None:
+            return self.agent
+        settings = self.agent.model_settings.resolve(ModelSettings(tool_choice=self.route))
+        return self.agent.clone(model_settings=settings, reset_tool_choice=True)
+
     async def ask(self, text: str, on_tool_event: Callable[[ToolEvent], None] | None = None) -> TurnResult:
         self.context.user_request = text  # CR-12: specialists get it word for word (without notes)
         self.context.relay = {}
@@ -253,7 +269,7 @@ class ChampionRuntime:
         status, error = "failed", ""
         try:
             result = await Runner.run(
-                self.agent,
+                self.routed_agent(self.context.user_request),
                 text,
                 context=self.context,
                 max_turns=self.max_turns,
@@ -286,6 +302,10 @@ class ChampionRuntime:
         text = verbatim_reply(self.context, called, changes_before)  # CR-13: None = Champion's synthesis
         if text is None:
             text = str(result.final_output)
+        if not called:  # CR-14: say so when no specialist or tool was used
+            from champion.agents.orchestrator import NO_TOOL_NOTE
+
+            text = f"{text.rstrip()}\n\n{NO_TOOL_NOTE}"
         return TurnResult(text=text, tool_events=recorder.events, usage=usage)
 
     async def _call_summary_model(self, instructions: str, text: str) -> str:

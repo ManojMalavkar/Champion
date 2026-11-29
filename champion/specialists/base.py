@@ -25,6 +25,10 @@ Step M0 (parallel tracks) adds two things, so a track never edits shared files:
   loader when the spec is registered, so the track's settings live in its own
   package (example values in ``config/examples/<section>.yaml``).
 
+CR-14 adds ``route_patterns``: when the user's message matches one, Champion's first model call of
+the turn must call that specialist (Linux 29 Nov 2026: "Show the fields of *MAT_024 ..." was answered
+twice from the model's memory without any tool call).
+
 CR-5 adds ``accepts_program_tools``: ``False`` means M2 never attaches a trusted
 program (``program_<name>``, ``programs_list``, ``program_run``) to this agent, whatever
 a program manifest or a track declares. Only exactly ``True`` accepts (fail closed).
@@ -56,6 +60,9 @@ class SpecialistSpec:
     config_validate: Callable[[Mapping[str, Any]], list[str]] | None = field(default=None, compare=False)
     config_path_keys: tuple[str, ...] = ()  # keys of the section resolved against the project folder
     accepts_program_tools: bool = True  # CR-5: False = M2 never attaches trusted program tools to this agent
+    # CR-14: regular expressions (re.search on the user's message); a match makes the orchestrator's
+    # first model call of that turn call this specialist. Only on a top-level specialist (a group).
+    route_patterns: tuple[str, ...] = ()
 
     @property
     def tool_name(self) -> str:

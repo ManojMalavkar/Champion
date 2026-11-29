@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -331,6 +332,28 @@ def with_original_task(raw_arguments: str, original: str, label: str) -> str:
     return json.dumps(arguments, ensure_ascii=False)
 
 
+# CR-14 (Linux 29 Nov 2026: "*MAT_024" answered twice from the model's memory, no tool called)
+NO_TOOL_NOTE = "(Champion answered from the model's own knowledge: no specialist or tool was used.)"
+REQUIRED = "required"
+
+
+def route_choice(text: str, routes, enabled) -> str | None:
+    """CR-14: tool_choice for the orchestrator's first model call. The specialist tool whose
+    route_patterns match the user's message (only tools offered at this level); "required" when
+    several match; None when none matches (the model decides)."""
+    names = [name for name, patterns in routes
+             if name in enabled and any(re.search(pattern, text or "") for pattern in patterns)]
+    if not names:
+        return None
+    return names[0] if len(names) == 1 else REQUIRED
+
+
+def enabled_tool_names(agent: Agent, context) -> set[str]:
+    """Names of the agent's tools offered with this context (the access level)."""
+    wrapper = RunContextWrapper(context)
+    return {tool.name for tool in agent.tools if _tool_enabled(tool, wrapper, agent)}
+
+
 SYNTHESIS, VERBATIM = "synthesis", "verbatim"  # CR-13 response_mode of a specialist result
 VERBATIM_HEADER = "{agent} answered (shown exactly as returned; Champion did not rewrite it):"
 WARNING_PREFIXES = ("ERROR:", "BLOCKED:")  # results that need Champion to explain them
@@ -461,10 +484,12 @@ def build_orchestrator(model: Model, specs: Iterable[SpecialistSpec] = (),
     """The orchestrator always uses ``model`` (llm.model_id); with ``models`` (CR-8) each specialist
     and sub-agent gets its own."""
     specs = list(specs)
-    return Agent[ChampionContext](
+    agent = Agent[ChampionContext](
         name=ORCHESTRATOR_NAME,
         instructions=with_current_level(orchestrator_instructions(specs), {s.title: s.tool_name for s in specs}),
         tools=[session_info, *FILE_TOOLS, *(build_specialist_tool(s, model, config, models=models) for s in specs)],
         model=model,
         tool_use_behavior=stop_after_decline,
     )
+    agent.champion_routes = tuple((s.tool_name, s.route_patterns) for s in specs if s.route_patterns)  # CR-14
+    return agent

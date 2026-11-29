@@ -41,6 +41,7 @@ orchestration:
   specialist_max_turns: 20          # turns inside one specialist call
   history_turns: 10                 # earlier conversation turns sent with each request
   prevent_repeated_action: true
+  route_first_call: true            # CR-14: e.g. *MAT_024 or "PyDyna" goes to PyDyna first (false: model decides)
 
 policy:
   default_level: "1.1"              # 1.1, 1.2, 2.1, 2.2 or custom (quote the number)
