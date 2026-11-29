@@ -393,9 +393,32 @@ Needs `main` (proposed, user OK needed): CR-6 (orchestrator: never write code or
 specialist, never add steps or requirements; a follow-up about a file goes to the agent that wrote
 it) and CR-10 (core write tools refuse a `.py` name that shadows a module, for every agent).
 
+## Live runs after CR-6 + CR-10 and CR-11 (Linux, 28-29 Nov 2026)
+
+After CR-6 + CR-10 (`764bc5e`, 726 passed): the orchestrator sent the first request without added
+values; PyDyna/Code wrote `shell_part.py` with both checks; then the PyDyna group failed with
+`ModelBehaviorError` and Champion said the script could not be created (reason in no log or audit
+row) -> CR-11 on `main`. "Save the same script as pandas.py" went to `pydyna_agent`: no code, no file
+(the Code sub-agent refused the name itself, so the CR-10 block was not reached live). The PyDyna
+leader added density, yield stress and a plate for its Code sub-agent.
+
+After CR-11 (`72176f4`, 731 passed, `pydyna_code` on `atlas/glm-5.3-flash`): step a passed. No added
+values by the orchestrator or PyDyna; both templates by `name`, 4 `lookup_api`, `check_pydyna_script`,
+`file_create` with both checks; 9 model calls, 62064 tokens. The script has `*MAT_024`
+(`ro=7.85e-9`, `e=210000`, `sigy=355` from the template), `*SECTION_SHELL` t1-t4 = 1.5 and `*PART`
+(no mesh: not asked for). Run on serverless (ansys-dyna-core 0.12.1): exit 0, `shell_part.k` with
+`*KEYWORD`, `*TITLE`, `*MAT_024`, `*SECTION_SHELL`, `*PART`, `*END`. The answer was correct. No failure,
+so CR-11 was not exercised live (its tests cover it); the only PyDyna error row in the audit is the
+one before CR-11 (type only).
+
 ## Status
 
-T1.2 `bbaa7a0` and T1.2.1 `edfc4d7` pushed 28 Nov 2026 (user decisions); CR-7 merged (`ea9261b`,
-pushed); CR-8 merged (`1e7513f`). Live run after CR-7: routing and the session controls
-passed, the script content did not (above). T1.2.2 committed and pushed 28 Nov 2026 (user OK);
-next: the Linux check and the live chat again. CR-5 approved, mandatory before T1.4.
+T1.2 closed 29 Nov 2026 (user OK). T1.2 `bbaa7a0`, T1.2.1 `edfc4d7`, T1.2.2 `dfb47ce` pushed; core
+fixes from the live runs on `main`: CR-7 `e84ccc1`, CR-8 `24823b2`, CR-6 + CR-10 `dd51270`, CR-11
+`67e0c00`, all merged into the track (`72176f4`). Known open:
+
+* intermittent `ModelBehaviorError` in the PyDyna group (1 of 3 runs, reason not seen yet); with
+  CR-11 the answer and the audit row show it next time -> T1.2.3 if it comes back;
+* the PyDyna leader sometimes adds values for its Code sub-agent (instructions alone did not stop it
+  every time); T1.2.3 candidate: give the Code sub-agent the task PyDyna received, unchanged;
+* CR-9 (doctor runs agents' knowledge checks) proposed; CR-5 approved, mandatory before T1.4.
