@@ -100,7 +100,8 @@ How to use specialists:
 - Send a work request in a specialist's area to that specialist; do simple session
   or file questions yourself.
 - Give the specialist a complete, self-contained task in `input`: the user's goal,
-  paths, file names and what to return. It does not see the conversation.
+  paths, file names and what to return. It does not see the conversation; Champion adds the
+  user's message word for word below your task.
 - Send the request as the user asked it: their goal, names, values and limits. Never write
   code, a script or file content for a specialist (it writes and checks its own; pass on code
   only when the user gave it, exactly), and never add requirements or steps the user did not
@@ -111,8 +112,10 @@ How to use specialists:
 - Use the specialist's answer to reply to the user; say which specialist did the work.
 - Describe the goal, not values from earlier turns ("set TIMEOUT to 60", not "from 30
   to 60"): files can change between turns (/undo, other programs); the specialist reads them.
-- Copy diffs, file contents and check results exactly as the specialist returned them.
-  Never write a diff, a file's content or a reason yourself from memory or from earlier turns.
+- Copy diffs, file contents, check results, tables, values, units and sources exactly as the
+  specialist returned them. Never write a diff, a file's content, a reason, a unit or a source
+  yourself from memory or from earlier turns. A result marked "passed on unchanged" is a
+  sub-agent's own answer: keep its tables, units and sources as they are.
 - If a result says the user did not approve, say that nothing was changed because the user
   declined. Do not ask the user to type yes: approval is only given at the Approve? prompt,
   which appears again if the user asks for the change again. Do not call a specialist again
@@ -149,7 +152,9 @@ You lead a group of sub-agents. Each one is a tool; it works on its own and retu
 {entries}
 How to use them:
 - Send each part of the task to the sub-agent for that area, with a complete, self-contained
-  task in `input` (goal, paths, file names, what to return). Sub-agents do not see the conversation.
+  task in `input` (goal, paths, file names, what to return). Sub-agents do not see the conversation;
+  Champion adds the task you received below it, word for word. When you call only one sub-agent,
+  Champion passes its answer on unchanged.
 - Combine their answers into one answer; say which sub-agent did what. Copy diffs, file contents
   and check results exactly as returned.
 - If a sub-agent reports BLOCKED or that the user did not approve, stop and pass that on; do not
@@ -309,6 +314,31 @@ def specialist_failure(spec: SpecialistSpec, max_turns: int, parent: SpecialistS
 
 FAILURE_DETAIL_CHARS = 300
 FAILED_PREFIX = "ERROR: specialist "
+VERBATIM_CHARS = 4000  # CR-12: at most this much of the original request is added
+UNCHANGED_NOTE = "[{name}'s answer, passed on unchanged by {group}]"
+
+
+def with_original_task(raw_arguments: str, original: str, label: str) -> str:
+    """CR-12: the ``input`` with the original request added word for word (Linux runs 28-29 Nov 2026:
+    the orchestrator and PyDyna added plate sizes and "e.g. LS-DYNA manual" to the task).
+    Unchanged when there is no original, it equals the task, or the arguments have no text ``input``."""
+    arguments = _arguments(raw_arguments)
+    task, original = arguments.get("input"), (original or "").strip()
+    if not isinstance(task, str) or not original or original == task.strip():
+        return raw_arguments
+    arguments["input"] = (f"{task}\n\n{label}, word for word (the task above is a summary of it; where they "
+                          f"differ, follow these words and add nothing):\n\"\"\"\n{original[:VERBATIM_CHARS]}\n\"\"\"")
+    return json.dumps(arguments, ensure_ascii=False)
+
+
+def single_answer(group: SpecialistSpec, entry: dict | None, result: str) -> str:
+    """CR-12: a group that called exactly one sub-agent returns that answer unchanged (Linux run
+    29 Nov 2026: PyDyna rewrote the Keyword table with "LS-Dyna Manual" and units from memory)."""
+    if (group.tools or not entry or len(entry["answers"]) != 1 or not isinstance(result, str)
+            or result.startswith(FAILED_PREFIX) or result == DECLINED_ANSWER):
+        return result
+    name, answer = entry["answers"][0]
+    return f"{answer}\n\n{UNCHANGED_NOTE.format(name=name, group=group.title)}"
 
 
 def failure_detail(error: Exception) -> str:
@@ -362,13 +392,26 @@ def build_specialist_tool(spec: SpecialistSpec, model: Model, config: Config | N
     invoke_specialist = tool.on_invoke_tool
 
     async def on_invoke_tool(ctx, raw_arguments: str) -> str:
-        audit = ctx.context.audit
+        context = ctx.context
+        audit = context.audit
         count_before = audit.change_count() if audit is not None else 0
+        relay = context.relay
+        if parent is None:  # CR-12: the user's words; a sub-agent gets the task its group received
+            sent = with_original_task(raw_arguments, context.user_request, "The user's request")
+        else:
+            sent = with_original_task(raw_arguments, (relay.get(parent.tool_name) or {}).get("task", ""),
+                                      f"The task {parent.title} received from Champion")
+        if spec.members:
+            relay[spec.tool_name] = {"task": _arguments(sent).get("input", ""), "answers": []}
 
         async def run() -> str:
-            result = await invoke_specialist(ctx, raw_arguments)
+            result = await invoke_specialist(ctx, sent)
             if isinstance(result, str) and result.startswith(FAILED_PREFIX):  # CR-11
-                result += changes_note(ctx.context, count_before)
+                result += changes_note(context, count_before)
+            if spec.members:
+                result = single_answer(spec, relay.pop(spec.tool_name, None), result)
+            elif parent is not None and parent.tool_name in relay:
+                relay[parent.tool_name]["answers"].append((display_name(spec, parent), result))
             return result
 
         return await run_guarded_async(ctx, spec.tool_name, _arguments(raw_arguments), run)

@@ -238,6 +238,8 @@ class ChampionRuntime:
                 f"{lines}\nEarlier file contents, values and diffs in this conversation may be out of date.]\n\n")
 
     async def ask(self, text: str, on_tool_event: Callable[[ToolEvent], None] | None = None) -> TurnResult:
+        self.context.user_request = text  # CR-12: specialists get it word for word (without notes)
+        self.context.relay = {}
         text = self.pending_notes() + text
         recorder = ToolEventRecorder(on_tool_event)
         self.context.recorder = recorder  # specialists' nested tool calls report here
