@@ -101,9 +101,9 @@ def test_nothing_is_added_without_a_user_request_or_when_it_is_the_same():
 def test_a_failed_or_declined_group_keeps_its_result():
     entry = {"task": "t", "answers": [("PyDyna/Keyword", TABLE)]}
     failed = "ERROR: specialist PyDyna failed (ModelBehaviorError). Do not retry"
-    assert orch.single_answer(GROUP, entry, failed) == failed
-    assert orch.single_answer(GROUP, entry, orch.DECLINED_ANSWER) == orch.DECLINED_ANSWER
-    assert orch.single_answer(GROUP, None, "own") == "own"
+    assert orch.single_answer(GROUP, entry, failed) == (failed, None)
+    assert orch.single_answer(GROUP, entry, orch.DECLINED_ANSWER) == (orch.DECLINED_ANSWER, None)
+    assert orch.single_answer(GROUP, None, "own") == ("own", None)
 
 
 def test_ask_records_the_users_words_without_pending_notes(context, monkeypatch):

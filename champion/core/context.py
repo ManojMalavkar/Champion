@@ -59,6 +59,8 @@ class ChampionContext:
     memory: "MemoryHook | None" = None  # M6; None = memory off
     user_request: str = ""  # CR-12: the user's message of the current turn, word for word
     relay: dict[str, Any] = field(default_factory=dict)  # CR-12: group tool -> {"task", "answers"} of its run
+    # CR-13: one entry per top-level specialist call of the turn: tool, agent, response_mode, content
+    turn_results: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def access_level(self) -> str:

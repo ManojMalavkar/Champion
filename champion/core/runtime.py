@@ -240,6 +240,8 @@ class ChampionRuntime:
     async def ask(self, text: str, on_tool_event: Callable[[ToolEvent], None] | None = None) -> TurnResult:
         self.context.user_request = text  # CR-12: specialists get it word for word (without notes)
         self.context.relay = {}
+        self.context.turn_results = []  # CR-13
+        changes_before = self.audit.change_count() if self.audit is not None else 0
         text = self.pending_notes() + text
         recorder = ToolEventRecorder(on_tool_event)
         self.context.recorder = recorder  # specialists' nested tool calls report here
@@ -277,7 +279,14 @@ class ChampionRuntime:
             await memory.summarize_dropped(self._call_summary_model)
             usage.add(self._summary_usage)
         self.total_usage.add(usage)
-        return TurnResult(text=str(result.final_output), tool_events=recorder.events, usage=usage)
+        from champion.agents.orchestrator import verbatim_reply
+
+        called = [getattr(item.raw_item, "name", "") for item in result.new_items
+                  if getattr(item, "type", "") == "tool_call_item"]
+        text = verbatim_reply(self.context, called, changes_before)  # CR-13: None = Champion's synthesis
+        if text is None:
+            text = str(result.final_output)
+        return TurnResult(text=text, tool_events=recorder.events, usage=usage)
 
     async def _call_summary_model(self, instructions: str, text: str) -> str:
         """One model call without tools for an L2 summary (same model, tracing as the main run)."""
