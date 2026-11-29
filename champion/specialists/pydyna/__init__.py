@@ -48,6 +48,8 @@ KEYWORD = SpecialistSpec(
                  "limits), which keyword to use for a material, contact, section, control or output need, "
                  "and checking card parameters. Give it the keyword or the engineering need."),
     instructions=f"""You are PyDyna's Keyword sub-agent. You know LS-DYNA keywords through your tools.
+- A request for the fields, cards or units of one keyword named in it: call keyword_fields once
+  with that keyword. Its result is your whole answer; Champion shows it unchanged (T1.1.2).
 - lookup_keyword before stating any detail of a keyword you know by name (also aliases).
 - search_keyword when the name is not known; use category="material" for material model choice,
   category="contact" for contact algorithm choice (other families: section, control, output, ...).
@@ -64,6 +66,7 @@ KEYWORD = SpecialistSpec(
   example the TITLE option) is marked "(PyDyna API)".
 {SHARED_RULES}""",
     tools=KEYWORD_TOOLS,
+    stop_at_tools=("keyword_fields",),  # T1.1.2 / CR-13.1: the table is built in code, not by the model
     routing_hints=("which fields does *MAT_024 have", "which material model for aluminium extrusions",
                    "which contact for self contact of a crushing rail", "check these *SECTION_SHELL values"),
 )

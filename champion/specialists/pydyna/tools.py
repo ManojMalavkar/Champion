@@ -9,6 +9,7 @@ lookup_dpf_api             DPF-Post, DPF-Core  installed ansys-dpf-post + ansys-
 find_dpf_operators         DPF-Post, DPF-Core  DPF operators of the installed ansys-dpf-core
 check_dpf_script           DPF-Post, DPF-Core  a script (file or text) + installed DPF packages
 lookup_keyword             Keyword, Code       keyword JSONL (records.py, merged)
+keyword_fields             Keyword             keyword JSONL; fixed fields table, Keyword's answer (T1.1.2)
 validate_keyword_params    Keyword             keyword JSONL
 search_keyword             Keyword             ``lsdyna_keywords`` (+ category)
 search_pydyna_api          Code                ``pydyna_api``
@@ -124,6 +125,7 @@ for _rule in (
     ToolRule("check_dpf_script", "none",
              "Check a PyDPF script against the installed ansys-dpf-post / ansys-dpf-core API (nothing is run)"),
     ToolRule("lookup_keyword", "none", "Full record of one LS-DYNA keyword from the PyDyna knowledge base"),
+    ToolRule("keyword_fields", "none", "Fields table of one LS-DYNA keyword, built by Champion from the knowledge base"),
     ToolRule("validate_keyword_params", "none", "Check keyword card parameters against the PyDyna knowledge base"),
     # right none: returns text kept in Champion's code (templates.py); reads no file
     ToolRule("pydyna_template", "none", "Checked PyDyna starter script (offline Deck API) as text"),
@@ -318,6 +320,53 @@ def lookup(config: Config, keyword_name: str) -> str:
     return _json(result)
 
 
+FIELD_COLUMNS = ("Field", "Card", "Type", "Default", "Unit", "Limits", "Required", "Meaning")
+FIELDS_NOTE = (f"Units only from the knowledge base; \"{NO_UNIT}\" means the record has no unit for that field. "
+               "Table built by Champion from the record (no model wrote it).")
+
+
+def _cell(value: Any) -> str:
+    text = "" if value is None else str(value)
+    return " ".join(text.replace("|", "/").split())
+
+
+def _limits(spec: dict) -> str:
+    low, high = spec.get("min"), spec.get("max")
+    if low is not None and high is not None:
+        return f"{low} .. {high}"
+    return f">= {low}" if low is not None else f"<= {high}" if high is not None else ""
+
+
+def fields_table(config: Config, keyword_name: str) -> str:
+    """T1.1.2 (Linux 29 Nov 2026: the Keyword answer came as CSV, without the alias): the fields of one
+    keyword in a fixed plain-text form built here from lookup(): keyword, aliases, category, sources,
+    then one aligned table row per field in the record's order. The Keyword agent stops at this tool
+    (stop_at_tools), so this text is its answer byte for byte."""
+    record = json.loads(lookup(config, keyword_name))
+    params = record.get("parameters") if isinstance(record.get("parameters"), dict) else {}
+    rows = []
+    for field, spec in params.items():
+        spec = spec if isinstance(spec, dict) else {}
+        required = {True: "yes", False: "no"}.get(spec.get("required"), "")
+        rows.append([_cell(field), _cell(spec.get("card")), _cell(spec.get("type")), _cell(spec.get("default")),
+                     _cell(spec.get("unit") or NO_UNIT), _cell(_limits(spec)), required, _cell(spec.get("description"))])
+    widths = [max(len(c), *(len(r[i]) for r in rows)) if rows else len(c) for i, c in enumerate(FIELD_COLUMNS)]
+
+    def line(cells) -> str:
+        return "| " + " | ".join(cell.ljust(width) for cell, width in zip(cells, widths)) + " |"
+
+    aliases = ", ".join(record.get("aliases") or []) or "none in the data"
+    head = [f"Keyword: {record['keyword']}", f"Aliases: {aliases}"]
+    if record.get("found_as_alias"):
+        head.append(f"Asked as: {record['found_as_alias']} (an alias of {record['keyword']})")
+    head += [f"Category: {_cell(record.get('category')) or 'not in the data'}",
+             f"Description: {_cell(record.get('description')) or 'not in the data'}",
+             f"Sources (whole record): {', '.join(record.get('sources') or []) or 'not in the data'}"]
+    table = [line(FIELD_COLUMNS), line(["-" * w for w in widths]), *(line(r) for r in rows)] if rows else [
+        "No fields in the data for this keyword."]
+    return "\n".join([*head, "", *table, "", FIELDS_NOTE]) + "\n"
+
+
 def validate(config: Config, keyword_name: str, parameters: str) -> str:
     try:
         values = json.loads(parameters)
@@ -384,6 +433,19 @@ async def lookup_keyword(ctx: RunContextWrapper[ChampionContext], keyword_name: 
     """
     arguments = {"keyword_name": keyword_name}
     return await run_guarded(ctx, "lookup_keyword", arguments, lambda: lookup(ctx.context.config, keyword_name))
+
+
+@function_tool
+async def keyword_fields(ctx: RunContextWrapper[ChampionContext], keyword_name: str) -> str:
+    """The fields table of one LS-DYNA keyword (keyword, aliases, sources, then field, card, type,
+    default, unit, limits, required, meaning), built by Champion from the knowledge base. Its result
+    is your whole answer: Champion shows it to the user unchanged.
+
+    Args:
+        keyword_name: Exact keyword or alias, with or without *, for example "*MAT_024".
+    """
+    arguments = {"keyword_name": keyword_name}
+    return await run_guarded(ctx, "keyword_fields", arguments, lambda: fields_table(ctx.context.config, keyword_name))
 
 
 @function_tool
@@ -548,7 +610,7 @@ search_pydpf_core = _search_tool(
     "readers) source, docs and examples. Results name the source file and chunk; confirm pins with "
     "lookup_dpf_api. Query: what to do with DPF, for example \"read part energies from a binout with operators\".")
 
-KEYWORD_TOOLS = (lookup_keyword, search_keyword, validate_keyword_params, lookup_api)
+KEYWORD_TOOLS = (keyword_fields, lookup_keyword, search_keyword, validate_keyword_params, lookup_api)
 # T1.2: the core write tools and both validators through guard.py (Code sub-agent only);
 # T1.2.2: every write that changes a file runs both validators on it (guard rule 3)
 CODE_CHECKS = (guard.validator_tool(check_pydyna_script), guard.validator_tool(code_check))

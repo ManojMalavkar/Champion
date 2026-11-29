@@ -57,3 +57,28 @@ official LS-DYNA documentation does not assign a unit", a source per field, alia
 
 Data gap (not in this step): the curated reference has units for only 3 of 30 `*MAT_024` fields
 (`ETAN`, `ES1-ES8` MPa; `TDEL` time; `C` 1/time are missing).
+
+## T1.1.2 (29 Nov 2026): the fields table is built in code
+
+Linux run (`903bb26`, qwen orchestrator): routing and CR-13 worked; the Keyword model answered in CSV
+and without "Aliases: *MAT_PIECEWISE_LINEAR_PLASTICITY"; the terminal joined the lines (-> CR-13.1).
+
+* New tool `keyword_fields(keyword_name)` (policy right none, no approval): `fields_table()` takes the
+  same record as `lookup_keyword` and writes, in this order: `Keyword:`, `Aliases:` ("none in the data"
+  if empty), `Asked as:` (only for an alias), `Category:`, `Description:`, `Sources (whole record):`,
+  then an aligned table Field | Card | Type | Default | Unit | Limits | Required | Meaning in the
+  record's field order (unit "not in the data" when the record has none), then a fixed note.
+* `KEYWORD.stop_at_tools = ("keyword_fields",)` (CR-13.1): the table is Keyword's answer byte for
+  byte; PyDyna passes a single answer on (CR-12) and Champion shows it under the CR-13 header as plain
+  text. Keyword's instructions: a request for the fields, cards or units of one named keyword ->
+  call keyword_fields once.
+
+Tests `tests/pydyna/test_pydyna_keyword_fields.py` (4): lines and rows on the fixture (order, curated
+units, "not in the data", limits, aligned); alias and unknown keyword; stop, policy entry and
+instruction; end to end with the real PyDyna specs: the user's lines are the header plus
+`fields_table()` exactly, the Keyword model is called once, the orchestrator's "REWRITE" never shows.
+Mutations: no stop 2 failed, alias line dropped 1, missing unit as "-" 1, rows not aligned 1,
+instruction gone 1. Serverless track 775 passed, 5 skipped.
+
+Not ensured: that the model calls keyword_fields (and not lookup_keyword) for such a request; the
+fields a record lacks (for example C, P, EPS1-8 in the fixture) are only in lookup_api's cards.
