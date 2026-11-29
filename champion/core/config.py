@@ -77,6 +77,7 @@ DEFAULTS: dict[str, Any] = {
         "history_turns": 10,  # earlier conversation turns sent with each request
         "prevent_repeated_action": True,
         "route_first_call": True,  # CR-14: a message matching a specialist's route_patterns goes to it first
+        "direct_answers": True,  # CR-15: a matching request is answered by its tool, no model call
     },
     "policy": {
         "default_level": "1.1",
@@ -516,6 +517,7 @@ def validate(data: dict) -> list[str]:
     positive_int("orchestration.history_turns", 100)
     boolean("orchestration.prevent_repeated_action")
     boolean("orchestration.route_first_call")
+    boolean("orchestration.direct_answers")
 
     level = data["policy"]["default_level"]
     if level not in ACCESS_LEVELS:

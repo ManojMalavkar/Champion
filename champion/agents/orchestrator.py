@@ -372,6 +372,43 @@ def route_choice(text: str, routes, enabled) -> str | None:
     return names[0] if len(names) == 1 else REQUIRED
 
 
+DIRECT_HEADER = "{agent} answered directly with {tool} (Champion ran the tool on your message; no model was used):"
+# CR-15: results that are not an answer; the last is the SDK's text for an exception in a tool
+DIRECT_FAILED = ("ERROR:", "BLOCKED:", "An error occurred while running the tool")
+
+
+def direct_entries(specs) -> tuple:
+    """CR-15: (top-level specialist tool, agent name, DirectAnswer, tool) for every direct answer."""
+    entries = []
+
+    def walk(spec: SpecialistSpec, parent: SpecialistSpec | None, top: SpecialistSpec) -> None:
+        tools = {getattr(tool, "name", ""): tool for tool in spec.tools}
+        entries.extend((top.tool_name, display_name(spec, parent), direct, tools[direct.tool])
+                       for direct in spec.direct_answers if direct.tool in tools)
+        for member in spec.members:
+            walk(member, spec, top)
+    for spec in specs:
+        walk(spec, None, spec)
+    return tuple(entries)
+
+
+def direct_choice(text: str, entries, enabled: set[str], context):
+    """CR-15: (agent, tool, arguments) when exactly one direct answer of an offered specialist
+    matches the user's message (its tool offered too); None otherwise (the models decide)."""
+    wrapper = RunContextWrapper(context)
+    hits = []
+    for top, agent, direct, tool in entries:
+        if top not in enabled or not _tool_enabled(tool, wrapper, None):
+            continue
+        try:
+            arguments = direct.match(text or "")
+        except Exception:  # noqa: BLE001 - a broken matcher never answers
+            arguments = None
+        if isinstance(arguments, dict):
+            hits.append((agent, tool, arguments))
+    return hits[0] if len(hits) == 1 else None
+
+
 def enabled_tool_names(agent: Agent, context) -> set[str]:
     """Names of the agent's tools offered with this context (the access level)."""
     wrapper = RunContextWrapper(context)
@@ -516,4 +553,5 @@ def build_orchestrator(model: Model, specs: Iterable[SpecialistSpec] = (),
         tool_use_behavior=stop_after_decline,
     )
     agent.champion_routes = tuple((s.tool_name, s.route_patterns) for s in specs if s.route_patterns)  # CR-14
+    agent.champion_direct = direct_entries(specs)  # CR-15
     return agent

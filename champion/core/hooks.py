@@ -63,6 +63,19 @@ class ToolEventRecorder(RunHooks):
             self._on_event(event)
 
 
+    def direct_call(self, agent: str, tool: str, arguments: str) -> None:
+        """CR-15: Champion runs a tool itself (no model): the start line as for any call."""
+        if self._on_event:
+            self._on_event(ToolEvent("start", agent, tool, arguments))
+
+    def direct_result(self, agent: str, tool: str, arguments: str, text: str, seconds: float) -> None:
+        event = ToolEvent("end", agent, tool, arguments,
+                          result_preview=text[:PREVIEW_CHARS], result_chars=len(text), seconds=seconds)
+        self.events.append(event)
+        if self._on_event:
+            self._on_event(event)
+
+
 class SpecialistHooks(RunHooks):
     """Hooks of a specialist's nested run: pass tool calls on to the turn's recorder."""
 
