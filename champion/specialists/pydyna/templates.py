@@ -57,7 +57,8 @@ DECK_SKELETON = Template(
     name="deck_skeleton",
     title="Deck skeleton",
     description=("Empty explicit deck with *TITLE, *CONTROL_TERMINATION, *CONTROL_TIMESTEP, "
-                 "*DATABASE_GLSTAT, *DATABASE_MATSUM and *DATABASE_BINARY_D3PLOT; writes a .k file."),
+                 "*DATABASE_GLSTAT, *DATABASE_MATSUM and *DATABASE_BINARY_D3PLOT; writes a .k file. "
+                 "Only when the user asks for a deck skeleton or a runnable analysis deck."),
     keywords=("*CONTROL_TERMINATION", "*CONTROL_TIMESTEP", "*DATABASE_GLSTAT", "*DATABASE_MATSUM",
               "*DATABASE_BINARY_D3PLOT"),
     code='''"""PyDyna template: deck skeleton (offline ansys-dyna-core keywords/Deck API, no server).

@@ -295,9 +295,31 @@ def test_code_instructions_from_the_live_run():
     """Live: deck.write() without a file wrote nothing; ro=7850 with MPa; for pandas.py the answer had
     unchecked code (4 errors); PyDyna added geometry the user never asked for."""
     rules = CODE.instructions
-    for phrase in ('{"name": "deck_skeleton"}', "deck.write() with no argument only returns the deck text",
+    for phrase in ('{"name": "material_section_part"}', "deck.write() with no argument only returns the deck text",
                    "OUTPUT.write_text(deck.write(), encoding=\"utf-8\")", "mm, t, s, N, MPa (steel: ro=7.85e-9",
                    "answer only with the reason and ask for another name. No code in",
                    "must be the exact text check_pydyna_script passed (ok: true)"):
         assert phrase in rules, phrase
     assert "Never add requirements the user did not ask for" in PYDYNA.instructions
+
+
+def test_code_is_minimal_by_default_and_invents_no_values():
+    """T1.2.3 (Linux, 29 Nov 2026): "a deck with one shell part" got *CONTROL_TERMINATION with
+    0.01 s, *CONTROL_TIMESTEP and GLSTAT/MATSUM/D3PLOT outputs from deck_skeleton."""
+    from champion.specialists.pydyna import templates as tpl
+    from champion.specialists.pydyna import tools as pt
+
+    rules = " ".join(CODE.instructions.split())
+    for phrase in ("Minimal by default: build only what the request names plus what that strictly needs",
+                   '"A deck with one shell part" is the material, the section and the part with matching ids',
+                   "nodes and elements only when the request asks for geometry or a mesh",
+                   "No *CONTROL_TERMINATION, *CONTROL_TIMESTEP or *DATABASE_GLSTAT / MATSUM / BINARY_D3PLOT "
+                   "unless the user asks for a deck skeleton or a runnable analysis deck",
+                   "Never invent values (end time such as 0.01 s",
+                   "deck_skeleton only when the user asks for a deck skeleton or a runnable analysis deck"):
+        assert phrase in rules, phrase
+    assert "start from deck_skeleton" not in rules and "both for a deck with a part" not in rules
+    skeleton = next(t for t in tpl.listing() if t["name"] == "deck_skeleton")
+    assert skeleton["description"].endswith("Only when the user asks for a deck skeleton or a runnable analysis deck.")
+    doc = " ".join((pt.pydyna_template.description or "").split())
+    assert "deck_skeleton only when the user asks for a deck skeleton or a runnable analysis deck" in doc

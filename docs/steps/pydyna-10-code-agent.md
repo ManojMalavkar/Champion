@@ -411,6 +411,36 @@ values by the orchestrator or PyDyna; both templates by `name`, 4 `lookup_api`, 
 so CR-11 was not exercised live (its tests cover it); the only PyDyna error row in the audit is the
 one before CR-11 (type only).
 
+## T1.2.3 (approved 29 Nov 2026; committed 29 Nov 2026, not pushed)
+
+Linux run on `c95c71c`, level 1.2, "... a deck with one shell part: steel *MAT_024, 1.5 mm shells. Do
+not run it.": no `ModelBehaviorError`, file written and both checks run; but `check_pydyna_script` was
+called twice with `{"code": ..., "path": ""}` and refused ("not both"), and the script had
+`*CONTROL_TERMINATION` with `END_TIME = 0.01` s, `*CONTROL_TIMESTEP` and GLSTAT/MATSUM/D3PLOT outputs
+from `deck_skeleton` (the instructions said to start from both templates for a deck with a part).
+
+Change (user decisions):
+
+* Empty path, only where path and code are alternatives (`check_pydyna_script`, `check_dpf_script`):
+  `script_path()` strips whitespace, an empty path is no path; applied before the guard too.
+  `file_create`, `file_write`, `file_edit` still refuse an empty or whitespace path (tested).
+* Minimal by default: the requested material, section and part with matching ids plus what they
+  strictly need; nodes and elements only when the request asks for geometry or a mesh, with the
+  user's values. No `*CONTROL_TERMINATION`, `*CONTROL_TIMESTEP`, `*DATABASE_GLSTAT` / `MATSUM` /
+  `BINARY_D3PLOT` unless the user asks for a deck skeleton or a runnable analysis deck. Never invent
+  values (end time, intervals, sizes); a kept template value (steel ro, e, pr, sigy, etan) is named as
+  the template's value. `deck_skeleton` description and the `pydyna_template` doc say "only on request".
+
+Tests: `test_an_empty_path_is_no_path_for_the_check_tools_only` (`test_pydyna_api_check.py`),
+`test_code_is_minimal_by_default_and_invents_no_values` (`test_pydyna_guard.py`); the old example
+`{"name": "deck_skeleton"}` is now `{"name": "material_section_part"}`. Mutations: no strip 1 failed,
+whitespace kept 1, rule gone 1. Serverless with CR-13: 745 passed, 5 skipped.
+
+Limitation: the minimal rule is an instruction; the model can still add keywords (the checks do not
+refuse a control keyword). Linux check: the same request again - expected only `*MAT_024`,
+`*SECTION_SHELL` (1.5 mm) and `*PART`, template material values named, one `check_pydyna_script`
+call with code before the write.
+
 ## Status
 
 T1.2 closed 29 Nov 2026 (user OK). T1.2 `bbaa7a0`, T1.2.1 `edfc4d7`, T1.2.2 `dfb47ce` pushed; core

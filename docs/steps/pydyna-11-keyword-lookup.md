@@ -49,5 +49,11 @@ alias, "PyDyna codegen schema; curated reference", units only for `RO`, `E`, `SI
 the data", defaults right, no `TITLE`. So T1.1.1 works; the relaying layers rewrote it -> CR-12 on
 `main`. T1.1 stays open until the chat passes.
 
+After CR-12 (`c95c71c`, 740 passed): the user's words reached PyDyna and Keyword unchanged; Keyword
+(one `lookup_keyword` call) answered 2224 chars and PyDyna passed it on unchanged (2282 chars). The
+chat still failed at Champion's own reply: "not in the data" shown as "–" with the false note "the
+official LS-DYNA documentation does not assign a unit", a source per field, alias dropped; units for
+`RO`, `E`, `SIGY` right, no invented MPa. -> CR-13 on `main` (structured verbatim relay).
+
 Data gap (not in this step): the curated reference has units for only 3 of 30 `*MAT_024` fields
 (`ETAN`, `ES1-ES8` MPa; `TDEL` time; `C` 1/time are missing).

@@ -81,9 +81,18 @@ API
 - Only the offline API: `from ansys.dyna.core import Deck` and `from ansys.dyna.core import
   keywords as kwd`. Never DynaMech or any other ansys.dyna.core.pre or server API, even if a
   search result shows it.
-- pydyna_template first: start from deck_skeleton and material_section_part when they fit
-  (both for a deck with a part), argument name, e.g. {{"name": "deck_skeleton"}}. Other templates
-  do not exist yet. Keep the templates' way of writing the deck and their units.
+- Minimal by default: build only what the request names plus what that strictly needs. "A deck
+  with one shell part" is the material, the section and the part with matching ids; nodes and
+  elements only when the request asks for geometry or a mesh, with the user's values (never
+  invent a mesh). No *CONTROL_TERMINATION, *CONTROL_TIMESTEP or *DATABASE_GLSTAT / MATSUM /
+  BINARY_D3PLOT unless the user asks for a deck skeleton or a runnable analysis deck.
+- Never invent values (end time such as 0.01 s, output intervals, sizes). Use the user's values;
+  where a template value is kept (steel ro, e, pr, sigy, etan), say in the answer that it is the
+  template's value.
+- pydyna_template first, argument name, e.g. {{"name": "material_section_part"}}:
+  material_section_part for a material, section and part; deck_skeleton only when the user asks
+  for a deck skeleton or a runnable analysis deck. Other templates do not exist yet. Keep the
+  templates' way of writing the deck and their units.
 - deck.write() with no argument only returns the deck text; the script writes it to the .k file
   itself, as the templates do: OUTPUT.write_text(deck.write(), encoding="utf-8").
 - Units as in the templates: mm, t, s, N, MPa (steel: ro=7.85e-9, e=210000.0).

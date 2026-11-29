@@ -238,8 +238,18 @@ def _read_script(context: ChampionContext, path: str) -> tuple[str, str]:
         raise ToolError(f"{target} is not UTF-8 (byte {exc.start})") from None
 
 
+def script_path(path: str | None) -> str | None:
+    """T1.2.3 (Linux, 29 Nov 2026: {"code": ..., "path": ""} was refused twice): for the check tools,
+    where path and code are alternatives, a path of only whitespace is no path. Only here: tools that
+    need a path (file_create, file_write, file_edit ...) still refuse an empty one."""
+    if isinstance(path, str):
+        return path.strip() or None
+    return path
+
+
 def script_check(context: ChampionContext, catalog, path: str | None = None, code: str | None = None) -> str:
     """JSON result of the API check of one script (PyDyna or DPF catalog), given as a file path or as text."""
+    path = script_path(path)
     if (path is None) == (code is None):
         raise ToolError("give either path (a .py file in the working folder) or code (the script text), not both")
     if code is not None:
@@ -394,6 +404,7 @@ async def check_pydyna_script(ctx: RunContextWrapper[ChampionContext], path: str
         path: A .py file; a relative path starts at the working folder. Give path or code.
         code: The script text, for a script that is not saved yet. Give path or code.
     """
+    path = script_path(path)  # T1.2.3: also for the guard, which checks the path
     arguments = {"path": path} if path is not None else {"code_chars": len(code or "")}
     return await run_guarded(ctx, "check_pydyna_script", arguments,
                              lambda: script_check(ctx.context, installed_catalog(), path, code))
@@ -410,12 +421,13 @@ def template_argument_error(ctx: Any, error: Exception) -> str:
 async def pydyna_template(ctx: RunContextWrapper[ChampionContext], name: str) -> str:
     """Checked PyDyna (ansys-dyna-core) starter script, built only with the offline Deck and keywords
     API (no server, no DynaMech). name "" gives the list of templates; a template name gives the
-    script text, which writes a .k deck next to itself when the user runs it. Start from a template
-    when one fits.
+    script text, which writes a .k deck next to itself when the user runs it. material_section_part
+    for a material, section and part; deck_skeleton only when the user asks for a deck skeleton or
+    a runnable analysis deck.
 
     Args:
-        name: deck_skeleton (control and output keywords) or material_section_part
-            (*MAT_024, *SECTION_SHELL, *PART); "" for the list.
+        name: material_section_part (*MAT_024, *SECTION_SHELL, *PART) or deck_skeleton (control
+            and output keywords, only on request); "" for the list.
     """
     # T1.2.2 (Linux, 28 Nov 2026): name is required, so {"Name": ...} is an argument error the
     # model sees, not a silent list without the template code.
@@ -466,6 +478,7 @@ async def check_dpf_script(ctx: RunContextWrapper[ChampionContext], path: str | 
         path: A .py file; a relative path starts at the working folder. Give path or code.
         code: The script text, for a script that is not saved yet. Give path or code.
     """
+    path = script_path(path)  # T1.2.3: also for the guard, which checks the path
     arguments = {"path": path} if path is not None else {"code_chars": len(code or "")}
     return await run_guarded(ctx, "check_dpf_script", arguments,
                              lambda: script_check(ctx.context, installed_dpf_catalog(), path, code))

@@ -548,6 +548,32 @@ def test_tool_refuses_paths_the_policy_refuses_and_bad_arguments(setup, catalog,
         pt.script_check(context, catalog, path="a.py", code="x")
 
 
+def test_an_empty_path_is_no_path_for_the_check_tools_only(setup, catalog):
+    """T1.2.3 (Linux, 29 Nov 2026): {"code": ..., "path": ""} was refused twice ("not both").
+    Only where path and code are alternatives; file_create, file_write, file_edit still refuse it."""
+    from champion.policy.scope import PolicyDenied
+    from champion.tools.edit import create_file, edit_file, write_file
+
+    context, work = setup
+    for empty in ("", "   ", "\t\n"):
+        assert pt.script_path(empty) is None
+        by_code = json.loads(pt.script_check(context, catalog, path=empty, code=HEAD + "keywords.Mat024(mid=1)\n"))
+        assert by_code["ok"] and by_code["script"] == "<code>"
+        with pytest.raises(ToolError, match="either path"):
+            pt.script_check(context, catalog, path=empty)  # nothing given
+    (work / "build.py").write_text(HEAD + "keywords.Mat024(mid=1)\n")
+    assert json.loads(run(context, catalog, path=" build.py "))["script"] == str(work / "build.py")
+    edit_context = ChampionContext.from_config(context.config, level="1.2", audit=AuditLog())
+    for empty in ("", "   "):
+        with pytest.raises((ToolError, PolicyDenied)):
+            create_file(edit_context, empty, "x = 1\n")
+        with pytest.raises((ToolError, PolicyDenied)):
+            write_file(edit_context, empty, "x = 1\n", expected_sha256=None)
+        with pytest.raises((ToolError, PolicyDenied)):
+            edit_file(edit_context, empty, "a", "b")
+    assert sorted(p.name for p in work.iterdir()) == ["build.py"]  # nothing created
+
+
 # ---------------------------------------------------------------- real installed package
 
 REAL = importlib.util.find_spec("ansys") is not None and importlib.util.find_spec("ansys.dyna.core") is not None
