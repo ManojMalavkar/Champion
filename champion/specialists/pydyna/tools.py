@@ -247,10 +247,20 @@ def script_path(path: str | None) -> str | None:
     return path
 
 
+def script_code(code: str | None) -> str | None:
+    """T1.2.4 (Linux, 29 Nov 2026: {"code": "", "path": "shell_part.py"} was refused three times as
+    "not both"): for the check tools, code of only whitespace is no code, like an empty path."""
+    if isinstance(code, str):
+        return code if code.strip() else None
+    return code
+
+
 def script_check(context: ChampionContext, catalog, path: str | None = None, code: str | None = None) -> str:
     """JSON result of the API check of one script (PyDyna or DPF catalog), given as a file path or as text."""
-    path = script_path(path)
-    if (path is None) == (code is None):
+    path, code = script_path(path), script_code(code)
+    if path is None and code is None:
+        raise ToolError("give path (a .py file in the working folder) or code (the script text): both are empty")
+    if path is not None and code is not None:
         raise ToolError("give either path (a .py file in the working folder) or code (the script text), not both")
     if code is not None:
         if len(code.encode("utf-8")) > MAX_SCRIPT_BYTES:
@@ -404,7 +414,7 @@ async def check_pydyna_script(ctx: RunContextWrapper[ChampionContext], path: str
         path: A .py file; a relative path starts at the working folder. Give path or code.
         code: The script text, for a script that is not saved yet. Give path or code.
     """
-    path = script_path(path)  # T1.2.3: also for the guard, which checks the path
+    path, code = script_path(path), script_code(code)  # T1.2.3/T1.2.4: also for the guard
     arguments = {"path": path} if path is not None else {"code_chars": len(code or "")}
     return await run_guarded(ctx, "check_pydyna_script", arguments,
                              lambda: script_check(ctx.context, installed_catalog(), path, code))
@@ -478,7 +488,7 @@ async def check_dpf_script(ctx: RunContextWrapper[ChampionContext], path: str | 
         path: A .py file; a relative path starts at the working folder. Give path or code.
         code: The script text, for a script that is not saved yet. Give path or code.
     """
-    path = script_path(path)  # T1.2.3: also for the guard, which checks the path
+    path, code = script_path(path), script_code(code)  # T1.2.3/T1.2.4: also for the guard
     arguments = {"path": path} if path is not None else {"code_chars": len(code or "")}
     return await run_guarded(ctx, "check_dpf_script", arguments,
                              lambda: script_check(ctx.context, installed_dpf_catalog(), path, code))

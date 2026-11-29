@@ -326,3 +326,24 @@ def test_code_is_minimal_by_default_and_invents_no_values():
     assert skeleton["description"].endswith("Only when the user asks for a deck skeleton or a runnable analysis deck.")
     doc = " ".join((pt.pydyna_template.description or "").split())
     assert "deck_skeleton only when the user asks for a deck skeleton or a runnable analysis deck" in doc
+
+
+def test_t124_pydyna_routes_keyword_and_script_requests_and_code_builds_only_the_users_asks():
+    """T1.2.4 / CR-14 (Linux 29 Nov 2026): *MAT_024 answered twice from memory; the orchestrator's added
+    *TITLE / *CONTROL_TERMINATION 0.01 s were built; PyDyna called Code again only to show the file."""
+    from champion.agents.orchestrator import route_choice
+    from champion.specialists.registry import check_spec
+
+    assert check_spec(PYDYNA) == []
+    routes = ((PYDYNA.tool_name, PYDYNA.route_patterns),)
+    for message in ("Show the fields of *MAT_024 with their units and source.",
+                    "Write a PyDyna script shell_part.py that builds a deck with one shell part: steel *MAT_024, 1.5 mm shells.",
+                    "a deck with one shell part", "plot energies from d3plot", "LS-DYNA contact for a crash box"):
+        assert route_choice(message, routes, {PYDYNA.tool_name}) == PYDYNA.tool_name, message
+    for message in ("hello", "list the files in the run folder", "which folder am I in"):
+        assert route_choice(message, routes, {PYDYNA.tool_name}) is None, message
+    code = " ".join(CODE.instructions.split())
+    assert "Build only what the user's own request asks for" in code
+    assert "Not added (in Champion's task, not in your request):" in code
+    group = " ".join(PYDYNA.instructions.split())
+    assert "Never call it again only to show, repeat or summarise a file or an answer it already gave" in group

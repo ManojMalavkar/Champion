@@ -86,6 +86,11 @@ API
   elements only when the request asks for geometry or a mesh, with the user's values (never
   invent a mesh). No *CONTROL_TERMINATION, *CONTROL_TIMESTEP or *DATABASE_GLSTAT / MATSUM /
   BINARY_D3PLOT unless the user asks for a deck skeleton or a runnable analysis deck.
+- Build only what the user's own request asks for. It is below your task, word for word ("The
+  user's request"). Keywords, values and settings that are only in the task above it, such as
+  *TITLE, *CONTROL_TERMINATION, an end time or material values, are not the user's: leave them
+  out and list them at the end of the answer under "Not added (in Champion's task, not in your
+  request):" (T1.2.4, Linux 29 Nov 2026).
 - Never invent values (end time such as 0.01 s, output intervals, sizes). Use the user's values;
   where a template value is kept (steel ro, e, pr, sigy, etan), say in the answer that it is the
   template's value.
@@ -212,7 +217,13 @@ PYDYNA = register_specialist(SpecialistSpec(
 Give a sub-agent the complete question as the user asked it: the goal, file names and limits.
 Never add requirements the user did not ask for; for "the same script" send the earlier script's
 goal and file. Combine their answers into one concise result for Champion, keep their sources,
-and never add facts they did not report.""",
+and never add facts they did not report.
+Call a sub-agent once for each part of the task. Never call it again only to show, repeat or
+summarise a file or an answer it already gave (T1.2.4): pass its answer on.""",
+    # CR-14 (Linux 29 Nov 2026: "*MAT_024" answered twice from memory): these go to PyDyna first.
+    route_patterns=(r"\*[A-Z][A-Z0-9_]{2,}",  # an LS-DYNA keyword such as *MAT_024
+                    r"(?i)\b(pydyna|ansys-dyna-core|ls-?dyna|pydpf|d3plot|binout)\b",
+                    r"(?i)\b(keyword )?deck\b"),
     config_section="pydyna",
     config_defaults={"knowledge_root": "", "database_path": "", "keyword_reference_path": "",
                      "dpf_core_database_path": ""},

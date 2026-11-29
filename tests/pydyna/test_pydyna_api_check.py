@@ -542,7 +542,7 @@ def test_tool_refuses_paths_the_policy_refuses_and_bad_arguments(setup, catalog,
     assert "larger than" in run(context, catalog, path="big.py")
     (work / "latin.py").write_bytes(b"# \xe9\n")
     assert "not UTF-8" in run(context, catalog, path="latin.py")
-    with pytest.raises(ToolError, match="either path"):
+    with pytest.raises(ToolError, match="both are empty"):
         pt.script_check(context, catalog)
     with pytest.raises(ToolError, match="either path"):
         pt.script_check(context, catalog, path="a.py", code="x")
@@ -559,7 +559,7 @@ def test_an_empty_path_is_no_path_for_the_check_tools_only(setup, catalog):
         assert pt.script_path(empty) is None
         by_code = json.loads(pt.script_check(context, catalog, path=empty, code=HEAD + "keywords.Mat024(mid=1)\n"))
         assert by_code["ok"] and by_code["script"] == "<code>"
-        with pytest.raises(ToolError, match="either path"):
+        with pytest.raises(ToolError, match="both are empty"):
             pt.script_check(context, catalog, path=empty)  # nothing given
     (work / "build.py").write_text(HEAD + "keywords.Mat024(mid=1)\n")
     assert json.loads(run(context, catalog, path=" build.py "))["script"] == str(work / "build.py")
@@ -637,3 +637,20 @@ def test_real_package_every_runtime_name_of_a_sample_of_keywords_is_in_the_catal
         runtime = {a for a in dir(getattr(keywords, name)()) if not a.startswith("_")}
         assert api["complete"], name
         assert runtime <= set(api["members"]) | set(api["fields"]), (name, runtime - set(api["members"]))
+
+
+def test_empty_code_is_no_code_for_the_check_tools(setup, catalog):
+    """T1.2.4 (Linux, 29 Nov 2026): {"code": "", "path": "shell_part.py"} was refused three times as
+    "not both"; only {"code": null, ...} went through."""
+    context, work = setup
+    (work / "shell_part.py").write_text(HEAD + "keywords.Mat024(mid=1)\n")
+    for empty in ("", "   ", "\n\t"):
+        assert pt.script_code(empty) is None
+        result = json.loads(pt.script_check(context, catalog, path="shell_part.py", code=empty))
+        assert result["script"] == str(work / "shell_part.py")
+        assert json.loads(run(context, catalog, path="shell_part.py", code=empty))["script"] == str(work / "shell_part.py")
+        with pytest.raises(ToolError, match="both are empty"):
+            pt.script_check(context, catalog, path=empty, code=empty)
+    assert pt.script_code("x = 1\n") == "x = 1\n"  # real code is passed on unchanged
+    with pytest.raises(ToolError, match="not both"):
+        pt.script_check(context, catalog, path="shell_part.py", code="x = 1\n")

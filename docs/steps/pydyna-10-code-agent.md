@@ -452,3 +452,25 @@ fixes from the live runs on `main`: CR-7 `e84ccc1`, CR-8 `24823b2`, CR-6 + CR-10
 * the PyDyna leader sometimes adds values for its Code sub-agent (instructions alone did not stop it
   every time); T1.2.3 candidate: give the Code sub-agent the task PyDyna received, unchanged;
 * CR-9 (doctor runs agents' knowledge checks) proposed; CR-5 approved, mandatory before T1.4.
+
+## T1.2.4 (29 Nov 2026, after the Linux run on `a94dbd3`; pushed with CR-14, Linux check pending)
+
+Linux run: "Write a PyDyna script shell_part.py ..." (level 1.2). The orchestrator added *TITLE,
+*CONTROL_TERMINATION 0.01 s and material values to the task and Code built them, although the user's
+words (added by CR-12 below the task) asked for none; PyDyna called Code a second time "Show the content
+of the file shell_part.py" (9 more tool calls, a refused file_create); `check_pydyna_script` refused
+`{"code": "", "path": "shell_part.py"}` three times as "not both" (T1.2.3 only treated an empty path).
+
+* `tools.py`: `script_code()`: code of only whitespace is no code for the check tools. Neither given:
+  "give path ... or code ...: both are empty"; both given: "... not both".
+* Code instructions: build only what the user's own request asks for; keywords and values only in
+  Champion's task are left out and listed under "Not added (in Champion's task, not in your request):".
+* PyDyna instructions: call a sub-agent once per part; never again only to show, repeat or summarise.
+* `PYDYNA.route_patterns` (CR-14): an LS-DYNA keyword (`*MAT_024`), PyDyna / ansys-dyna-core / LS-DYNA /
+  PyDPF / d3plot / binout, "deck".
+
+Tests: `test_empty_code_is_no_code_for_the_check_tools`, `test_t124_pydyna_routes_...` and the two
+"both are empty" assertions. Mutations: empty code kept 1 failed; routes removed 1; Code rule gone 1;
+the tool wrapper not normalising survives (only the audit's `code_chars` differs; `script_check`
+normalises). Serverless with CR-14: 766 passed, 5 skipped. Not ensured in code: that the model follows
+the two instruction rules.
