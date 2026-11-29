@@ -4,7 +4,9 @@ At chat start ``attach_program_tools`` reads every declared program, keeps the
 trusted ones and adds them to the agent named in their entry (a group or one of its
 sub-agents). Programs that are untrusted, changed, missing, invalid or for an agent
 that is not offered are reported like specialist problems (shown at start), never
-added.
+added. CR-5: an agent whose spec says ``accepts_program_tools=False`` (anything but
+exactly ``True``) never gets a program tool; the program is reported as not offered at
+chat start, by ``champion programs list|check`` and by ``champion doctor``.
 
 One agent with up to ``programs.max_direct_tools`` programs gets one tool each,
 ``program_<name>``, whose arguments are the program's parameters. With more, it gets
@@ -38,6 +40,20 @@ from champion.tools.changes import agent_name
 from champion.tools.guard import ToolError, run_guarded
 
 LIST_TOOL, RUN_TOOL = "programs_list", "program_run"
+NO_PROGRAMS = "takes no program tools (accepts_program_tools=False)"
+
+
+def accepts_programs(agent: SpecialistSpec) -> bool:
+    """CR-5: only an agent whose flag is exactly True gets program tools (fail closed)."""
+    return getattr(agent, "accepts_program_tools", False) is True
+
+
+def refused_programs(states: Iterable[Any], specialists: Iterable[SpecialistSpec]) -> dict[str, str]:
+    """CR-5: trusted programs whose agent takes no program tools, with the reason (CLI, doctor)."""
+    agents = {item.name: item for spec in specialists for item in walk_specs(spec)}
+    return {state.name: f"agent {state.spec.agent} {NO_PROGRAMS}" for state in states
+            if state.status == TRUSTED and state.spec is not None and state.spec.agent in agents
+            and not accepts_programs(agents[state.spec.agent])}
 CLASS_TEXT = {"read": "reads only",
               "edit": "changes the files given as edit paths (listed in /changes; cannot be undone)",
               "delete": "deletes files; the user approves every run; cannot be undone",
@@ -169,6 +185,8 @@ def attach_program_tools(config: Any, specialists: Iterable[SpecialistSpec], wor
         agent = agents.get(spec.agent)
         if agent is None:
             problems.append(f"program {spec.name} not offered: agent {spec.agent} is not offered")
+        elif not accepts_programs(agent):
+            problems.append(f"program {spec.name} not offered: agent {spec.agent} {NO_PROGRAMS}")
         elif spec.tool_name in agent.tool_names:
             problems.append(f"program {spec.name} not offered: {spec.agent} already has a tool {spec.tool_name}")
         else:
@@ -180,7 +198,7 @@ def attach_program_tools(config: Any, specialists: Iterable[SpecialistSpec], wor
 
     def add(spec: SpecialistSpec) -> SpecialistSpec:
         members = tuple(add(member) for member in spec.members)
-        tools = extra.get(spec.name, [])
+        tools = extra.get(spec.name, []) if accepts_programs(spec) else []  # CR-5, checked twice
         if not tools and members == spec.members:
             return spec
         # the orchestrator routes by the description: name the programs there, or it never asks this agent

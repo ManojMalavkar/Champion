@@ -24,6 +24,10 @@ Step M0 (parallel tracks) adds two things, so a track never edits shared files:
   ``config_validate`` and ``config_path_keys`` is registered with the config
   loader when the spec is registered, so the track's settings live in its own
   package (example values in ``config/examples/<section>.yaml``).
+
+CR-5 adds ``accepts_program_tools``: ``False`` means M2 never attaches a trusted
+program (``program_<name>``, ``programs_list``, ``program_run``) to this agent, whatever
+a program manifest or a track declares. Only exactly ``True`` accepts (fail closed).
 """
 
 from __future__ import annotations
@@ -51,6 +55,7 @@ class SpecialistSpec:
     config_defaults: Mapping[str, Any] = field(default_factory=dict, hash=False)  # every key of that section
     config_validate: Callable[[Mapping[str, Any]], list[str]] | None = field(default=None, compare=False)
     config_path_keys: tuple[str, ...] = ()  # keys of the section resolved against the project folder
+    accepts_program_tools: bool = True  # CR-5: False = M2 never attaches trusted program tools to this agent
 
     @property
     def tool_name(self) -> str:

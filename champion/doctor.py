@@ -158,13 +158,16 @@ def check_knowledge(config: Config) -> list[CheckResult]:
 def check_programs(config: Config) -> list[CheckResult]:
     """M2: one line per declared program (same as ``champion programs list``); never FAIL."""
     from champion.programs.manifest import TRUSTED, program_states
-    from champion.specialists.registry import load_builtin_specialists
+    from champion.programs.tools import refused_programs
+    from champion.specialists.registry import load_builtin_specialists, registered_specialists
 
     load_builtin_specialists()
     states = program_states(config, Path(config.get("execution.working_directory")))
     if not states:
         return [CheckResult("Programs", OK, f"none declared ({config.get('programs.folder')})")]
-    return [CheckResult(f"Program {s.name}", OK if s.status == TRUSTED else WARN, f"{s.status}: {s.detail}")
+    refused = refused_programs(states, registered_specialists())  # CR-5
+    return [CheckResult(f"Program {s.name}", WARN, f"not offered: {refused[s.name]}") if s.name in refused
+            else CheckResult(f"Program {s.name}", OK if s.status == TRUSTED else WARN, f"{s.status}: {s.detail}")
             for s in states]
 
 
