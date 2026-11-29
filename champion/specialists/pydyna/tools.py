@@ -337,20 +337,16 @@ def _limits(spec: dict) -> str:
     return f">= {low}" if low is not None else f"<= {high}" if high is not None else ""
 
 
-def fields_table(config: Config, keyword_name: str) -> str:
-    """T1.1.2 (Linux 29 Nov 2026: the Keyword answer came as CSV, without the alias): the fields of one
-    keyword in a fixed plain-text form built here from lookup(): keyword, aliases, category, sources,
-    then one aligned table row per field in the record's order. The Keyword agent stops at this tool
-    (stop_at_tools), so this text is its answer byte for byte."""
-    record = json.loads(lookup(config, keyword_name))
-    params = record.get("parameters") if isinstance(record.get("parameters"), dict) else {}
-    rows = []
-    for field, spec in params.items():
-        spec = spec if isinstance(spec, dict) else {}
-        required = {True: "yes", False: "no"}.get(spec.get("required"), "")
-        rows.append([_cell(field), _cell(spec.get("card")), _cell(spec.get("type")), _cell(spec.get("default")),
-                     _cell(spec.get("unit") or NO_UNIT), _cell(_limits(spec)), required, _cell(spec.get("description"))])
-    widths = [max(len(c), *(len(r[i]) for r in rows)) if rows else len(c) for i, c in enumerate(FIELD_COLUMNS)]
+MEANING_CHARS = 60  # T1.1.2.1: a longer meaning is cut with "..." so every row stays short
+DESCRIPTION_CHARS = 200
+
+
+def _meaning(text: str, limit: int = MEANING_CHARS) -> str:
+    return text if len(text) <= limit else text[: limit - 3].rstrip() + "..."
+
+
+def _render(record: dict, rows: list[list[str]], columns: tuple[str, ...], note: str) -> str:
+    widths = [max(len(c), *(len(r[i]) for r in rows)) if rows else len(c) for i, c in enumerate(columns)]
 
     def line(cells) -> str:
         return "| " + " | ".join(cell.ljust(width) for cell, width in zip(cells, widths)) + " |"
@@ -360,11 +356,43 @@ def fields_table(config: Config, keyword_name: str) -> str:
     if record.get("found_as_alias"):
         head.append(f"Asked as: {record['found_as_alias']} (an alias of {record['keyword']})")
     head += [f"Category: {_cell(record.get('category')) or 'not in the data'}",
-             f"Description: {_cell(record.get('description')) or 'not in the data'}",
+             f"Description: {_meaning(_cell(record.get('description')), DESCRIPTION_CHARS) or 'not in the data'}",
              f"Sources (whole record): {', '.join(record.get('sources') or []) or 'not in the data'}"]
-    table = [line(FIELD_COLUMNS), line(["-" * w for w in widths]), *(line(r) for r in rows)] if rows else [
+    table = [line(columns), line(["-" * w for w in widths]), *(line(r) for r in rows)] if rows else [
         "No fields in the data for this keyword."]
-    return "\n".join([*head, "", *table, "", FIELDS_NOTE]) + "\n"
+    return "\n".join([*head, "", *table, "", note]) + "\n"
+
+
+def fields_table(config: Config, keyword_name: str) -> str:
+    """T1.1.2 (Linux 29 Nov 2026: the Keyword answer came as CSV, without the alias): the fields of one
+    keyword in a fixed plain-text form built here from lookup(): keyword, aliases, category, sources,
+    then one aligned table row per field in the record's order. The Keyword agent stops at this tool
+    (stop_at_tools), so this text is its answer byte for byte.
+
+    T1.1.2.1 (Linux 29 Nov 2026: the real *MAT_024 table was 12000+ characters, cut by
+    execution.max_output_chars; PyDyna asked again and Champion rewrote both answers): a meaning is cut
+    to MEANING_CHARS; if the text is still too long the Meaning column is left out; if even that is too
+    long it is an error (never a cut table)."""
+    record = json.loads(lookup(config, keyword_name))
+    params = record.get("parameters") if isinstance(record.get("parameters"), dict) else {}
+    rows = []
+    for field, spec in params.items():
+        spec = spec if isinstance(spec, dict) else {}
+        required = {True: "yes", False: "no"}.get(spec.get("required"), "")
+        rows.append([_cell(field), _cell(spec.get("card")), _cell(spec.get("type")), _cell(spec.get("default")),
+                     _cell(spec.get("unit") or NO_UNIT), _cell(_limits(spec)), required,
+                     _meaning(_cell(spec.get("description")))])
+    limit = int(config.get("execution.max_output_chars"))
+    full = _render(record, rows, FIELD_COLUMNS, FIELDS_NOTE + f" Meanings longer than {MEANING_CHARS} characters "
+                   "end with \"...\" (lookup_keyword has the full text).")
+    if len(full) <= limit:
+        return full
+    short = _render(record, [r[:-1] for r in rows], FIELD_COLUMNS[:-1], FIELDS_NOTE + " The Meaning column is "
+                    f"left out to stay within execution.max_output_chars ({limit}); lookup_keyword has it.")
+    if len(short) <= limit:
+        return short
+    raise ToolError(f"the fields table of {record['keyword']} has {len(short)} characters, more than "
+                    f"execution.max_output_chars ({limit}); use lookup_keyword")
 
 
 def validate(config: Config, keyword_name: str, parameters: str) -> str:

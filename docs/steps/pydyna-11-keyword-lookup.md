@@ -82,3 +82,22 @@ instruction gone 1. Serverless track 775 passed, 5 skipped.
 
 Not ensured: that the model calls keyword_fields (and not lookup_keyword) for such a request; the
 fields a record lacks (for example C, P, EPS1-8 in the fixture) are only in lookup_api's cards.
+
+## T1.1.2.1 (29 Nov 2026): the fields table always fits the output limit
+
+Linux run (`41598b0`): Keyword called `keyword_fields`, but the real `*MAT_024` table had more than
+12000 characters (every row padded to the longest schema description) and `run_guarded` cut it at
+`execution.max_output_chars` (12000). PyDyna then asked Keyword again ("*MAT_024 continue"), got a second,
+model-written answer, and Champion rewrote both (with defaults "from my own knowledge"; LCSS/LCSR
+"-1.0 s" is wrong). The orchestrator's task also called *MAT_024 "MAT_PLASTIC_KINEMATIC" (that is
+*MAT_003) -> CR-15.
+
+* A meaning is cut to 60 characters, the keyword description to 200, both ending with "..."; the
+  closing note says so and that lookup_keyword has the full text.
+* Still longer than `execution.max_output_chars`: the Meaning column is left out (the note says so).
+  Even that too long: a ToolError (never a cut table); an ERROR result is not a stop (CR-13.1), so
+  Keyword falls back to lookup_keyword.
+
+Tests (2 new): 36 fields with 300-character meanings give 5634 characters, every row present, every
+meaning <= 60 and ending "..."; limit just under the full table drops Meaning (36 rows kept); limit 500 is
+an error. Mutations: no cut 1 failed, no fallback 1, cut table instead of error 1.
