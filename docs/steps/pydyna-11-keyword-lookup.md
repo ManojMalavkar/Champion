@@ -120,4 +120,17 @@ Tests (in `test_pydyna_keyword_fields.py`): 5 messages that match, 11 that do no
 that only it rejects); end to end with the real PyDyna specs: no model call, tool line, header + table,
 "0 model call(s)", audit row PyDyna/Keyword. The T1.1.2 model-path test now switches direct answers off.
 Mutations: no direct answer 1 failed, other words ignored 1, several keywords 1, no fields word needed 1.
-Serverless track 805 passed, 5 skipped. Linux check pending.
+Serverless track 805 passed, 5 skipped.
+
+## Linux acceptance (29 Nov 2026, `21105a1`): T1.1 done
+
+Suites: `main` 579 passed, track 810 passed. Level 1.1, orchestrator `atlas/qwen3.8-27b`:
+"Show the fields of *MAT_024 with their units and source." -> one line
+`[PyDyna/Keyword] -> keyword_fields({"keyword_name": "*MAT_024"})` (5093 characters, 4.41 s), the header
+"PyDyna/Keyword answered directly with keyword_fields (Champion ran the tool on your message; no model
+was used):", `Aliases: *MAT_PIECEWISE_LINEAR_PLASTICITY`, the record's sources and an aligned table of
+all 30 fields (RO tonne/mm^3, E and SIGY MPa, PR 0.0 .. 0.5, every other unit "not in the data");
+`[0 tokens, 0 model call(s)]`.
+
+Data note (knowledge base, not code): the EPS7 meaning reads "optiona l if SIGY ..." in the curated
+reference. Still to try: "Explain *MAT_024." must go to the models (no fields word).
