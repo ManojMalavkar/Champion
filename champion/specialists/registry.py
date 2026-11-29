@@ -96,6 +96,8 @@ def check_spec(spec: SpecialistSpec, depth: int = 0) -> list[str]:
         problems.append(f"tool name {spec.tool_name} is reserved")
     if spec.max_turns is not None and (not isinstance(spec.max_turns, int) or spec.max_turns < 1):
         problems.append("max_turns must be a positive whole number")
+    if not isinstance(spec.accepts_program_tools, bool):  # CR-5
+        problems.append("accepts_program_tools must be True or False")
     seen = set()
     for name in spec.tool_names:
         if name in seen:

@@ -206,8 +206,14 @@ def run_programs(config, args) -> int:
     print(f"Programs ({len(states)}): {config.get('programs.folder')}/programs.yaml and track packages")
     for state in states:
         print(_program_line(state))
+    from champion.programs.tools import refused_programs
+    from champion.specialists.registry import registered_specialists
+
+    refused = refused_programs(states, registered_specialists())  # CR-5
+    for name, why in refused.items():
+        print(f"  not offered: {name}: {why}")
     bad = [s for s in states if s.status not in (TRUSTED, UNTRUSTED)]
-    return 1 if args.action == "check" and bad else 0
+    return 1 if args.action == "check" and (bad or refused) else 0
 
 
 if __name__ == "__main__":
