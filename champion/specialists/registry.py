@@ -115,6 +115,11 @@ def check_spec(spec: SpecialistSpec, depth: int = 0) -> list[str]:
     if not isinstance(spec.accepts_program_tools, bool):  # CR-5
         problems.append("accepts_program_tools must be True or False")
     problems += route_pattern_problems(spec.route_patterns, depth)  # CR-14
+    if not isinstance(spec.stop_at_tools, tuple) or not all(isinstance(n, str) for n in spec.stop_at_tools):  # CR-13.1
+        problems.append("stop_at_tools must be a tuple of tool names")
+    else:
+        problems += [f"stop_at_tools: {name} is not one of the agent's tools"
+                     for name in spec.stop_at_tools if name not in spec.tool_names]
     seen = set()
     for name in spec.tool_names:
         if name in seen:

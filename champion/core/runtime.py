@@ -123,6 +123,7 @@ class TurnResult:
     text: str
     tool_events: list[ToolEvent] = field(default_factory=list)
     usage: TurnUsage = field(default_factory=TurnUsage)
+    verbatim: bool = False  # CR-13.1: a specialist's answer shown unchanged; printed as plain text
 
 
 def check_agent_model_names(config: Config) -> None:
@@ -300,13 +301,14 @@ class ChampionRuntime:
         called = [getattr(item.raw_item, "name", "") for item in result.new_items
                   if getattr(item, "type", "") == "tool_call_item"]
         text = verbatim_reply(self.context, called, changes_before)  # CR-13: None = Champion's synthesis
+        verbatim = text is not None
         if text is None:
             text = str(result.final_output)
         if not called:  # CR-14: say so when no specialist or tool was used
             from champion.agents.orchestrator import NO_TOOL_NOTE
 
             text = f"{text.rstrip()}\n\n{NO_TOOL_NOTE}"
-        return TurnResult(text=text, tool_events=recorder.events, usage=usage)
+        return TurnResult(text=text, tool_events=recorder.events, usage=usage, verbatim=verbatim)
 
     async def _call_summary_model(self, instructions: str, text: str) -> str:
         """One model call without tools for an L2 summary (same model, tracing as the main run)."""

@@ -63,6 +63,9 @@ class SpecialistSpec:
     # CR-14: regular expressions (re.search on the user's message); a match makes the orchestrator's
     # first model call of that turn call this specialist. Only on a top-level specialist (a group).
     route_patterns: tuple[str, ...] = ()
+    # CR-13.1: a successful call of one of these tools ends this agent's turn and its result is the
+    # agent's answer byte for byte (the model does not rewrite it). Only the agent's own tools.
+    stop_at_tools: tuple[str, ...] = ()
 
     @property
     def tool_name(self) -> str:

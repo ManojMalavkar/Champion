@@ -48,3 +48,27 @@ verbatim 2; runtime off 2. Serverless: `main` 544 passed (openai-agents 0.24.0 a
 their units and source." Expected: the header line "PyDyna/Keyword answered (shown exactly as
 returned; Champion did not rewrite it):" and Keyword's table with the alias, the record's sources and
 "not in the data".
+
+## CR-13.1 (29 Nov 2026): plain text for a verbatim reply; stop_at_tools
+
+Linux run (`903bb26`, orchestrator `atlas/qwen3.8-27b`): "*MAT_024" went PyDyna -> Keyword and the
+relay showed Keyword's answer unchanged, but the chat printed it through the Markdown renderer, which
+joins single line breaks: the header and all CSV rows became one paragraph. The Keyword model also chose
+CSV and left out the alias line.
+
+* `TurnResult.verbatim` is True when `verbatim_reply` gave the text. `chat.answer` then writes a
+  `champion>` line and the text as it is (no Markdown, no Rich markup); Champion's own replies still
+  use the Markdown printer.
+* `SpecialistSpec.stop_at_tools`: tool names of the agent's own tools. A successful call ends the
+  agent's turn and the result is its answer byte for byte (SDK `tool_use_behavior`); a result that is
+  empty or starts with "ERROR:" / "BLOCKED:" goes back to the model; a "no" at the approval prompt still
+  ends the turn first. `check_spec` refuses a non-tuple and names that are not the agent's tools.
+  Together with CR-12 (single sub-agent answer passed on) and CR-13 this lets a track show text built in
+  code to the user unchanged (T1.1.2: Keyword's fields table).
+
+Tests `tests/test_cr13_1_plain.py` (5): stop result is the answer and the model is called once; an
+ERROR goes back to the model; plain print with every line; Champion's own reply still Markdown;
+`check_spec` refusals. Mutations: verbatim via Markdown 2 failed, stop ignored 2, errors stop 1, flag
+never set 3, no check 1. Serverless `main` 568 passed.
+
+Limitation: a terminal narrower than the table wraps its lines (no Markdown table layout any more).
