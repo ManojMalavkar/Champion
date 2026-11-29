@@ -57,6 +57,8 @@ class ChampionContext:
     access_file: Path | None = None  # where /access save writes; None = saving off
     access_warnings: list[str] = field(default_factory=list)
     memory: "MemoryHook | None" = None  # M6; None = memory off
+    user_request: str = ""  # CR-12: the user's message of the current turn, word for word
+    relay: dict[str, Any] = field(default_factory=dict)  # CR-12: group tool -> {"task", "answers"} of its run
 
     @property
     def access_level(self) -> str:

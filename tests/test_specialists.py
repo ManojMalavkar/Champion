@@ -183,8 +183,10 @@ def test_nested_run_uses_only_the_specialists_tools(tmp_path, dummy):
     assert calls[1]["tools"] == ["dummy_echo", "filesystem_read"]
     assert calls[1]["instructions"].startswith("You are the dummy specialist.")
     assert "Never try to get around a block" in calls[1]["instructions"]
-    assert "please echo hi" not in json.dumps(calls[1]["input"], default=str)
-    assert "echo hi" in json.dumps(calls[1]["input"], default=str)
+    # CR-12: one message, the task and below it the user's current message word for word, no history
+    (message,) = calls[1]["input"]
+    assert message["content"].startswith("echo hi\n\nThe user's request, word for word")
+    assert message["content"].endswith('"""\nplease echo hi\n"""')
     # The tool result reaches the specialist, its answer reaches the orchestrator.
     assert "echo:hi level:1.1" in json.dumps(calls[2]["input"], default=str)
     assert "The echo said hi." in json.dumps(calls[3]["input"], default=str)
