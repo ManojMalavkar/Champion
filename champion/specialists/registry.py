@@ -22,6 +22,7 @@ from __future__ import annotations
 import dataclasses
 import importlib
 import pkgutil
+import re
 
 from champion.core.config import Config, register_config_section, unregister_config_section
 from champion.policy.tool_policy import has_rule
@@ -81,6 +82,21 @@ def load_problems() -> list[str]:
     return [_LOAD_PROBLEMS[name] for name in sorted(_LOAD_PROBLEMS)]
 
 
+def route_pattern_problems(patterns, depth: int) -> list[str]:
+    """CR-14: route_patterns is a tuple of valid regular expressions, only on a top-level specialist."""
+    if not isinstance(patterns, tuple) or not all(isinstance(p, str) and p for p in patterns):
+        return ["route_patterns must be a tuple of non-empty strings"]
+    if patterns and depth >= 1:
+        return ["a sub-agent cannot declare route_patterns (declare them on the group)"]
+    problems = []
+    for pattern in patterns:
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            problems.append(f"route pattern {pattern!r} is not a valid regular expression: {exc}")
+    return problems
+
+
 def check_spec(spec: SpecialistSpec, depth: int = 0) -> list[str]:
     """Return the problems that stop a spec from being offered (empty list = fine).
 
@@ -98,6 +114,7 @@ def check_spec(spec: SpecialistSpec, depth: int = 0) -> list[str]:
         problems.append("max_turns must be a positive whole number")
     if not isinstance(spec.accepts_program_tools, bool):  # CR-5
         problems.append("accepts_program_tools must be True or False")
+    problems += route_pattern_problems(spec.route_patterns, depth)  # CR-14
     seen = set()
     for name in spec.tool_names:
         if name in seen:

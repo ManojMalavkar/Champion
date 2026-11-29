@@ -10,7 +10,7 @@ import pytest
 from agents import Agent, RunContextWrapper
 from fake_model import FakeModel, text, tool_call
 
-from champion.agents.orchestrator import stop_after_decline, with_current_level
+from champion.agents.orchestrator import NO_TOOL_NOTE, stop_after_decline, with_current_level
 from champion.chat import HELP, answer, chat_loop
 from champion.core.config import ConfigError, load_config
 from champion.core.runtime import ChampionRuntime, keep_last_turns
@@ -186,7 +186,7 @@ def test_history_selection_and_summary_of_dropped_turns(tmp_path):
     turn = asyncio.run(runtime.ask("third question"))
     users = [item for item in model.calls[2]["input"] if isinstance(item, dict) and item.get("role") == "user"]
     assert [u["content"] for u in users] == ["second question", "third question"]  # only max_turns=1 earlier turn
-    assert turn.text == "a3" and turn.usage.requests == 2  # the turn plus its summary call
+    assert turn.text == f"a3\n\n{NO_TOOL_NOTE}" and turn.usage.requests == 2  # the turn plus its summary call
     assert "first question" in str(model.calls[3]["input"])  # the dropped turn was summarised
     [(summary_id, index, item)] = SummaryStore(tmp_path / "user-memory" / "summaries").active_items()
     assert item.text == "Keep the scripts in the tools folder"
@@ -203,11 +203,11 @@ def test_failing_summary_never_fails_the_turn_and_is_not_retried(tmp_path):
     for question in ("one", "two"):
         asyncio.run(runtime.ask(question))
     turn = asyncio.run(runtime.ask("three"))  # turn "one" is dropped; its summary answer is not JSON
-    assert turn.text == "a3"
+    assert turn.text == f"a3\n\n{NO_TOOL_NOTE}"  # CR-14: no tool in this turn
     assert any("summary not saved" in p for p in runtime.memory.problems)
     assert "problem      : summary not saved" in memory_command(runtime, "")
     assert runtime.memory.pending_turns() == []
-    assert asyncio.run(runtime.ask("four")).text == "a4"  # now turn "two" is dropped too
+    assert asyncio.run(runtime.ask("four")).text == f"a4\n\n{NO_TOOL_NOTE}"  # now turn "two" is dropped too
     summary_input = str(model.calls[-1]["input"])
     assert "two" in summary_input and "'one'" not in summary_input  # "one" is not summarised again
 
@@ -345,4 +345,4 @@ def test_chat_notes_a_failing_summary_once(tmp_path):
     for question in ("one", "two", "three"):
         assert asyncio.run(answer(runtime, question, out.append))
     notes = [line for line in out if line.startswith("  Memory: summary not saved")]
-    assert len(notes) == 1 and "champion> a3" in out  # only in turn three, and the answer is shown
+    assert len(notes) == 1 and any(line.startswith("champion> a3") for line in out)  # only in turn three, and the answer is shown
