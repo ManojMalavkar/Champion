@@ -40,5 +40,14 @@ DPF): 728 passed, 5 skipped.
 "sources: PyDyna codegen schema, curated reference" at the start; units only for `RO`, `E`, `SIGY`,
 all others "not in the data"; `TITLE` marked "(PyDyna API)" if listed. Then tick T1.1.
 
+## Linux check (29 Nov 2026)
+
+`f484fcb`: 733 passed. Chat: failed end to end - every field "LS-Dyna Manual", MPa for `ETAN` and
+`ES1-ES8`. The orchestrator sent "... the source (e.g., LS-DYNA manual)"; PyDyna sent Keyword only
+`*MAT_024`. Keyword alone (same model, `build_specialist_agent(KEYWORD, ...)`, input `*MAT_024`):
+alias, "PyDyna codegen schema; curated reference", units only for `RO`, `E`, `SIGY`, all others "not in
+the data", defaults right, no `TITLE`. So T1.1.1 works; the relaying layers rewrote it -> CR-12 on
+`main`. T1.1 stays open until the chat passes.
+
 Data gap (not in this step): the curated reference has units for only 3 of 30 `*MAT_024` fields
 (`ETAN`, `ES1-ES8` MPa; `TDEL` time; `C` 1/time are missing).
