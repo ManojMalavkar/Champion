@@ -44,6 +44,20 @@ NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{1,30}$")
 
 
 @dataclass(frozen=True)
+class DirectAnswer:
+    """CR-15: a request Champion answers itself with one of the agent's own tools, no model call.
+
+    ``match(user_message)`` returns the tool arguments (a dict) or None. Champion runs the tool
+    (policy, audit and memory as for any call) before any model sees the message, when exactly one
+    direct answer of the offered specialists matches; its result is the reply, shown as plain text.
+    An empty, ERROR or BLOCKED result, no match or several matches: the models answer as before.
+    Linux 29 Nov 2026: the Keyword model chose lookup_keyword and wrote CSV although its rule said
+    keyword_fields, and the server ignores tool_choice for atlas/gpt-oss-120b."""
+    tool: str
+    match: Callable[[str], "dict | None"]
+
+
+@dataclass(frozen=True)
 class SpecialistSpec:
     name: str  # config key agents.<name>.enabled and tool name <name>_agent, e.g. "linux_coder"
     title: str  # agent name shown in tool lines and the audit log, e.g. "Linux"
@@ -66,6 +80,8 @@ class SpecialistSpec:
     # CR-13.1: a successful call of one of these tools ends this agent's turn and its result is the
     # agent's answer byte for byte (the model does not rewrite it). Only the agent's own tools.
     stop_at_tools: tuple[str, ...] = ()
+    # CR-15: requests Champion answers itself with one of these tools (see DirectAnswer)
+    direct_answers: tuple[DirectAnswer, ...] = ()
 
     @property
     def tool_name(self) -> str:

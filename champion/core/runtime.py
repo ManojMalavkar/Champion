@@ -254,6 +254,36 @@ class ChampionRuntime:
         settings = self.agent.model_settings.resolve(ModelSettings(tool_choice=self.route))
         return self.agent.clone(model_settings=settings, reset_tool_choice=True)
 
+    async def direct_answer(self, text: str, recorder: ToolEventRecorder) -> str | None:
+        """CR-15: the reply when exactly one direct answer matches and its tool succeeds; Champion
+        runs the tool itself (guarded and audited by the tool), no model is called. None otherwise."""
+        import json
+        import time
+        from types import SimpleNamespace
+
+        from agents.tool_context import ToolContext
+        from agents.usage import Usage
+
+        from champion.agents.orchestrator import DIRECT_FAILED, DIRECT_HEADER, direct_choice, enabled_tool_names
+
+        entries = getattr(self.agent, "champion_direct", ())
+        if not entries or not self.config.get("orchestration.direct_answers"):
+            return None
+        hit = direct_choice(text, entries, enabled_tool_names(self.agent, self.context), self.context)
+        if hit is None:
+            return None
+        agent, tool, arguments = hit
+        raw = json.dumps(arguments)
+        recorder.direct_call(agent, tool.name, raw)
+        started = time.monotonic()
+        ctx = ToolContext(self.context, usage=Usage(), tool_name=tool.name, tool_call_id=f"direct-{uuid.uuid4().hex}",
+                          tool_arguments=raw, agent=SimpleNamespace(name=agent))
+        result = str(await tool.on_invoke_tool(ctx, raw))
+        recorder.direct_result(agent, tool.name, raw, result, time.monotonic() - started)
+        if not result.strip() or result.lstrip().startswith(DIRECT_FAILED):
+            return None  # the models answer (they see the same tools)
+        return f"{DIRECT_HEADER.format(agent=agent, tool=tool.name)}\n{result}"
+
     async def ask(self, text: str, on_tool_event: Callable[[ToolEvent], None] | None = None) -> TurnResult:
         self.context.user_request = text  # CR-12: specialists get it word for word (without notes)
         self.context.relay = {}
@@ -269,6 +299,12 @@ class ChampionRuntime:
                                  access=self.context.level.describe())
         status, error = "failed", ""
         try:
+            direct = await self.direct_answer(self.context.user_request, recorder)  # CR-15: no model
+            if direct is not None:
+                await self.session.add_items([{"role": "user", "content": text},
+                                              {"role": "assistant", "content": direct}])
+                status = "done"
+                return TurnResult(text=direct, tool_events=recorder.events, usage=TurnUsage(), verbatim=True)
             result = await Runner.run(
                 self.routed_agent(self.context.user_request),
                 text,

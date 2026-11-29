@@ -115,6 +115,16 @@ def check_spec(spec: SpecialistSpec, depth: int = 0) -> list[str]:
     if not isinstance(spec.accepts_program_tools, bool):  # CR-5
         problems.append("accepts_program_tools must be True or False")
     problems += route_pattern_problems(spec.route_patterns, depth)  # CR-14
+    from champion.specialists.base import DirectAnswer
+
+    if not isinstance(spec.direct_answers, tuple) or not all(isinstance(d, DirectAnswer) for d in spec.direct_answers):
+        problems.append("direct_answers must be a tuple of DirectAnswer")  # CR-15
+    else:
+        for direct in spec.direct_answers:
+            if direct.tool not in spec.tool_names:
+                problems.append(f"direct_answers: {direct.tool} is not one of the agent's tools")
+            if not callable(direct.match):
+                problems.append(f"direct_answers: match of {direct.tool} is not callable")
     if not isinstance(spec.stop_at_tools, tuple) or not all(isinstance(n, str) for n in spec.stop_at_tools):  # CR-13.1
         problems.append("stop_at_tools must be a tuple of tool names")
     else:
