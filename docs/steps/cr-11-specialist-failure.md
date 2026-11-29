@@ -53,3 +53,10 @@ sqlite3 "$DB" "SELECT ts, agent, tool, decision, reason FROM tool_events WHERE d
 ```
 
 The reason decides the T1.2.3 fix (unknown tool, invalid JSON or no final answer).
+
+## Linux check (29 Nov 2026)
+
+`72176f4`: 731 passed. Step 1 again: passed, no failure (9 model calls); `shell_part.py` created and
+reported correctly. So CR-11 was not exercised live; the only PyDyna error row in `tool_events` is the
+one from before CR-11 ("specialist PyDyna failed (ModelBehaviorError)", type only). The failure is
+intermittent (1 of 3 runs); the next one will show its reason.
