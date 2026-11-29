@@ -119,7 +119,6 @@ MID, SECID, PID = 1, 1, 1
 THICKNESS = 1.5  # mm
 
 deck = Deck()
-deck.title = "Material, section and part"
 deck.extend([
     kwd.Mat024(mid=MID, ro=7.85e-9, e=210000.0, pr=0.3, sigy=355.0, etan=1000.0),
     kwd.SectionShell(secid=SECID, elform=2, nip=5, t1=THICKNESS, t2=THICKNESS, t3=THICKNESS, t4=THICKNESS),
@@ -129,8 +128,8 @@ deck.extend([
 OUTPUT.write_text(deck.write(), encoding="utf-8")
 print(f"wrote {OUTPUT}")
 ''',
-    sha256="bd773b80249a441305d3b5640204dbe14c21c2a9f0e439508b67236353af4621",
-    api_names=("Deck", "Deck.title", "Deck.extend", "Deck.write", "Mat024", "SectionShell", "Part"),
+    sha256="789c40b89480adc44cdcfad9c4571800efb29528691e33c7912712f1bc7ba344",
+    api_names=("Deck", "Deck.extend", "Deck.write", "Mat024", "SectionShell", "Part"),
 )
 
 TEMPLATES = MappingProxyType({t.name: t for t in (DECK_SKELETON, MATERIAL_SECTION_PART)})

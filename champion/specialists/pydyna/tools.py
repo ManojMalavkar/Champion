@@ -258,7 +258,8 @@ def script_code(code: str | None) -> str | None:
     return code
 
 
-def script_check(context: ChampionContext, catalog, path: str | None = None, code: str | None = None) -> str:
+def script_check(context: ChampionContext, catalog, path: str | None = None, code: str | None = None,
+                 deck_rules: bool = False) -> str:
     """JSON result of the API check of one script (PyDyna or DPF catalog), given as a file path or as text."""
     path, code = script_path(path), script_code(code)
     if path is None and code is None:
@@ -271,7 +272,11 @@ def script_check(context: ChampionContext, catalog, path: str | None = None, cod
         text, name = code, "<code>"
     else:
         text, name = _read_script(context, path)
-    return _json(api_check.check_source(catalog, text, name))
+    result = api_check.check_source(catalog, text, name)
+    if deck_rules:  # T1.2.5: PyDyna scripts only
+        from champion.specialists.pydyna.deck_check import add_deck_issues
+        result = add_deck_issues(result, text, getattr(context, "user_request", "") or "")
+    return _json(result)
 
 
 def installed_catalog() -> api_catalog.Catalog:
@@ -517,6 +522,8 @@ async def check_pydyna_script(ctx: RunContextWrapper[ChampionContext], path: str
     missing or too many arguments; positional arguments to keyword classes; read-only properties;
     names that are not fields of a keyword (PyDyna ignores them without an error); fields of an
     option card (such as TITLE) given to the constructor without switching the option on.
+    Also (T1.2.5): shell elements with fewer than 3 distinct nodes (error); *CONTROL_ / *DATABASE_
+    keywords and deck.title that the user's request does not name (warning: remove them).
 
     Args:
         path: A .py file; a relative path starts at the working folder. Give path or code.
@@ -525,7 +532,7 @@ async def check_pydyna_script(ctx: RunContextWrapper[ChampionContext], path: str
     path, code = script_path(path), script_code(code)  # T1.2.3/T1.2.4: also for the guard
     arguments = {"path": path} if path is not None else {"code_chars": len(code or "")}
     return await run_guarded(ctx, "check_pydyna_script", arguments,
-                             lambda: script_check(ctx.context, installed_catalog(), path, code))
+                             lambda: script_check(ctx.context, installed_catalog(), path, code, deck_rules=True))
 
 
 def template_argument_error(ctx: Any, error: Exception) -> str:
