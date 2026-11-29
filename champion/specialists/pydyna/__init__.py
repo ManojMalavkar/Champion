@@ -162,6 +162,10 @@ DPF_POST = SpecialistSpec(
 - lookup_dpf_api for every class, method, function and operator you use: exact names, parameters
   and the import line of the installed version. Never use a name lookup_dpf_api does not confirm.
 - search_pydpf_post to find how to do something (examples, docs); then confirm with lookup_dpf_api.
+- dpf_template binout_global_energies for energy curves (kinetic, internal, total) from a binout:
+  change only what the request asks, check it with check_dpf_script (code=...), give it with its sources.
+- Section forces (SECFORC): the installed DPF has no reader (dpf_template "" lists what is not
+  available); say so and do not invent an operator.
 - check_dpf_script (code=...) on every script before you give it; fix every error and check again.
   To review a user's script, check_dpf_script (path=...) and report the issues with their lines.
 - If no operator or method exists for a result (for example a binout file the installed DPF cannot
@@ -188,6 +192,10 @@ DPF_CORE = SpecialistSpec(
   FieldsContainer, Workflow ...): exact names, parameters and the import line of the installed
   version. Never use a name lookup_dpf_api does not confirm.
 - search_pydpf_core to find how to do something (examples, docs); then confirm with lookup_dpf_api.
+- dpf_template binout_global_energies for energy curves (kinetic, internal, total) from a binout:
+  change only what the request asks, check it with check_dpf_script (code=...), give it with its sources.
+- Section forces (SECFORC): the installed DPF has no reader (dpf_template "" lists what is not
+  available); say so and do not invent an operator.
 - check_dpf_script (code=...) on every script before you give it; fix every error and check again.
   To review a user's script, check_dpf_script (path=...) and report the issues with their lines.
 - If no operator exists for a result (or the installed DPF cannot read the file type), say so;

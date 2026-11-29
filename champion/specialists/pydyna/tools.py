@@ -6,6 +6,7 @@ Tool                       Sub-agent           Data
 lookup_api                 Keyword, Code       installed ansys-dyna-core (api_catalog.py)
 check_pydyna_script        Code                a script (file or text) + installed package (api_check.py)
 lookup_dpf_api             DPF-Post, DPF-Core  installed ansys-dpf-post + ansys-dpf-core (dpf_catalog.py)
+dpf_template               DPF-Post, DPF-Core  checked PyDPF starter scripts (dpf_templates.py, T1.3.1)
 find_dpf_operators         DPF-Post, DPF-Core  DPF operators of the installed ansys-dpf-core
 check_dpf_script           DPF-Post, DPF-Core  a script (file or text) + installed DPF packages
 lookup_keyword             Keyword, Code       keyword JSONL (records.py, merged)
@@ -130,6 +131,7 @@ for _rule in (
     ToolRule("validate_keyword_params", "none", "Check keyword card parameters against the PyDyna knowledge base"),
     # right none: returns text kept in Champion's code (templates.py); reads no file
     ToolRule("pydyna_template", "none", "Checked PyDyna starter script (offline Deck API) as text"),
+    ToolRule("dpf_template", "none", "Checked PyDPF starter script (LS-DYNA binout readers) as text"),
 ):
     register(_rule)
 
@@ -159,6 +161,38 @@ def template_result(name: str | None) -> str:
                   "compatibility": tpl.compatibility(installed),
                   "checked": "check_pydyna_script: no error and no warning (Champion tests)",
                   "code": found.code, "note": TEMPLATE_NOTE})
+
+
+DPF_TEMPLATE_NOTE = ("Change only what the request asks (BINOUT, the energies, the output); check the text with "
+                     "check_dpf_script (code=...) and give it with its sources. Champion cannot run it (it needs "
+                     "a DPF server); the user runs it.")
+
+
+def dpf_template_result(name: str | None) -> str:
+    """T1.3.1: the PyDPF template list (no name) or one template with its code, as JSON text."""
+    from champion.specialists.pydyna import dpf_templates as dtpl
+    if not (name or "").strip():
+        return _json({"templates": dtpl.listing(), "not_available": dict(dtpl.NOT_AVAILABLE),
+                      "note": DPF_TEMPLATE_NOTE})
+    try:
+        found = dtpl.get(name)
+    except KeyError as exc:
+        raise ToolError(str(exc.args[0])) from None
+    except tpl.TemplateChanged as exc:
+        raise ToolError(str(exc)) from None
+    try:
+        installed: str | None = dpf_catalog.dpf_catalog_for().core.version
+    except api_catalog.CatalogError:
+        installed = None
+    compatibility = ("ansys-dpf-core is not installed: the script cannot be checked" if installed is None else
+                     f"checked with the installed ansys-dpf-core {installed}" if installed in found.checked_with
+                     else f"checked with ansys-dpf-core {', '.join(found.checked_with)}, installed {installed}: "
+                          "check_dpf_script on the text decides")
+    return _json({"name": found.name, "title": found.title, "operators": list(found.operators),
+                  "sha256": found.sha256, "provenance": found.provenance,
+                  "checked_with": [f"ansys-dpf-core {v}" for v in found.checked_with],
+                  "compatibility": compatibility, "checked": "check_dpf_script and code_check clean (Champion tests)",
+                  "not_available": dict(dtpl.NOT_AVAILABLE), "code": found.code, "note": DPF_TEMPLATE_NOTE})
 
 
 # ---------------------------------------------------------------- paths and data
@@ -560,6 +594,18 @@ async def pydyna_template(ctx: RunContextWrapper[ChampionContext], name: str) ->
 
 
 @function_tool
+async def dpf_template(ctx: RunContextWrapper[ChampionContext], name: str) -> str:
+    """Checked PyDPF starter script for LS-DYNA results (ansys-dpf-core binout readers). name "" gives the
+    list; binout_global_energies gives a script that writes kinetic, internal and total energy over time
+    to a CSV. The list also says what the installed DPF cannot read (section forces).
+
+    Args:
+        name: binout_global_energies, or "" for the list.
+    """
+    return await run_guarded(ctx, "dpf_template", {"name": name}, lambda: dpf_template_result(name))
+
+
+@function_tool
 async def lookup_dpf_api(ctx: RunContextWrapper[ChampionContext], name: str) -> str:
     """Get the exact record of a PyDPF name from the installed ansys-dpf-post and ansys-dpf-core, with
     version and source file: a DPF operator (input and output pins with types and documents, LS-DYNA or
@@ -670,5 +716,5 @@ CODE_CHECKS = (guard.validator_tool(check_pydyna_script), guard.validator_tool(c
 CODE_TOOLS = (pydyna_template, lookup_api, search_pydyna_api, lookup_keyword, CODE_CHECKS[0],
               *(guard.write_tool(tool, CODE_CHECKS) for tool in (file_create, file_edit, file_write)),
               CODE_CHECKS[1])
-DPF_POST_TOOLS = (search_pydpf_post, lookup_dpf_api, find_dpf_operators, check_dpf_script)
-DPF_CORE_TOOLS = (search_pydpf_core, lookup_dpf_api, find_dpf_operators, check_dpf_script)
+DPF_POST_TOOLS = (search_pydpf_post, dpf_template, lookup_dpf_api, find_dpf_operators, check_dpf_script)
+DPF_CORE_TOOLS = (search_pydpf_core, dpf_template, lookup_dpf_api, find_dpf_operators, check_dpf_script)
