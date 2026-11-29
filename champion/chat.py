@@ -217,7 +217,10 @@ async def answer(runtime: ChampionRuntime, text: str, write: Callable[[str], Non
     except Exception as exc:  # keep the chat alive after API or tool errors
         write(f"Error: {describe_error(exc)}")
         return False
-    if show_answer is not None:
+    if getattr(turn, "verbatim", False):  # CR-13.1: plain text, every line break kept (no Markdown)
+        write("champion>")
+        write(turn.text)
+    elif show_answer is not None:
         show_answer(turn.text)
     else:
         write(f"champion> {turn.text}")

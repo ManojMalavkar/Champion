@@ -258,7 +258,7 @@ def test_a_group_runs_its_sub_agents_shown_and_audited(tmp_path, demo):
     assert '      [M0 Demo] -> m0demo_alpha_agent({"input": "echo hi"})' in out
     assert '          [M0 Demo/Alpha] -> m0demo_echo({"text": "hi"})' in out
     # CR-13: one group, one sub-agent answer, nothing changed: the user sees Alpha's answer verbatim
-    assert ("champion> M0 Demo/Alpha answered (shown exactly as returned; Champion did not rewrite it):\n"
+    assert ("champion>\nM0 Demo/Alpha answered (shown exactly as returned; Champion did not rewrite it):\n"  # CR-13.1
             "Alpha echoed hi.") in out
     assert "The demo group says hi." not in out and "Alpha says hi." not in out
     # Audit: one row per call, each with the agent that made it.

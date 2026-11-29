@@ -263,6 +263,30 @@ def stop_after_decline(ctx: RunContextWrapper[ChampionContext], results: list) -
     return ToolsToFinalOutputResult(is_final_output=False)
 
 
+STOP_PREFIXES = ("ERROR:", "BLOCKED:")  # CR-13.1: such results go back to the model
+
+
+def tool_behavior(spec: SpecialistSpec):
+    """CR-13.1 (Linux 29 Nov 2026: the Keyword answer came as CSV without the alias): a successful
+    call of a ``stop_at_tools`` tool ends the agent's turn; its result is the answer byte for byte.
+    An empty, ERROR or BLOCKED result goes back to the model. A "no" still ends the turn first."""
+    names = set(spec.stop_at_tools)
+    if not names:
+        return stop_after_decline
+
+    def behavior(ctx: RunContextWrapper[ChampionContext], results: list) -> ToolsToFinalOutputResult:
+        decided = stop_after_decline(ctx, results)
+        if decided.is_final_output:
+            return decided
+        for result in results:
+            output = getattr(result, "output", None)
+            if (getattr(getattr(result, "tool", None), "name", "") in names and isinstance(output, str)
+                    and output.strip() and not output.lstrip().startswith(STOP_PREFIXES)):
+                return ToolsToFinalOutputResult(is_final_output=True, final_output=output)
+        return ToolsToFinalOutputResult(is_final_output=False)
+    return behavior
+
+
 # CR-8: the model of one agent (spec, its group or None); None = every agent uses the one model
 Models = Callable[[SpecialistSpec, "SpecialistSpec | None"], Model]
 
@@ -282,7 +306,7 @@ def build_specialist_agent(spec: SpecialistSpec, model: Model, config: Config | 
         instructions=render,
         tools=[*spec.tools, *members],
         model=models(spec, parent) if models is not None else model,
-        tool_use_behavior=stop_after_decline,
+        tool_use_behavior=tool_behavior(spec),
     )
 
 
