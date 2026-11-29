@@ -78,6 +78,7 @@ DEFAULTS: dict[str, Any] = {
         "prevent_repeated_action": True,
         "route_first_call": True,  # CR-14: a message matching a specialist's route_patterns goes to it first
         "direct_answers": True,  # CR-15: a matching request is answered by its tool, no model call
+        "route_mode": "direct",  # CR-16: direct (Champion calls the specialist) or tool_choice (CR-14)
     },
     "policy": {
         "default_level": "1.1",
@@ -518,6 +519,8 @@ def validate(data: dict) -> list[str]:
     boolean("orchestration.prevent_repeated_action")
     boolean("orchestration.route_first_call")
     boolean("orchestration.direct_answers")
+    if get("orchestration.route_mode") not in ("direct", "tool_choice"):  # CR-16
+        errors.append("orchestration.route_mode must be direct or tool_choice")
 
     level = data["policy"]["default_level"]
     if level not in ACCESS_LEVELS:

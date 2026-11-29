@@ -43,6 +43,8 @@ orchestration:
   prevent_repeated_action: true
   route_first_call: true            # CR-14: e.g. *MAT_024 or "PyDyna" goes to PyDyna first (false: model decides)
   direct_answers: true              # CR-15: e.g. "fields of *MAT_024" answered by its tool, no model (false: models)
+  route_mode: direct                # CR-16: direct = Champion calls the matched specialist with your words;
+                                    #   tool_choice = CR-14 (only for servers that honour tool_choice)
 
 policy:
   default_level: "1.1"              # 1.1, 1.2, 2.1, 2.2 or custom (quote the number)
