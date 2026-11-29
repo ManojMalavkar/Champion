@@ -2019,3 +2019,26 @@ Each knowledge-based agent (PyDyna, ANSA/META, PRIMER) has one knowledge root wi
 * Which web search and mail MCP servers (provider, company approval for sending data out).
 * Interview date (decides how much of the fast demo order is needed).
 * Parallel plan: see P.8 (embedding models of the databases; batch executables and licences).
+
+## Overnight status (29-30 Nov 2026; user: "build all tasks possible, commit and push each step")
+
+Pushed, all serverless suites green (`main` 589 passed; `track/pydyna` 838 passed, 5 skipped):
+
+| Step | Branch / commit | What |
+| --- | --- | --- |
+| docs | main `4c35449`, track `ce37d1b` | Linux results of CR-13.1 / CR-15; T1.1 ticked |
+| CR-16 | main `c216531`, track merge `4fda8bf`, `bd91f7d` | direct route: one matching specialist gets the user's words, no orchestrator model, fixed header |
+| T1.2.5 | track `5ecc954` | check_pydyna_script: shell with < 3 distinct nodes = error; *CONTROL_ / *DATABASE_ / deck.title not in the request = warning; template without title |
+| T1.3.1 | track `c678e18` | dpf_template binout_global_energies (check_dpf_script + code_check clean); SECFORC: no reader in DPF 0.16.3 |
+
+Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
+1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).
+2. "Show the fields of *MAT_024 with their units and source." -> as on 29 Nov (CR-15, 0 model calls).
+3. "Explain *MAT_024." -> line `-> pydyna_agent({"input": "Explain *MAT_024."})` (CR-16, your words),
+   no orchestrator model, header "PyDyna answered (Champion passed your message on word for word ...)".
+4. Level 1.2: the shell-part script request -> PyDyna/Code; `check_pydyna_script` reports no
+   degenerate shell and no not-requested keyword in the final file; no `deck.title` unless asked.
+5. "Write a PyDPF script that writes the global energies of binout0000 to a CSV." -> DPF sub-agent calls
+   `dpf_template` and `check_dpf_script`; then run the script by hand on a real binout (DPF server).
+6. "Which DPF operator gives section forces from binout?" -> says there is no reader (SECFORC).
+7. `search_pydpf_post` "section force from binout": note the top hits (T1.3 verify).
