@@ -35,7 +35,7 @@ from typing import Any, Callable, Iterable
 
 from agents import Agent, FunctionTool, RunConfig, RunContextWrapper
 from agents.agent import ToolsToFinalOutputResult
-from agents.exceptions import MaxTurnsExceeded
+from agents.exceptions import MaxTurnsExceeded, ModelBehaviorError
 from agents.models.interface import Model
 
 from champion.core.config import Config
@@ -43,7 +43,7 @@ from champion.core.context import ChampionContext
 from champion.core.hooks import SpecialistHooks
 from champion.policy.tool_policy import ToolRule, register
 from champion.specialists.base import SpecialistSpec, all_tool_names, all_tools
-from champion.tools.changes import changed_files
+from champion.tools.changes import changed_files, changes_note
 from champion.tools.filesystem import FILE_TOOLS
 from champion.tools.guard import run_guarded_async
 from champion.tools.session_info import session_info
@@ -119,6 +119,8 @@ How to use specialists:
   for the same task in the same turn after the user declined.
 - If a specialist reports BLOCKED, pass the reason on; do not retry the same task
   with another specialist or tool to get around it.
+- A specialist ERROR can list "Changes made before the failure": tell the user those files exist
+  (/changes lists them, /undo removes them); never say that nothing was created or changed.
 - Never refuse a work request from your own reading of the access list: send it to the
   specialist. Its tools check access and answer BLOCKED when it is not allowed; only a
   BLOCKED result is a refusal.
@@ -153,7 +155,8 @@ How to use them:
 - If a sub-agent reports BLOCKED or that the user did not approve, stop and pass that on; do not
   give the same task to another sub-agent or tool to get around it.
 - Pass the task on as you got it: never write code or file content for a sub-agent (pass on code
-  only as given, exactly) and never add requirements or steps."""
+  only as given, exactly) and never add requirements or steps.
+- If a sub-agent's ERROR lists "Changes made before the failure", include that line in your answer."""
 
 
 def member_entries(specs: Iterable[SpecialistSpec]) -> str:
@@ -288,7 +291,10 @@ def _arguments(raw: str) -> dict[str, Any]:
 def specialist_failure(spec: SpecialistSpec, max_turns: int, parent: SpecialistSpec | None = None):
     """Error text for a failed specialist run (the SDK default hides the reason and says 'try again').
 
-    Only the error type is given for other errors: API error messages can contain request details.
+    CR-11: a ``ModelBehaviorError`` also gives the SDK's message (one line, at most
+    ``FAILURE_DETAIL_CHARS``): it describes what the model sent (an unknown tool, invalid JSON, no final
+    answer), not the request. Only the error type is given for other errors: API error messages can
+    contain request details. The text also lands in the audit row (``reason``).
     """
     name = display_name(spec, parent)
 
@@ -296,9 +302,23 @@ def specialist_failure(spec: SpecialistSpec, max_turns: int, parent: SpecialistS
         if isinstance(error, MaxTurnsExceeded):
             return (f"ERROR: specialist {name} used all {max_turns} max turns without a final "
                     "answer. Do not retry the same task unchanged; tell the user.")
-        return (f"ERROR: specialist {name} failed ({type(error).__name__}). "
+        return (f"ERROR: specialist {name} failed ({type(error).__name__}{failure_detail(error)}). "
                 "Do not retry the same task unchanged; tell the user.")
     return failure
+
+
+FAILURE_DETAIL_CHARS = 300
+FAILED_PREFIX = "ERROR: specialist "
+
+
+def failure_detail(error: Exception) -> str:
+    """``: <message>`` for a ModelBehaviorError (whitespace folded, cut), else ""."""
+    if not isinstance(error, ModelBehaviorError):
+        return ""
+    message = " ".join(str(error).split())
+    if len(message) > FAILURE_DETAIL_CHARS:
+        message = message[:FAILURE_DETAIL_CHARS - 3] + "..."
+    return f": {message}" if message else ""
 
 
 def _tool_enabled(tool: Any, ctx, agent) -> bool:
@@ -342,8 +362,16 @@ def build_specialist_tool(spec: SpecialistSpec, model: Model, config: Config | N
     invoke_specialist = tool.on_invoke_tool
 
     async def on_invoke_tool(ctx, raw_arguments: str) -> str:
-        return await run_guarded_async(ctx, spec.tool_name, _arguments(raw_arguments),
-                                       lambda: invoke_specialist(ctx, raw_arguments))
+        audit = ctx.context.audit
+        count_before = audit.change_count() if audit is not None else 0
+
+        async def run() -> str:
+            result = await invoke_specialist(ctx, raw_arguments)
+            if isinstance(result, str) and result.startswith(FAILED_PREFIX):  # CR-11
+                result += changes_note(ctx.context, count_before)
+            return result
+
+        return await run_guarded_async(ctx, spec.tool_name, _arguments(raw_arguments), run)
 
     return dataclasses.replace(tool, on_invoke_tool=on_invoke_tool, is_enabled=specialist_enabled(spec))
 

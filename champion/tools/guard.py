@@ -70,7 +70,7 @@ async def run_guarded_async(ctx: RunContextWrapper[ChampionContext], tool: str, 
                                f"does not allow {rule.right} tools")
         text = str(await action())
         if text.startswith("ERROR:"):  # the work reported its own error (e.g. a failed specialist)
-            decision, reason = "error", text[len("ERROR:"):].strip()[:200]
+            decision, reason = "error", text[len("ERROR:"):].strip()[:500]  # CR-11: room for the reason
     except PolicyDenied as exc:
         decision, reason = "block", str(exc)
         text = f"BLOCKED: {exc}"
