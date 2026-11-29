@@ -277,6 +277,9 @@ def dpf_operators(catalog: dpf_catalog.DpfCatalog, query: str, lsdyna: bool = Fa
                   "note": "Exact word match on operator names and descriptions; lookup_dpf_api gives the pins."})
 
 
+NO_UNIT = "not in the data"  # T1.1.1: a missing unit is said, not left for the model to fill in
+
+
 def lookup(config: Config, keyword_name: str) -> str:
     records, index = keywords(config)
     name = rec.normalize_keyword(keyword_name)
@@ -287,6 +290,9 @@ def lookup(config: Config, keyword_name: str) -> str:
         raise ToolError(f"keyword {name} is not in the PyDyna knowledge base.{hint}")
     result = {key: record[key] for key in ("keyword", "aliases", "category", "description", "parameters", "sources")
               if key in record}
+    if isinstance(result.get("parameters"), dict):  # the stored record is not changed
+        result["parameters"] = {field: {**spec, "unit": spec.get("unit") or NO_UNIT} if isinstance(spec, dict) else spec
+                                for field, spec in result["parameters"].items()}
     if name != record["keyword"]:
         result["found_as_alias"] = name
     return _json(result)

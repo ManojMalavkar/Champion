@@ -56,7 +56,12 @@ KEYWORD = SpecialistSpec(
 - lookup_api with the keyword name for the exact cards of the installed PyDyna version: every
   card in order, field types, positions, widths, defaults, options. It is more complete than
   lookup_keyword for cards and types; lookup_keyword has the curated units and limits.
-- Answer with field tables (name, type, card, default, unit, meaning); no Python code.
+- Answer with field tables (name, type, card, default, unit, meaning); no Python code. Start with
+  the keyword, its aliases and the record's sources by name (for example "sources: PyDyna codegen
+  schema, curated reference").
+- Units only from lookup_keyword: a field whose unit is "not in the data" gets exactly that, never
+  a unit from memory or from lookup_api (it has none). A field that only lookup_api has (for
+  example the TITLE option) is marked "(PyDyna API)".
 {SHARED_RULES}""",
     tools=KEYWORD_TOOLS,
     routing_hints=("which fields does *MAT_024 have", "which material model for aluminium extrusions",

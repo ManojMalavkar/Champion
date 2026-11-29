@@ -127,6 +127,25 @@ def test_lookup_keyword_returns_the_merged_record_with_sources(project):
     assert alias["keyword"] == "*MAT_024" and alias["found_as_alias"] == "*MAT_PIECEWISE_LINEAR_PLASTICITY"
 
 
+def test_a_field_without_a_unit_says_so_and_the_record_is_not_changed(project):
+    """T1.1.1, Linux live run 29 Nov 2026: the record had units only for RO, E and SIGY; the answer
+    gave MPa for ETAN and ES1-ES8 from the model's memory."""
+    config, _ = project
+    params = json.loads(pt.lookup(config, "*MAT_024"))["parameters"]
+    assert params["SIGY"]["unit"] == "MPa" and params["RO"]["unit"] == "tonne/mm^3"
+    assert params["ETAN"]["unit"] == params["TDEL"]["unit"] == pt.NO_UNIT == "not in the data"
+    assert all(p["unit"] for p in params.values())
+    _, index = pt.keywords(config)
+    assert "unit" not in index["*MAT_024"]["parameters"]["ETAN"]  # stored record, validate unchanged
+
+
+def test_keyword_instructions_name_aliases_sources_and_units_from_the_data():
+    text = " ".join(PYDYNA.members[0].instructions.split())
+    assert "Start with the keyword, its aliases and the record's sources by name" in text
+    assert 'a field whose unit is "not in the data" gets exactly that, never a unit from memory' in text
+    assert '(for example the TITLE option) is marked "(PyDyna API)"' in text
+
+
 def test_lookup_of_an_unknown_keyword_names_close_ones(project):
     config, _ = project
     with pytest.raises(ToolError, match=r"\*MAT_02 is not in .* Close names: \*MAT_024"):

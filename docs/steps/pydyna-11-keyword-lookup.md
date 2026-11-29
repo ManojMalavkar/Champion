@@ -1,0 +1,44 @@
+# T1.1.1: keyword answers from the data
+
+Track `track/pydyna`, built 29 Nov 2026 on `d00c566`. Committed and pushed 29 Nov 2026 (user OK);
+Linux check pending.
+
+## Why
+
+T1.1 acceptance chat on Linux (29 Nov 2026, `72176f4`, level 1.1): "Show the fields of *MAT_024 with
+their units and source."
+
+* The config was right: keyword folder `knowledge/pydyna/knowledge-base`, 3686 records, `*MAT_024`
+  found. The `lookup_keyword` error of 28 Nov 10:40 came from an older config.
+* Routing PyDyna -> Keyword -> `lookup_keyword` (6958 chars, twice) and `lookup_api`.
+* Compared with the record: every field, `required` and the defaults were right; units of `RO`, `E`,
+  `SIGY` right. But `ETAN` and `ES1-ES8` got MPa (not in the record: the model's memory); the alias
+  `*MAT_PIECEWISE_LINEAR_PLASTICITY` and the record's sources were not named. `TITLE` came from
+  `lookup_api` (option of `kwd.Mat024`), not invented.
+* The orchestrator rewrote "source" as "user input, derived, default" (CR-6 topic, not changed here).
+
+The shared rule "never invent ... units" was already there; a missing `unit` key left room for the
+model to fill in.
+
+## Change
+
+* `tools.lookup`: every field without a unit gets `"unit": "not in the data"` (`NO_UNIT`) in the
+  result; the stored record and `validate_keyword_params` are unchanged.
+* Keyword instructions: start with the keyword, its aliases and the record's sources by name; units only
+  from `lookup_keyword` ("not in the data" is copied, never a unit from memory or from `lookup_api`);
+  fields only in `lookup_api` (TITLE option) are marked "(PyDyna API)".
+
+## Tests
+
+`tests/pydyna/test_pydyna_tools.py`: 2 new (missing unit says so, stored record unchanged; instruction
+text). Mutation without the fill: 1 failed. Serverless (openai-agents 0.24.0, ansys-dyna-core 0.12.1,
+DPF): 728 passed, 5 skipped.
+
+## Linux check after the push
+
+`git pull`, `pytest -q` (expect 733 passed), then the same level-1.1 question. Expected: the alias and
+"sources: PyDyna codegen schema, curated reference" at the start; units only for `RO`, `E`, `SIGY`,
+all others "not in the data"; `TITLE` marked "(PyDyna API)" if listed. Then tick T1.1.
+
+Data gap (not in this step): the curated reference has units for only 3 of 30 `*MAT_024` fields
+(`ETAN`, `ES1-ES8` MPa; `TDEL` time; `C` 1/time are missing).
