@@ -132,9 +132,9 @@ Writing a script
   check_pydyna_script, and the sources it is based on.
 {SHARED_RULES}""",
     tools=CODE_TOOLS,
-    # T1.2 (user, 28 Nov 2026): the Code sub-agent runs nothing. M2 still attaches a trusted program
-    # declared for agent pydyna_code; CR-5 (main) makes attach_program_tools honour this flag.
-    extra={"programs": False},
+    # T1.2 (user, 28 Nov 2026): the Code sub-agent runs nothing. CR-5 (main): M2 never attaches a
+    # trusted program to it, whatever a program manifest or a track declares.
+    accepts_program_tools=False,
     routing_hints=("write a PyDyna script that builds a deck with one shell part",
                    "how do I add *CONTROL_TERMINATION with PyDyna", "check my PyDyna script build_deck.py"),
 )

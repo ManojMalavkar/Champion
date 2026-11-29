@@ -216,7 +216,10 @@ def test_orchestrator_sends_pydyna_script_writing_to_pydyna_with_the_goal_not_it
 
 def test_code_agent_runs_nothing_and_takes_no_programs(setup):
     config, work = setup
-    assert CODE.extra.get("programs") is False
+    assert CODE.accepts_program_tools is False and "programs" not in CODE.extra  # CR-5 flag, no placeholder
+    from champion.programs.tools import accepts_programs
+
+    assert accepts_programs(CODE) is False
     specs, _ = attach_program_tools(config, [PYDYNA], work)  # no program declared (test default)
     code = next(s for s in walk_specs(specs[0]) if s.name == "pydyna_code")
     assert not any(n.startswith("program") for n in code.tool_names)
