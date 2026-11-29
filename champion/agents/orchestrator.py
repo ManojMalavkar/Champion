@@ -331,14 +331,43 @@ def with_original_task(raw_arguments: str, original: str, label: str) -> str:
     return json.dumps(arguments, ensure_ascii=False)
 
 
-def single_answer(group: SpecialistSpec, entry: dict | None, result: str) -> str:
+SYNTHESIS, VERBATIM = "synthesis", "verbatim"  # CR-13 response_mode of a specialist result
+VERBATIM_HEADER = "{agent} answered (shown exactly as returned; Champion did not rewrite it):"
+WARNING_PREFIXES = ("ERROR:", "BLOCKED:")  # results that need Champion to explain them
+
+
+def single_answer(group: SpecialistSpec, entry: dict | None, result: str) -> tuple[str, dict | None]:
     """CR-12: a group that called exactly one sub-agent returns that answer unchanged (Linux run
-    29 Nov 2026: PyDyna rewrote the Keyword table with "LS-Dyna Manual" and units from memory)."""
+    29 Nov 2026: PyDyna rewrote the Keyword table with "LS-Dyna Manual" and units from memory).
+    CR-13: also the structured verbatim result ({"agent", "content"}), None when the answer is an
+    error or a block (Champion must explain it) or there was no single answer."""
     if (group.tools or not entry or len(entry["answers"]) != 1 or not isinstance(result, str)
             or result.startswith(FAILED_PREFIX) or result == DECLINED_ANSWER):
-        return result
+        return result, None
     name, answer = entry["answers"][0]
-    return f"{answer}\n\n{UNCHANGED_NOTE.format(name=name, group=group.title)}"
+    text = f"{answer}\n\n{UNCHANGED_NOTE.format(name=name, group=group.title)}"
+    if not isinstance(answer, str) or not answer.strip() or answer.lstrip().startswith(WARNING_PREFIXES):
+        return text, None
+    return text, {"agent": name, "content": answer}
+
+
+def verbatim_reply(context, called_tools: list[str], changes_before: int) -> str | None:
+    """CR-13: the reply for a turn whose only tool call was one specialist with response_mode
+    "verbatim": a one-line header, then the specialist content byte for byte. None (Champion's own
+    reply) for several calls, a synthesis result, files changed or a "no" in this turn.
+    Decided from the structured ``context.turn_results`` only, never from the answer text."""
+    results = getattr(context, "turn_results", None) or []
+    if len(called_tools) != 1 or len(results) != 1:
+        return None
+    entry = results[0]
+    if entry.get("response_mode") != VERBATIM or entry.get("tool") != called_tools[0]:
+        return None
+    if getattr(context, "declined", None):
+        return None
+    audit = getattr(context, "audit", None)
+    if audit is not None and audit.change_count() != changes_before:
+        return None
+    return f"{VERBATIM_HEADER.format(agent=entry['agent'])}\n{entry['content']}"
 
 
 def failure_detail(error: Exception) -> str:
@@ -408,10 +437,18 @@ def build_specialist_tool(spec: SpecialistSpec, model: Model, config: Config | N
             result = await invoke_specialist(ctx, sent)
             if isinstance(result, str) and result.startswith(FAILED_PREFIX):  # CR-11
                 result += changes_note(context, count_before)
+            verbatim = None
             if spec.members:
-                result = single_answer(spec, relay.pop(spec.tool_name, None), result)
+                result, verbatim = single_answer(spec, relay.pop(spec.tool_name, None), result)
             elif parent is not None and parent.tool_name in relay:
                 relay[parent.tool_name]["answers"].append((display_name(spec, parent), result))
+            if parent is None:  # CR-13: structured result of this top-level call
+                context.turn_results.append({
+                    "tool": spec.tool_name,
+                    "agent": verbatim["agent"] if verbatim else spec.title,
+                    "response_mode": VERBATIM if verbatim else SYNTHESIS,
+                    "content": verbatim["content"] if verbatim else result,
+                })
             return result
 
         return await run_guarded_async(ctx, spec.tool_name, _arguments(raw_arguments), run)

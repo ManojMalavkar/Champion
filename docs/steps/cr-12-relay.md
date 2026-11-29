@@ -1,7 +1,7 @@
 # CR-12: the user's words reach the specialists; one sub-agent answer goes up unchanged
 
 Branch `main`, built 29 Nov 2026 on `817a43f`. Committed and pushed 29 Nov 2026 (user OK), merged into
-`track/pydyna`; Linux check pending.
+`track/pydyna`. Linux check done (see the end); the last layer is CR-13.
 
 ## Why
 
@@ -48,3 +48,13 @@ Serverless: `main` 536 passed (openai-agents 0.24.0 and 0.26.0); applied on `tra
 "Show the fields of *MAT_024 with their units and source." Expected: the Keyword table with the alias,
 "PyDyna codegen schema, curated reference" and "not in the data" units, marked "passed on unchanged
  by PyDyna" in the specialist result, copied by Champion. Then step a of T1.2 again (no added plate).
+
+## Linux check (29 Nov 2026, `c95c71c`, 740 passed)
+
+* `*MAT_024` question: `pydyna_agent` and `pydyna_keyword_agent` got the user's words unchanged;
+  Keyword called `lookup_keyword` once (7768 chars) and answered 2224 chars; PyDyna returned 2282 chars
+  (the answer plus the note): passed on unchanged. Champion's final reply rewrote it ("not in the data"
+  -> "-" with a false note, a source per field, alias dropped) -> CR-13.
+* `shell_part.py`: the orchestrator added no values; PyDyna added only "Provide the full script
+  content."; the Code sub-agent added `*CONTROL_TERMINATION` 0.01 s, `*CONTROL_TIMESTEP` and the
+  outputs from `deck_skeleton` -> T1.2.3 on the track.
