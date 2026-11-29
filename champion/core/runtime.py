@@ -246,7 +246,8 @@ class ChampionRuntime:
 
         self.route = None
         routes = getattr(self.agent, "champion_routes", ())
-        if not routes or not self.config.get("orchestration.route_first_call"):
+        if (not routes or not self.config.get("orchestration.route_first_call")
+                or self.config.get("orchestration.route_mode") != "tool_choice"):  # CR-16: direct is done before
             return self.agent
         self.route = route_choice(text, routes, enabled_tool_names(self.agent, self.context))
         if self.route is None:
@@ -284,6 +285,49 @@ class ChampionRuntime:
             return None  # the models answer (they see the same tools)
         return f"{DIRECT_HEADER.format(agent=agent, tool=tool.name)}\n{result}"
 
+    async def direct_route(self, text: str, recorder: ToolEventRecorder, changes_before: int):
+        """CR-16 (Linux 29 Nov 2026: the orchestrator rewrote the task every time, "MAT_ADD_EROSION",
+        "two nodes and one quad element"; atlas/gpt-oss-120b ignores tool_choice): when the user's message
+        matches exactly one specialist's route_patterns (orchestration.route_mode: direct), Champion calls
+        that specialist itself with the user's words as the task and shows its answer under a fixed
+        header; the orchestrator model is not called. Returns (reply, verbatim, usage) or None."""
+        import json
+        import time
+        from types import SimpleNamespace
+
+        from agents.tool_context import ToolContext
+        from agents.usage import Usage
+
+        from champion.agents.orchestrator import (DECLINED_ANSWER, ORCHESTRATOR_NAME, REQUIRED, ROUTE_HEADER,
+                                                  enabled_tool_names, route_choice, verbatim_reply)
+
+        routes = getattr(self.agent, "champion_routes", ())
+        if (not routes or not self.config.get("orchestration.route_first_call")
+                or self.config.get("orchestration.route_mode") != "direct"):
+            return None
+        name = route_choice(text, routes, enabled_tool_names(self.agent, self.context))
+        tool = next((t for t in self.agent.tools if getattr(t, "name", "") == name), None)
+        if name in (None, REQUIRED) or tool is None:
+            return None  # no match or several: the model decides
+        self.route = name
+        raw = json.dumps({"input": text}, ensure_ascii=False)
+        recorder.direct_call(ORCHESTRATOR_NAME, name, raw)
+        started = time.monotonic()
+        ctx = ToolContext(self.context, usage=Usage(), tool_name=name, tool_call_id=f"route-{uuid.uuid4().hex}",
+                          tool_arguments=raw, agent=SimpleNamespace(name=ORCHESTRATOR_NAME))
+        result = str(await tool.on_invoke_tool(ctx, raw))
+        recorder.direct_result(ORCHESTRATOR_NAME, name, raw, result, time.monotonic() - started)
+        used = ctx.usage
+        usage = TurnUsage(used.requests, used.input_tokens, used.output_tokens, used.total_tokens)
+        verbatim = verbatim_reply(self.context, [name], changes_before)  # CR-13: e.g. PyDyna/Keyword
+        if verbatim is not None:
+            return verbatim, True, usage
+        if result == DECLINED_ANSWER or result.startswith(("ERROR:", "BLOCKED:")):
+            return result, False, usage  # a "no", a failed specialist (CR-11 says why) or a block
+        entries = getattr(self.context, "turn_results", None) or []
+        agent = entries[-1].get("agent") if entries else name
+        return f"{ROUTE_HEADER.format(agent=agent)}\n\n{result}", False, usage
+
     async def ask(self, text: str, on_tool_event: Callable[[ToolEvent], None] | None = None) -> TurnResult:
         self.context.user_request = text  # CR-12: specialists get it word for word (without notes)
         self.context.relay = {}
@@ -305,6 +349,14 @@ class ChampionRuntime:
                                               {"role": "assistant", "content": direct}])
                 status = "done"
                 return TurnResult(text=direct, tool_events=recorder.events, usage=TurnUsage(), verbatim=True)
+            routed = await self.direct_route(self.context.user_request, recorder, changes_before)  # CR-16
+            if routed is not None:
+                reply, verbatim, usage = routed
+                await self.session.add_items([{"role": "user", "content": text},
+                                              {"role": "assistant", "content": reply}])
+                status = "done"
+                self.total_usage.add(usage)
+                return TurnResult(text=reply, tool_events=recorder.events, usage=usage, verbatim=verbatim)
             result = await Runner.run(
                 self.routed_agent(self.context.user_request),
                 text,

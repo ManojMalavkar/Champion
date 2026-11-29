@@ -359,6 +359,9 @@ def with_original_task(raw_arguments: str, original: str, label: str) -> str:
 # CR-14 (Linux 29 Nov 2026: "*MAT_024" answered twice from the model's memory, no tool called)
 NO_TOOL_NOTE = "(Champion answered from the model's own knowledge: no specialist or tool was used.)"
 REQUIRED = "required"
+# CR-16: the header of a routed specialist's own answer (Champion called it with the user's words)
+ROUTE_HEADER = "{agent} answered (Champion passed your message on word for word and did not rewrite the answer):"
+ROUTE_MODES = ("direct", "tool_choice")
 
 
 def route_choice(text: str, routes, enabled) -> str | None:

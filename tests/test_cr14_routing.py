@@ -27,6 +27,9 @@ PLAIN = SpecialistSpec(name="cr14_plain", title="Plain", description="Plain.", i
 
 
 def make_config(tmp_path, extra=""):
+    # CR-16: these tests are the tool_choice mode (route_mode: direct is tested in test_cr16_direct_route.py)
+    extra = (extra.replace("orchestration:\n", "orchestration:\n  route_mode: tool_choice\n", 1)
+             if "orchestration:\n" in extra else extra + "orchestration:\n  route_mode: tool_choice\n")
     (tmp_path / "work").mkdir(exist_ok=True)
     (tmp_path / "cfg").mkdir(exist_ok=True)
     (tmp_path / "cfg" / "config.yaml").write_text(
