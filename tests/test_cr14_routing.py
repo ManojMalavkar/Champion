@@ -114,5 +114,5 @@ def test_check_spec_refuses_bad_route_patterns():
     assert "route_patterns must be a tuple of non-empty strings" in check_spec(listed)
     member = SpecialistSpec(name="cr14_member", title="M", description="M.", instructions="M.", route_patterns=(KEYWORD,))
     group = SpecialistSpec(name="cr14_group", title="G", description="G.", instructions="G.", members=(member,))
-    assert any("cannot declare route_patterns" in p for p in check_spec(group))
+    assert check_spec(group) == []  # CR-16.1: a member of a group may declare them (member route)
     assert check_spec(ROUTED) == []
