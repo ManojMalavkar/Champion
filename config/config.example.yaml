@@ -45,6 +45,7 @@ orchestration:
   direct_answers: true              # CR-15: e.g. "fields of *MAT_024" answered by its tool, no model (false: models)
   route_mode: direct                # CR-16: direct = Champion calls the matched specialist with your words;
                                     #   tool_choice = CR-14 (only for servers that honour tool_choice)
+  member_routes: true               # CR-16.1: inside a group (PyDyna), the one matching sub-agent gets your words
 
 policy:
   default_level: "1.1"              # 1.1, 1.2, 2.1, 2.2 or custom (quote the number)

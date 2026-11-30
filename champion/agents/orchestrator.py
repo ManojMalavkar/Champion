@@ -31,11 +31,15 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
+import time
+import uuid
+from types import SimpleNamespace
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from agents import Agent, FunctionTool, RunConfig, RunContextWrapper
 from agents.agent import ToolsToFinalOutputResult
+from agents.tool_context import ToolContext
 from agents.exceptions import MaxTurnsExceeded, ModelBehaviorError
 from agents.models.interface import Model
 
@@ -497,7 +501,10 @@ def build_specialist_tool(spec: SpecialistSpec, model: Model, config: Config | N
     register(ToolRule(spec.tool_name, "none",
                       f"Specialist agent {display_name(spec, parent)}; its own tools check their rights"))
     max_turns = spec.max_turns or (config.get("orchestration.specialist_max_turns") if config else 20)
-    tool = build_specialist_agent(spec, model, config, parent, models).as_tool(
+    agent = build_specialist_agent(spec, model, config, parent, models)
+    member_tools = {getattr(t, "name", ""): t for t in agent.tools}
+    member_routes = tuple((m.tool_name, m.route_patterns) for m in spec.members if m.route_patterns)  # CR-16.1
+    tool = agent.as_tool(
         tool_name=spec.tool_name,
         tool_description=spec.description.strip(),
         max_turns=max_turns,
@@ -520,8 +527,38 @@ def build_specialist_tool(spec: SpecialistSpec, model: Model, config: Config | N
         if spec.members:
             relay[spec.tool_name] = {"task": _arguments(sent).get("input", ""), "answers": []}
 
+        async def member_route() -> str | None:
+            """CR-16.1 (Linux 30 Nov 2026: PyDyna rewrote the user's words for its sub-agents, adding pandas,
+            a CSV name and "Model, Part, Material" classes): when the group's task is the user's message
+            word for word and exactly one member's route_patterns match it, Champion calls that member
+            with these words; the group's model is not called. None: the group's model decides."""
+            if not member_routes or (config is not None and not config.get("orchestration.member_routes")):
+                return None
+            words = (context.user_request or "").strip()
+            task = _arguments(sent).get("input")
+            if not words or not isinstance(task, str) or task.strip() != words:
+                return None
+            wrapper = RunContextWrapper(context)
+            offered = {name for name, _ in member_routes
+                       if name in member_tools and _tool_enabled(member_tools[name], wrapper, None)}
+            name = route_choice(words, member_routes, offered)
+            if name in (None, REQUIRED):
+                return None
+            group, raw = display_name(spec, parent), json.dumps({"input": words}, ensure_ascii=False)
+            recorder = getattr(context, "recorder", None)
+            if recorder is not None:
+                recorder.direct_call(group, name, raw)
+            started = time.monotonic()
+            member_ctx = ToolContext(context, usage=ctx.usage, tool_name=name, tool_call_id=f"member-{uuid.uuid4().hex}",
+                                     tool_arguments=raw, agent=SimpleNamespace(name=group))
+            answer = str(await member_tools[name].on_invoke_tool(member_ctx, raw))
+            if recorder is not None:
+                recorder.direct_result(group, name, raw, answer, time.monotonic() - started)
+            return answer
+
         async def run() -> str:
-            result = await invoke_specialist(ctx, sent)
+            routed = await member_route() if spec.members else None
+            result = routed if routed is not None else await invoke_specialist(ctx, sent)
             if isinstance(result, str) and result.startswith(FAILED_PREFIX):  # CR-11
                 result += changes_note(context, count_before)
             verbatim = None
