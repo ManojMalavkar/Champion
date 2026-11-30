@@ -79,6 +79,7 @@ DEFAULTS: dict[str, Any] = {
         "route_first_call": True,  # CR-14: a message matching a specialist's route_patterns goes to it first
         "direct_answers": True,  # CR-15: a matching request is answered by its tool, no model call
         "route_mode": "direct",  # CR-16: direct (Champion calls the specialist) or tool_choice (CR-14)
+        "member_routes": True,  # CR-16.1: inside a group, the one matching sub-agent gets the user's words
     },
     "policy": {
         "default_level": "1.1",
@@ -519,6 +520,7 @@ def validate(data: dict) -> list[str]:
     boolean("orchestration.prevent_repeated_action")
     boolean("orchestration.route_first_call")
     boolean("orchestration.direct_answers")
+    boolean("orchestration.member_routes")
     if get("orchestration.route_mode") not in ("direct", "tool_choice"):  # CR-16
         errors.append("orchestration.route_mode must be direct or tool_choice")
 
