@@ -46,7 +46,9 @@ def setup(tmp_path):
     work.mkdir()
     folder = tmp_path / "config"
     folder.mkdir()
-    (folder / "config.yaml").write_text(f"llm:\n  model_id: m\nexecution:\n  working_directory: '{work}'\n")
+    # CR-16.1: these tests script PyDyna's own model, so the member route is off
+    (folder / "config.yaml").write_text(f"llm:\n  model_id: m\nexecution:\n  working_directory: '{work}'\n"
+                                        "orchestration:\n  member_routes: false\n")
     return load_config(folder / "config.yaml", env={}, cwd=tmp_path), work
 
 

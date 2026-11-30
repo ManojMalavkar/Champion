@@ -81,6 +81,7 @@ from champion.specialists.pydyna import records as rec
 from champion.specialists.pydyna import templates as tpl
 from champion.tools.checks import code_check
 from champion.tools.edit import file_create, file_edit, file_write
+from champion.tools.filesystem import filesystem_read
 from champion.tools.guard import ToolError, run_guarded
 
 EMBED_MODEL = "BAAI/bge-small-en-v1.5"
@@ -713,8 +714,15 @@ KEYWORD_TOOLS = (keyword_fields, lookup_keyword, search_keyword, validate_keywor
 # T1.2: the core write tools and both validators through guard.py (Code sub-agent only);
 # T1.2.2: every write that changes a file runs both validators on it (guard rule 3)
 CODE_CHECKS = (guard.validator_tool(check_pydyna_script), guard.validator_tool(code_check))
-CODE_TOOLS = (pydyna_template, lookup_api, search_pydyna_api, lookup_keyword, CODE_CHECKS[0],
+# T1.2.6 (Linux 30 Nov 2026: shell_part.py existed, Code had no read tool and invented the SHA-256 for
+# file_write): filesystem_read gives the file text and its SHA-256
+CODE_TOOLS = (pydyna_template, lookup_api, search_pydyna_api, lookup_keyword, CODE_CHECKS[0], filesystem_read,
               *(guard.write_tool(tool, CODE_CHECKS) for tool in (file_create, file_edit, file_write)),
               CODE_CHECKS[1])
-DPF_POST_TOOLS = (search_pydpf_post, dpf_template, lookup_dpf_api, find_dpf_operators, check_dpf_script)
-DPF_CORE_TOOLS = (search_pydpf_core, dpf_template, lookup_dpf_api, find_dpf_operators, check_dpf_script)
+# T1.3.2 (Linux 30 Nov 2026: "Write a PyDPF script energies.py ..." gave the code but no file): the DPF
+# sub-agents write .py scripts with the same guard as Code; check_dpf_script and code_check run on every write
+DPF_CHECKS = (guard.validator_tool(check_dpf_script), guard.validator_tool(code_check))
+DPF_FILE_TOOLS = (DPF_CHECKS[0], filesystem_read,
+                  *(guard.write_tool(tool, DPF_CHECKS) for tool in (file_create, file_edit, file_write)), DPF_CHECKS[1])
+DPF_POST_TOOLS = (search_pydpf_post, dpf_template, lookup_dpf_api, find_dpf_operators, *DPF_FILE_TOOLS)
+DPF_CORE_TOOLS = (search_pydpf_core, dpf_template, lookup_dpf_api, find_dpf_operators, *DPF_FILE_TOOLS)

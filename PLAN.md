@@ -2031,6 +2031,8 @@ Pushed, all serverless suites green (`main` 589 passed; `track/pydyna` 838 passe
 | CR-16 | main `c216531`, track merge `4fda8bf`, `bd91f7d` | direct route: one matching specialist gets the user's words, no orchestrator model, fixed header |
 | T1.2.5 | track `5ecc954` | check_pydyna_script: shell with < 3 distinct nodes = error; *CONTROL_ / *DATABASE_ / deck.title not in the request = warning; template without title |
 | T1.3.1 | track `c678e18` | dpf_template binout_global_energies (check_dpf_script + code_check clean); SECFORC: no reader in DPF 0.16.3 |
+| CR-16.1 | main `eeca5dd`, `5e5fa14` | 30 Nov (user asked): the one matching sub-agent gets the user's words; members may declare route_patterns |
+| T1.1.4 / T1.2.6 / T1.3.2 | track (this commit) | 30 Nov: Keyword explains without keyword_fields; Code reads files (no invented SHA); DPF agents write checked .py scripts |
 
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).

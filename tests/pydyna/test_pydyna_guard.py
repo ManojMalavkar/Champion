@@ -34,7 +34,9 @@ def setup(tmp_path):
     work.mkdir()
     folder = tmp_path / "config"
     folder.mkdir()
-    (folder / "config.yaml").write_text(f"llm:\n  model_id: m\nexecution:\n  working_directory: '{work}'\n")
+    # CR-16.1: these tests script PyDyna's own model, so the member route is off
+    (folder / "config.yaml").write_text(f"llm:\n  model_id: m\nexecution:\n  working_directory: '{work}'\n"
+                                        "orchestration:\n  member_routes: false\n")
     return load_config(folder / "config.yaml", env={}, cwd=tmp_path), work
 
 
@@ -279,7 +281,7 @@ def test_every_write_runs_both_checks_on_the_file_and_counts_the_cycle(setup):
     assert "first version has problems" in created  # the cycle is counted
     assert '"ok": true' in edited and "\nOK     " in edited and "both checks pass; correction count reset" in edited
     state = guard.attempts(runtime.context)[str((work / "x.py").resolve())]
-    assert state.cycles == 0 and state.passed == guard.VALIDATORS
+    assert state.cycles == 0 and state.passed == {"check_pydyna_script", "code_check"}
     assert {r["tool"] for r in audit.recent(50)} >= {"file_create", "file_edit", "code_check", "check_pydyna_script"}
 
 

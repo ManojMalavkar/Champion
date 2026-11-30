@@ -49,7 +49,8 @@ from typing import Any
 import champion
 
 MAX_FAILED_CORRECTIONS = 3
-VALIDATORS = frozenset({"check_pydyna_script", "code_check"})
+VALIDATORS = frozenset({"check_pydyna_script", "check_dpf_script", "code_check"})  # T1.3.2: DPF too
+SCRIPT_CHECKS = frozenset({"check_pydyna_script", "check_dpf_script"})  # "both checks": code_check + one of these
 PACKAGE_ROOT = Path(champion.__file__).resolve().parent
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*\.py$")
 CHECK_ROW = re.compile(r"^(OK|ERROR)\s+(.+?) \((?:python|json|yaml|toml)\)(?::|$)")  # code_check rows
@@ -89,7 +90,7 @@ class Attempts:
             return self.stopped
         if ok:
             self.passed.add(validator)
-            if not self.counted and VALIDATORS <= self.passed:
+            if not self.counted and "code_check" in self.passed and self.passed & SCRIPT_CHECKS:
                 had = self.cycles
                 self.cycles, self.failed_contents, self.previous = 0, set(), {}
                 return f"{name}: both checks pass" + ("; correction count reset" if had else "")
@@ -174,7 +175,7 @@ CHECKED = "Champion checked the written file:"
 
 
 def check_arguments(tool_name: str, path: str) -> dict:
-    return {"path": path} if tool_name == "check_pydyna_script" else {"paths": [path]}
+    return {"path": path} if tool_name in ("check_pydyna_script", "check_dpf_script") else {"paths": [path]}
 
 
 async def _check_written(ctx: Any, path: str, result: Any, checks: tuple) -> Any:
@@ -274,7 +275,7 @@ def validator_tool(tool: Any) -> Any:
         args = _arguments(raw)
         if args is None or not isinstance(result, str):
             return result
-        if tool.name == "check_pydyna_script":
+        if tool.name in ("check_pydyna_script", "check_dpf_script"):  # same JSON result (script_check)
             return _pydyna_result(ctx.context, args, result)
         return _code_check_result(ctx.context, args, result)
 

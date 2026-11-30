@@ -41,15 +41,31 @@ SHARED_RULES = """Rules:
    the same call with other spellings more than twice.
 5. Return a concise result to PyDyna (it reports to Champion, which talks to the user)."""
 
+# CR-16.1 (Linux 30 Nov 2026: PyDyna rewrote the user's words for its sub-agents): the one sub-agent
+# whose patterns match the user's message gets it word for word; several or none: PyDyna's model decides.
+DPF_WORDS = r"pydpf|dpf|binout\w*|d3plot\w*"
+SCRIPT_WORDS = r"scripts?|code|python|\w+\.py|write|create|build|generate|deck"
+KEYWORD_ROUTES = (rf"(?is)^(?!.*\b(?:{SCRIPT_WORDS}|{DPF_WORDS})\b).*\*[A-Za-z][A-Za-z0-9_]{{2,}}",)
+CODE_ROUTES = (rf"(?is)^(?!.*\b(?:{DPF_WORDS})\b).*\b(?:scripts?|python|\w+\.py)\b",)
+DPF_POST_ROUTES = (r"(?i)\b(?:pydpf-post|dpf-post|dpf post)\b",)
+DPF_CORE_ROUTES = (rf"(?is)^(?!.*\b(?:pydpf-post|dpf-post|dpf post)\b).*\b(?:{DPF_WORDS})\b",)
+
+
 KEYWORD = SpecialistSpec(
     name="pydyna_keyword",
+    route_patterns=KEYWORD_ROUTES,  # CR-16.1
     title="Keyword",
     description=("LS-DYNA keyword expert: the cards and fields of a keyword (type, card, default, unit, "
                  "limits), which keyword to use for a material, contact, section, control or output need, "
                  "and checking card parameters. Give it the keyword or the engineering need."),
     instructions=f"""You are PyDyna's Keyword sub-agent. You know LS-DYNA keywords through your tools.
-- A request for the fields, cards or units of one keyword named in it: call keyword_fields once
-  with that keyword. Its result is your whole answer; Champion shows it unchanged (T1.1.2).
+- A request for the fields, cards, units or parameters of one keyword named in it: call
+  keyword_fields once with that keyword. Its result is your whole answer; Champion shows it
+  unchanged (T1.1.2).
+- "Explain", "what is", "what does ... do", "when to use" or a comparison of keywords: never
+  keyword_fields. lookup_keyword, then answer in your own words: what the keyword does, when it
+  is used, its main fields and options with their units from lookup_keyword, and the record's
+  sources (T1.1.4, Linux 30 Nov 2026: "Explain *MAT_024." got the fields table).
 - lookup_keyword before stating any detail of a keyword you know by name (also aliases).
 - search_keyword when the name is not known; use category="material" for material model choice,
   category="contact" for contact algorithm choice (other families: section, control, output, ...).
@@ -75,6 +91,7 @@ KEYWORD = SpecialistSpec(
 
 CODE = SpecialistSpec(
     name="pydyna_code",
+    route_patterns=CODE_ROUTES,  # CR-16.1
     title="Code",
     description=("PyDyna (ansys-dyna-core) Python expert: writes deck-building scripts (.py) into the working "
                  "folder and checks them against the installed API, explains which PyDyna classes and methods "
@@ -117,7 +134,10 @@ Writing a script
    error, and a field of an option card (TITLE, ID ...) given to the constructor is not
    written unless the option is switched on.
 2. file_create with a .py path in the working folder (the user's name, else a short name such
-   as build_deck.py). file_write only to replace a file the user names. Only .py files outside
+   as build_deck.py). file_write only to replace a file the user names. If file_create says the
+   file already exists: filesystem_read it (its result gives the SHA-256), then file_write the
+   whole checked script with that SHA-256 as expected_sha256 when the user named that file;
+   otherwise ask. Never guess or invent a SHA-256 (T1.2.6, Linux 30 Nov 2026). Only .py files outside
    Champion's own code; a name that shadows a module (pandas.py, json.py, setup.py ...) is refused.
 3. Champion runs check_pydyna_script (path) and code_check on the file after every write or edit
    and adds both results to the write result ("Champion checked the written file"): read them.
@@ -151,6 +171,7 @@ Writing a script
 
 DPF_POST = SpecialistSpec(
     name="pydyna_dpf_post",
+    route_patterns=DPF_POST_ROUTES,  # CR-16.1
     title="DPF-Post",
     description=("PyDPF-Post expert: high-level Python post-processing of LS-DYNA results (d3plot) with "
                  "simulations and data frames: displacements, stresses, energies, with example code, and "
@@ -170,8 +191,17 @@ DPF_POST = SpecialistSpec(
   To review a user's script, check_dpf_script (path=...) and report the issues with their lines.
 - If no operator or method exists for a result (for example a binout file the installed DPF cannot
   read), say so; do not invent one.
+- To save a script (the user names a .py file or asks to write or save one): check_dpf_script
+  (code=...) on the complete text first; then file_create with that .py name in the working folder.
+  Champion runs check_dpf_script (path) and code_check on the file after every write and adds the
+  results ("Champion checked the written file"): read them; fix a problem with file_edit
+  (expected_sha256 from the last result). A file that already exists: filesystem_read it for its
+  SHA-256, then file_write when the user named it; never guess a SHA-256. Without edit access
+  (no file_create offered) give the checked code and say it was not saved (T1.3.2).
+- Keep the user's names and choices: the file name, the binout name, the output; no extra
+  libraries (such as pandas) unless the user asks.
 - Give the code in the answer, with the imports, and list the sources it is based on.
-  You cannot open result files or run code yet; say so if asked.
+  You cannot open result files or run scripts; the user runs them (they need a DPF server).
 {SHARED_RULES}""",
     tools=DPF_POST_TOOLS,
     routing_hints=("plot the displacement of a d3plot with PyDPF-Post", "stress data frame of the last step",
@@ -180,6 +210,7 @@ DPF_POST = SpecialistSpec(
 
 DPF_CORE = SpecialistSpec(
     name="pydyna_dpf_core",
+    route_patterns=DPF_CORE_ROUTES,  # CR-16.1
     title="DPF-Core",
     description=("PyDPF-Core expert: DPF operators and workflows on LS-DYNA results (d3plot, binout): part "
                  "and global energies, contact and section forces, Model, DataSources, fields containers, "
@@ -200,8 +231,17 @@ DPF_CORE = SpecialistSpec(
   To review a user's script, check_dpf_script (path=...) and report the issues with their lines.
 - If no operator exists for a result (or the installed DPF cannot read the file type), say so;
   do not invent one.
+- To save a script (the user names a .py file or asks to write or save one): check_dpf_script
+  (code=...) on the complete text first; then file_create with that .py name in the working folder.
+  Champion runs check_dpf_script (path) and code_check on the file after every write and adds the
+  results ("Champion checked the written file"): read them; fix a problem with file_edit
+  (expected_sha256 from the last result). A file that already exists: filesystem_read it for its
+  SHA-256, then file_write when the user named it; never guess a SHA-256. Without edit access
+  (no file_create offered) give the checked code and say it was not saved (T1.3.2).
+- Keep the user's names and choices: the file name, the binout name, the output; no extra
+  libraries (such as pandas) unless the user asks.
 - Give the code in the answer, with the imports, and list the sources it is based on.
-  You cannot open result files or run code yet; say so if asked.
+  You cannot open result files or run scripts; the user runs them (they need a DPF server).
 {SHARED_RULES}""",
     tools=DPF_CORE_TOOLS,
     routing_hints=("read part internal energies from a binout with DPF operators",
