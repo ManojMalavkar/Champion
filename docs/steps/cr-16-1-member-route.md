@@ -22,7 +22,11 @@ DPF-Core. The sub-agents followed that summary (CR-12 adds the user's words only
 * No match, several matches, a task that differs from the user's message, or
   `orchestration.member_routes: false`: the group's model decides as before.
 
+* `check_spec`: a member of a group may now declare `route_patterns` (CR-14 refused them; they had no
+  use below the top level before CR-16.1).
+
 ## Tests
 
-`tests/test_cr161_member_route.py` (6). Mutations 8, all caught (never, several -> first, any task,
-switch ignored, rewritten task sent, no lines, usage lost, audit agent). Serverless `main` 595 passed.
+`tests/test_cr161_member_route.py` (7); `tests/test_cr14_routing.py` updated (a member may declare them).
+Mutations 9, all caught (never, several -> first, any task, switch ignored, rewritten task sent, no
+lines, usage lost, audit agent, CR-14 member refusal kept). Serverless `main` 596 passed.

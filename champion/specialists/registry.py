@@ -83,11 +83,10 @@ def load_problems() -> list[str]:
 
 
 def route_pattern_problems(patterns, depth: int) -> list[str]:
-    """CR-14: route_patterns is a tuple of valid regular expressions, only on a top-level specialist."""
+    """CR-14: route_patterns is a tuple of valid regular expressions. CR-16.1: a member of a group may
+    declare them too (member route); groups are at most 2 levels deep, so there is no deeper case."""
     if not isinstance(patterns, tuple) or not all(isinstance(p, str) and p for p in patterns):
         return ["route_patterns must be a tuple of non-empty strings"]
-    if patterns and depth >= 1:
-        return ["a sub-agent cannot declare route_patterns (declare them on the group)"]
     problems = []
     for pattern in patterns:
         try:

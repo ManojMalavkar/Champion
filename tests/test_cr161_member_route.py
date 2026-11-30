@@ -66,6 +66,11 @@ def test_the_chat_shows_the_member_line_under_the_group(tmp_path):
     assert USER in lines[1]
 
 
+def test_members_of_a_top_level_group_may_declare_route_patterns():
+    from champion.specialists.registry import check_spec
+    assert check_spec(group(ONLY_CODE, PLAIN)) == [] and check_spec(group(CODE, DPF)) == []
+
+
 def test_several_matching_members_go_to_the_group_model(tmp_path):
     group_model = FakeModel([text("group answer")])
     rt, _ = make(tmp_path, group(CODE, DPF), {"g161": group_model})
