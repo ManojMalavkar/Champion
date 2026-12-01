@@ -29,12 +29,48 @@ llm:
   api_key_env: DATABRICKS_TOKEN     # name of the environment variable containing the API token
   base_url: https://adb-5678659344564033.13.azuredatabricks.net/ai-gateway/mlflow/v1                   # null = api.openai.com (set later for a gateway)
   tracing: false                    # true would send SDK traces to OpenAI
+  verify_tls: true                  # false = do not verify the server certificate (like curl -k);
+                                    # only allowed with an internal base_url. Better: export SSL_CERT_FILE
+                                    # with the company CA bundle and keep this true.
+  api: auto                         # model API: auto (openai: Responses, databricks: Chat Completions),
+                                    # responses or chat. Use chat for a vLLM/LiteLLM server that answers
+                                    # "Unknown input type: mcp_call" (shown as HTTP 429).
+
+# CR-17: Stellantis GenAI platform, used with llm.provider bedrock (AWS Bedrock, e.g. model_id
+# us.anthropic.claude-opus-4-6-v1, CRI profile IDs, region us-east-1) or guardian (Azure OpenAI; model_id =
+# deployment: gpt-4.1, gpt-5, gpt-5-mini, gpt-5.1). Leave llm.base_url empty; llm.api auto (Chat Completions).
+# Secrets in the environment or .env (chmod 600): GENAI_CLIENT_ID, GENAI_CLIENT_SECRET, and GENAI_API_KEY
+# for Guardian. Bedrock needs boto3: pip install -e ".[bedrock]".
+genai:
+  environment: null                 # preprod or prod (must be set for bedrock / guardian)
+  client_id_env: GENAI_CLIENT_ID
+  client_secret_env: GENAI_CLIENT_SECRET
+  api_key_env: GENAI_API_KEY        # Guardian only
+  cert_file: null                   # mTLS client certificate, e.g. ~/.champion/genai/certificate-genai.pem
+  key_file: null                    # its key, e.g. ~/.champion/genai/preprod-genai-mtls.key (chmod 600)
+  ca_bundle: null                   # CA file for the servers; null = default CAs
+  scope: prd:ge1                    # PingFederate scope
+  token_url: null                   # null = PingFederate of the environment
+  bedrock:
+    endpoint_url: null              # null = gateway of the environment
+    region: us-east-1
+    max_tokens: 8192                # answer limit when an agent sets none
+    read_timeout_seconds: 300
+  guardian:
+    endpoint: null                  # null = https://{region}.<environment> Guardian URL
+    region: eu                      # only eu for now
+    api_version: "2024-02-01"
 
 orchestration:
   max_steps: 8                      # orchestrator turns per request
   specialist_max_turns: 20          # turns inside one specialist call
   history_turns: 10                 # earlier conversation turns sent with each request
   prevent_repeated_action: true
+  route_first_call: true            # CR-14: e.g. *MAT_024 or "PyDyna" goes to PyDyna first (false: model decides)
+  direct_answers: true              # CR-15: e.g. "fields of *MAT_024" answered by its tool, no model (false: models)
+  route_mode: direct                # CR-16: direct = Champion calls the matched specialist with your words;
+                                    #   tool_choice = CR-14 (only for servers that honour tool_choice)
+  member_routes: true               # CR-16.1: inside a group (PyDyna), the one matching sub-agent gets your words
 
 policy:
   default_level: "1.1"              # 1.1, 1.2, 2.1, 2.2 or custom (quote the number)
@@ -82,30 +118,61 @@ storage:
   log_dir: logs
 
 agents:
-  pydyna:
-    enabled: true
   linux_coder:
     enabled: true
+    # model_id: atlas/glm-5.3-flash  # CR-8: this agent's own model; without it: llm.model_id
   coder:
     enabled: true
+  # A group's model_id is used by its sub-agents unless a sub-agent sets its own, e.g.
+  # pydyna:      {model_id: atlas/qwen3.8-27b}
+  # pydyna_code: {model_id: atlas/glm-5.3-flash}
+  # The orchestrator and memory summaries always use llm.model_id. All models share llm.base_url,
+  # the key and llm.api; an unknown agent name stops Champion at start.
 
-pydyna:
-  database_path: null               # existing Chroma vector_db folder (step 3)
-  keyword_reference_path: null      # knowledge-base/keyword_reference.jsonl (step 3)
-  python_path: null                 # Python with ansys-dyna-core (step 8)
+# M1: limits of the core file tools (were pydyna.*; the old names still work with a warning)
+files:
   large_file_bytes: 104857600       # 100 MiB: files this size or larger use large-file mode
   max_model_bytes: 8589934592       # 8 GiB: larger files are refused
-  max_include_files: 1024
-  max_include_depth: 64
-  model_timeout_seconds: 120
-  max_memory_bytes: 4294967296
+  model_timeout_seconds: 120        # time limit of one pass over a large file
+  allow_module_names: []            # CR-10: new .py files never shadow a module (pandas.py, json.py ...);
+                                    # names listed here are allowed anyway, for example ["test"]
+
+# M1: knowledge layer. Each agent's root is <section>.knowledge_root in its own section
+# (default knowledge/<agent> in the project folder); see config/examples/.
+knowledge:
+  offline: true                     # embedding model from the local Hugging Face cache only
+  verify_hash: true                 # SHA-256 of the database files before and after opening
+  max_results: 20                   # most results of one search or lookup (1-100)
+  fetch_factor: 5                   # with an agent's filter: fetch this many times more, then filter
+  max_hit_chars: 1500               # text of one result is cut to this
+
+# M2: trusted programs and scripts as agent tools. The manifest is <folder>/programs.yaml
+# (see examples/programs/); every program must be trusted first: champion programs trust NAME
+programs:
+  folder: ~/.champion/programs      # null = no manifest (track programs only)
+  trust_file: ~/.champion/programs.trust  # pinned SHA-256 per program (mode 600)
+  max_direct_tools: 15              # more programs for one agent: programs_list / program_run
+  max_timeout_seconds: 3600         # upper bound of a program's timeout_seconds
 
 kb:
-  sources:
-    pydyna: null                    # local checkout of the PyDyna repository
-    pydpf_post: null                # local checkout of the PyDPF-Post repository
+  sources: {}                       # name: local checkout of a source repository
   max_source_file_bytes: 2097152    # 2 MiB: larger source files are skipped
 
 mcp:
   enabled: false
   servers: {}
+
+# M6 memory (champion/memory/, /memory in the chat). Off until checked on Linux.
+# With enabled: true, memory.max_turns replaces orchestration.history_turns.
+memory:
+  enabled: false
+  max_turns: 8                      # earlier turns sent with a request (1-50)
+  max_tokens: 16000                 # estimated budget for earlier turns + the new input
+  tool_output_chars: 2000           # tool outputs of older turns are cut to this
+  full_tool_turns: 2                # the last N turns keep their tool outputs whole
+  runtime_state: true               # L0: <working folder>/.champion/runtime/
+  keep_archived: 50                 # ended requests kept in runtime/archive/
+  summaries: true                   # L2: turns dropped from the history are summarised
+  preferences: true                 # L3: /memory set KEY VALUE
+  user_root: ~/.champion/memory     # ~ = your real home folder
+  project: null                     # FOLDER: summaries in FOLDER/.champion/memory

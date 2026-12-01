@@ -12,28 +12,43 @@ Design points:
   (``/ai-gateway/mlflow/v1``), which speaks the Chat Completions API, so the
   model is ``OpenAIChatCompletionsModel``; with ``openai`` it is
   ``OpenAIResponsesModel``.
+* CR-17: ``llm.provider: bedrock`` gives a ``BedrockChatClient`` (``core/bedrock.py``, Converse API
+  behind the same Chat Completions model), ``guardian`` an ``AsyncAzureOpenAI``; both with the
+  PingFederate token and the mTLS certificate of ``core/genai.py``.
 * Tracing is off unless ``llm.tracing`` is true (SDK traces go to OpenAI).
+* ``llm.verify_tls: false`` (only with an internal ``llm.base_url``) turns
+  the server certificate check off, like ``curl -k``; the chat start line and
+  ``champion doctor`` say so.
 * Conversation memory is an in-memory ``SQLiteSession``; only the last
   ``orchestration.history_turns`` turns are sent with each request, which keeps
   cost and context size bounded. ``new_session()`` forgets everything.
 * The access level (``level`` argument, else ``policy.default_level``) and
   the audit log (``storage.audit_db``) live in the run context (step 2).
+* M6 (CR-2), only with ``memory.enabled``: the history is chosen by the
+  memory library (``memory.max_turns`` turns within ``memory.max_tokens``,
+  older tool outputs cut); each ``ask()`` is one runtime-state request (L0)
+  ended as done, failed or cancelled; turns dropped from the history are
+  summarised right after the turn with the same model (L2). A failing
+  summary never fails the turn. ``new_session()`` also clears the working
+  memory.
 """
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from agents import (Agent, OpenAIChatCompletionsModel, OpenAIResponsesModel, RunConfig, Runner,
+from agents import (Agent, ModelSettings, OpenAIChatCompletionsModel, OpenAIResponsesModel, RunConfig, Runner,
                     SQLiteSession)
 from agents.models.interface import Model
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 
-from champion.core.config import PLACEHOLDER_MODEL, Config, get_openai_api_key
+from champion.core.config import (GENAI_PROVIDERS, PLACEHOLDER_MODEL, Config, agent_model_id, agent_model_ids, get_openai_api_key,
+                                  model_api)
 from champion.core.context import ChampionContext
 from champion.core.hooks import ToolEvent, ToolEventRecorder
 from champion.storage.audit import AuditLog
@@ -44,20 +59,36 @@ class RuntimeSetupError(RuntimeError):
 
 
 def build_client(config: Config, env: Mapping[str, str] | None = None) -> AsyncOpenAI:
+    provider = config.get("llm.provider")
+    if provider in GENAI_PROVIDERS:  # CR-17: Stellantis GenAI platform
+        from champion.core.genai import GenAISetupError
+
+        try:
+            if provider == "bedrock":
+                from champion.core.bedrock import build_bedrock_client
+
+                return build_bedrock_client(config, env)  # type: ignore[return-value]
+            from champion.core.genai import build_guardian_client
+
+            return build_guardian_client(config, env)
+        except GenAISetupError as exc:
+            raise RuntimeSetupError(str(exc)) from None
     api_key_env = config.get("llm.api_key_env")
     key, _source = get_openai_api_key(config.root, env, api_key_env)
     if key is None:
         raise RuntimeSetupError(
             f"{api_key_env} not found in the environment or .env; run 'champion doctor'"
         )
-    return AsyncOpenAI(api_key=key, base_url=config.get("llm.base_url"))
+    http_client = None if config.get("llm.verify_tls") else DefaultAsyncHttpxClient(verify=False)
+    return AsyncOpenAI(api_key=key, base_url=config.get("llm.base_url"), http_client=http_client)
 
 
-def build_model(config: Config, client: AsyncOpenAI) -> Model:
-    model_id = config.get("llm.model_id")
+def build_model(config: Config, client: AsyncOpenAI, model_id: str | None = None) -> Model:
+    """The model ``model_id`` (CR-8: an agent's own model) or llm.model_id, with the API of llm.api."""
+    model_id = model_id or config.get("llm.model_id")
     if model_id == PLACEHOLDER_MODEL:
         raise RuntimeSetupError("llm.model_id is not set in config.yaml; run 'champion doctor'")
-    if config.get("llm.provider") == "databricks":
+    if model_api(config) == "chat":
         return OpenAIChatCompletionsModel(model=model_id, openai_client=client)
     return OpenAIResponsesModel(model=model_id, openai_client=client)
 
@@ -79,13 +110,14 @@ def keep_last_turns(history: list, new_input: list, max_turns: int) -> list:
     return list(history) + list(new_input)
 
 
-def make_run_config(config: Config) -> RunConfig:
+def make_run_config(config: Config, memory: Any = None) -> RunConfig:
+    callback = memory.session_callback() if memory is not None else functools.partial(
+        keep_last_turns, max_turns=config.get("orchestration.history_turns"))
     return RunConfig(
         tracing_disabled=not config.get("llm.tracing"),
         trace_include_sensitive_data=False,
         workflow_name="Champion",
-        session_input_callback=functools.partial(
-            keep_last_turns, max_turns=config.get("orchestration.history_turns")),
+        session_input_callback=callback,
     )
 
 
@@ -108,6 +140,19 @@ class TurnResult:
     text: str
     tool_events: list[ToolEvent] = field(default_factory=list)
     usage: TurnUsage = field(default_factory=TurnUsage)
+    verbatim: bool = False  # CR-13.1: a specialist's answer shown unchanged; printed as plain text
+
+
+def check_agent_model_names(config: Config) -> None:
+    """CR-8, fail closed: every agents.<name>.model_id must name a registered agent or sub-agent
+    (also a switched-off one), so a typo never leaves an agent on the wrong model unnoticed."""
+    from champion.specialists.registry import registered_specialists
+
+    known = {item.name for spec in registered_specialists() for item in (spec, *spec.members)}
+    unknown = sorted(set(agent_model_ids(config)) - known)
+    if unknown:
+        raise RuntimeSetupError(f"agents.{unknown[0]}.model_id: there is no agent {unknown[0]!r} "
+                                f"(agents: {', '.join(sorted(known))}); fix or remove it in config.yaml")
 
 
 class ChampionRuntime:
@@ -124,24 +169,78 @@ class ChampionRuntime:
         self.audit = audit if audit is not None else AuditLog(config.get("storage.audit_db"))
         self.context = ChampionContext.from_config(config, level=level, audit=self.audit, access_file=access_file,
                                                    read=tuple(read), edit=tuple(edit), outside=outside)
-        self.model = model if model is not None else build_model(config, build_client(config, env))
+        client = None if model is not None else build_client(config, env)
+        self.model = model if model is not None else build_model(config, client)
+        self.agent_models: dict[str, str] = {}  # CR-8: agent (tool name) -> its own model, if not llm.model_id
         if agent_factory is not None:
             self.specialists, self.specialist_problems = [], []
             self.agent = agent_factory(self.model)
         else:
             self.specialists, self.specialist_problems = select_specialists(config)
-            self.agent = build_orchestrator(self.model, self.specialists, config)
+            self._attach_programs(config)
+            models = self._agent_models(config, client)
+            self.agent = build_orchestrator(self.model, self.specialists, config, models=models)
         self.context.specialists = [spec.tool_name for spec in self.specialists]
         self.context.sub_agents = {spec.tool_name: [m.tool_name for m in spec.members]
                                    for spec in self.specialists if spec.members}
-        self.run_config = make_run_config(config)
+        self.memory = None
+        if config.get("memory.enabled"):
+            from champion.memory.hook import MemoryHook
+
+            self.memory = MemoryHook(config, self.context.working_directory)
+        self.context.memory = self.memory
+        self.run_config = make_run_config(config, self.memory)
         self.max_turns = config.get("orchestration.max_steps")
         self.total_usage = TurnUsage()
         self.new_session()
 
+    def _agent_models(self, config: Config, client: AsyncOpenAI | None):
+        """CR-8: the model of each specialist and sub-agent (own agents.<name>.model_id, else its group's,
+        else llm.model_id), one model object per model ID on the same client. None when every agent
+        uses llm.model_id, or when a model was given to the runtime (tests: no client to build others)."""
+        check_agent_model_names(config)  # fail closed, also with a given model
+        default = config.get("llm.model_id")
+        for spec in self.specialists:
+            for item, parent in ((spec, None), *((member, spec) for member in spec.members)):
+                model_id = agent_model_id(config, item.name, parent.name if parent else None)
+                if model_id != default:
+                    self.agent_models[item.tool_name] = model_id
+        if not self.agent_models or client is None:
+            self.agent_models = {} if client is None else self.agent_models
+            return None
+        built: dict[str, Model] = {}
+
+        def models(spec, parent) -> Model:
+            model_id = agent_model_id(config, spec.name, parent.name if parent else None)
+            if model_id == default:
+                return self.model
+            if model_id not in built:
+                built[model_id] = build_model(config, client, model_id)
+            return built[model_id]
+        return models
+
+    def _attach_programs(self, config: Config) -> None:
+        """M2: add the user's trusted programs to their agents; a failure here never stops Champion."""
+        self.program_tools: list[str] = []  # "program_x (agent)", shown at chat start
+        try:
+            from champion.programs.tools import attach_program_tools
+
+            from champion.specialists.base import walk_specs
+
+            self.specialists, problems = attach_program_tools(config, self.specialists,
+                                                              self.context.working_directory)
+            self.program_tools = [f"{name} ({item.name})" for spec in self.specialists
+                                  for item in walk_specs(spec) for name in item.tool_names
+                                  if name.startswith(("program_", "programs_"))]
+        except Exception as exc:  # noqa: BLE001 - reported at start, Champion still runs
+            problems = [f"programs not offered: {type(exc).__name__}: {exc}"]
+        self.specialist_problems = [*self.specialist_problems, *problems]
+
     def new_session(self) -> None:
         self.session = SQLiteSession(f"champion-{uuid.uuid4().hex}")  # in memory only
         self.notes: list[str] = []
+        if getattr(self, "memory", None) is not None:
+            self.memory.new_session(self.session.session_id)
 
     def add_note(self, note: str) -> None:
         """Tell the model about something the user did outside the conversation (for
@@ -156,14 +255,127 @@ class ChampionRuntime:
         return ("[Note from the Champion chat, not typed by the user: since the last answer\n"
                 f"{lines}\nEarlier file contents, values and diffs in this conversation may be out of date.]\n\n")
 
+    def routed_agent(self, text: str) -> Agent:
+        """CR-14: the orchestrator for this turn. When the user's message matches a specialist's
+        route_patterns, its first model call must call that specialist (tool_choice; the SDK resets
+        it after the first tool call). ``self.route`` is the choice, None when the model decides."""
+        from champion.agents.orchestrator import enabled_tool_names, route_choice
+
+        self.route = None
+        routes = getattr(self.agent, "champion_routes", ())
+        if (not routes or not self.config.get("orchestration.route_first_call")
+                or self.config.get("orchestration.route_mode") != "tool_choice"):  # CR-16: direct is done before
+            return self.agent
+        self.route = route_choice(text, routes, enabled_tool_names(self.agent, self.context))
+        if self.route is None:
+            return self.agent
+        settings = self.agent.model_settings.resolve(ModelSettings(tool_choice=self.route))
+        return self.agent.clone(model_settings=settings, reset_tool_choice=True)
+
+    async def direct_answer(self, text: str, recorder: ToolEventRecorder) -> str | None:
+        """CR-15: the reply when exactly one direct answer matches and its tool succeeds; Champion
+        runs the tool itself (guarded and audited by the tool), no model is called. None otherwise."""
+        import json
+        import time
+        from types import SimpleNamespace
+
+        from agents.tool_context import ToolContext
+        from agents.usage import Usage
+
+        from champion.agents.orchestrator import DIRECT_FAILED, DIRECT_HEADER, direct_choice, enabled_tool_names
+
+        entries = getattr(self.agent, "champion_direct", ())
+        if not entries or not self.config.get("orchestration.direct_answers"):
+            return None
+        hit = direct_choice(text, entries, enabled_tool_names(self.agent, self.context), self.context)
+        if hit is None:
+            return None
+        agent, tool, arguments = hit
+        raw = json.dumps(arguments)
+        recorder.direct_call(agent, tool.name, raw)
+        started = time.monotonic()
+        ctx = ToolContext(self.context, usage=Usage(), tool_name=tool.name, tool_call_id=f"direct-{uuid.uuid4().hex}",
+                          tool_arguments=raw, agent=SimpleNamespace(name=agent))
+        result = str(await tool.on_invoke_tool(ctx, raw))
+        recorder.direct_result(agent, tool.name, raw, result, time.monotonic() - started)
+        if not result.strip() or result.lstrip().startswith(DIRECT_FAILED):
+            return None  # the models answer (they see the same tools)
+        return f"{DIRECT_HEADER.format(agent=agent, tool=tool.name)}\n{result}"
+
+    async def direct_route(self, text: str, recorder: ToolEventRecorder, changes_before: int):
+        """CR-16 (Linux 29 Nov 2026: the orchestrator rewrote the task every time, "MAT_ADD_EROSION",
+        "two nodes and one quad element"; atlas/gpt-oss-120b ignores tool_choice): when the user's message
+        matches exactly one specialist's route_patterns (orchestration.route_mode: direct), Champion calls
+        that specialist itself with the user's words as the task and shows its answer under a fixed
+        header; the orchestrator model is not called. Returns (reply, verbatim, usage) or None."""
+        import json
+        import time
+        from types import SimpleNamespace
+
+        from agents.tool_context import ToolContext
+        from agents.usage import Usage
+
+        from champion.agents.orchestrator import (DECLINED_ANSWER, ORCHESTRATOR_NAME, REQUIRED, ROUTE_HEADER,
+                                                  enabled_tool_names, route_choice, verbatim_reply)
+
+        routes = getattr(self.agent, "champion_routes", ())
+        if (not routes or not self.config.get("orchestration.route_first_call")
+                or self.config.get("orchestration.route_mode") != "direct"):
+            return None
+        name = route_choice(text, routes, enabled_tool_names(self.agent, self.context))
+        tool = next((t for t in self.agent.tools if getattr(t, "name", "") == name), None)
+        if name in (None, REQUIRED) or tool is None:
+            return None  # no match or several: the model decides
+        self.route = name
+        raw = json.dumps({"input": text}, ensure_ascii=False)
+        recorder.direct_call(ORCHESTRATOR_NAME, name, raw)
+        started = time.monotonic()
+        ctx = ToolContext(self.context, usage=Usage(), tool_name=name, tool_call_id=f"route-{uuid.uuid4().hex}",
+                          tool_arguments=raw, agent=SimpleNamespace(name=ORCHESTRATOR_NAME))
+        result = str(await tool.on_invoke_tool(ctx, raw))
+        recorder.direct_result(ORCHESTRATOR_NAME, name, raw, result, time.monotonic() - started)
+        used = ctx.usage
+        usage = TurnUsage(used.requests, used.input_tokens, used.output_tokens, used.total_tokens)
+        verbatim = verbatim_reply(self.context, [name], changes_before)  # CR-13: e.g. PyDyna/Keyword
+        if verbatim is not None:
+            return verbatim, True, usage
+        if result == DECLINED_ANSWER or result.startswith(("ERROR:", "BLOCKED:")):
+            return result, False, usage  # a "no", a failed specialist (CR-11 says why) or a block
+        entries = getattr(self.context, "turn_results", None) or []
+        agent = entries[-1].get("agent") if entries else name
+        return f"{ROUTE_HEADER.format(agent=agent)}\n\n{result}", False, usage
+
     async def ask(self, text: str, on_tool_event: Callable[[ToolEvent], None] | None = None) -> TurnResult:
+        self.context.user_request = text  # CR-12: specialists get it word for word (without notes)
+        self.context.relay = {}
+        self.context.turn_results = []  # CR-13
+        changes_before = self.audit.change_count() if self.audit is not None else 0
         text = self.pending_notes() + text
         recorder = ToolEventRecorder(on_tool_event)
         self.context.recorder = recorder  # specialists' nested tool calls report here
         self.context.declined = set()  # a "no" holds for the rest of this turn
+        memory = self.memory
+        if memory is not None:
+            memory.start_request(text, agent=getattr(self.agent, "name", "") or "Champion",
+                                 access=self.context.level.describe())
+        status, error = "failed", ""
         try:
+            direct = await self.direct_answer(self.context.user_request, recorder)  # CR-15: no model
+            if direct is not None:
+                await self.session.add_items([{"role": "user", "content": text},
+                                              {"role": "assistant", "content": direct}])
+                status = "done"
+                return TurnResult(text=direct, tool_events=recorder.events, usage=TurnUsage(), verbatim=True)
+            routed = await self.direct_route(self.context.user_request, recorder, changes_before)  # CR-16
+            if routed is not None:
+                reply, verbatim, usage = routed
+                await self.session.add_items([{"role": "user", "content": text},
+                                              {"role": "assistant", "content": reply}])
+                status = "done"
+                self.total_usage.add(usage)
+                return TurnResult(text=reply, tool_events=recorder.events, usage=usage, verbatim=verbatim)
             result = await Runner.run(
-                self.agent,
+                self.routed_agent(self.context.user_request),
                 text,
                 context=self.context,
                 max_turns=self.max_turns,
@@ -171,9 +383,44 @@ class ChampionRuntime:
                 run_config=self.run_config,
                 session=self.session,
             )
+            status = "done"
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            status, error = "cancelled", "cancelled by the user (Ctrl-C)"
+            raise
+        except BaseException as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            raise
         finally:
             self.context.recorder = None
+            if memory is not None:
+                memory.finish_request(status, error)
         raw = result.context_wrapper.usage
         usage = TurnUsage(raw.requests, raw.input_tokens, raw.output_tokens, raw.total_tokens)
+        if memory is not None:
+            self._summary_usage = TurnUsage()
+            await memory.summarize_dropped(self._call_summary_model)
+            usage.add(self._summary_usage)
         self.total_usage.add(usage)
-        return TurnResult(text=str(result.final_output), tool_events=recorder.events, usage=usage)
+        from champion.agents.orchestrator import verbatim_reply
+
+        called = [getattr(item.raw_item, "name", "") for item in result.new_items
+                  if getattr(item, "type", "") == "tool_call_item"]
+        text = verbatim_reply(self.context, called, changes_before)  # CR-13: None = Champion's synthesis
+        verbatim = text is not None
+        if text is None:
+            text = str(result.final_output)
+        if not called:  # CR-14: say so when no specialist or tool was used
+            from champion.agents.orchestrator import NO_TOOL_NOTE
+
+            text = f"{text.rstrip()}\n\n{NO_TOOL_NOTE}"
+        return TurnResult(text=text, tool_events=recorder.events, usage=usage, verbatim=verbatim)
+
+    async def _call_summary_model(self, instructions: str, text: str) -> str:
+        """One model call without tools for an L2 summary (same model, tracing as the main run)."""
+        agent = Agent(name="Champion summary", instructions=instructions, model=self.model)
+        result = await Runner.run(agent, text, max_turns=1, run_config=RunConfig(
+            tracing_disabled=not self.config.get("llm.tracing"), trace_include_sensitive_data=False,
+            workflow_name="Champion summary"))
+        raw = result.context_wrapper.usage
+        self._summary_usage.add(TurnUsage(raw.requests, raw.input_tokens, raw.output_tokens, raw.total_tokens))
+        return str(result.final_output)

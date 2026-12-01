@@ -22,6 +22,7 @@ from __future__ import annotations
 import dataclasses
 import importlib
 import pkgutil
+import re
 
 from champion.core.config import Config, register_config_section, unregister_config_section
 from champion.policy.tool_policy import has_rule
@@ -81,6 +82,20 @@ def load_problems() -> list[str]:
     return [_LOAD_PROBLEMS[name] for name in sorted(_LOAD_PROBLEMS)]
 
 
+def route_pattern_problems(patterns, depth: int) -> list[str]:
+    """CR-14: route_patterns is a tuple of valid regular expressions. CR-16.1: a member of a group may
+    declare them too (member route); groups are at most 2 levels deep, so there is no deeper case."""
+    if not isinstance(patterns, tuple) or not all(isinstance(p, str) and p for p in patterns):
+        return ["route_patterns must be a tuple of non-empty strings"]
+    problems = []
+    for pattern in patterns:
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            problems.append(f"route pattern {pattern!r} is not a valid regular expression: {exc}")
+    return problems
+
+
 def check_spec(spec: SpecialistSpec, depth: int = 0) -> list[str]:
     """Return the problems that stop a spec from being offered (empty list = fine).
 
@@ -96,6 +111,24 @@ def check_spec(spec: SpecialistSpec, depth: int = 0) -> list[str]:
         problems.append(f"tool name {spec.tool_name} is reserved")
     if spec.max_turns is not None and (not isinstance(spec.max_turns, int) or spec.max_turns < 1):
         problems.append("max_turns must be a positive whole number")
+    if not isinstance(spec.accepts_program_tools, bool):  # CR-5
+        problems.append("accepts_program_tools must be True or False")
+    problems += route_pattern_problems(spec.route_patterns, depth)  # CR-14
+    from champion.specialists.base import DirectAnswer
+
+    if not isinstance(spec.direct_answers, tuple) or not all(isinstance(d, DirectAnswer) for d in spec.direct_answers):
+        problems.append("direct_answers must be a tuple of DirectAnswer")  # CR-15
+    else:
+        for direct in spec.direct_answers:
+            if direct.tool not in spec.tool_names:
+                problems.append(f"direct_answers: {direct.tool} is not one of the agent's tools")
+            if not callable(direct.match):
+                problems.append(f"direct_answers: match of {direct.tool} is not callable")
+    if not isinstance(spec.stop_at_tools, tuple) or not all(isinstance(n, str) for n in spec.stop_at_tools):  # CR-13.1
+        problems.append("stop_at_tools must be a tuple of tool names")
+    else:
+        problems += [f"stop_at_tools: {name} is not one of the agent's tools"
+                     for name in spec.stop_at_tools if name not in spec.tool_names]
     seen = set()
     for name in spec.tool_names:
         if name in seen:

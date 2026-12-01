@@ -35,7 +35,8 @@ class FakeModel(Model):
     async def get_response(self, system_instructions, input, model_settings, tools, output_schema,
                            handoffs, tracing, **kwargs) -> ModelResponse:
         self.calls.append({"instructions": system_instructions, "input": input,
-                           "tools": [t.name for t in tools]})
+                           "tools": [t.name for t in tools],
+                           "tool_choice": getattr(model_settings, "tool_choice", None)})
         if not self.outputs:
             raise AssertionError("FakeModel: no scripted output left")
         return ModelResponse(output=self.outputs.pop(0),

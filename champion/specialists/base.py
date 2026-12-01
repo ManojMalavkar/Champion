@@ -24,6 +24,14 @@ Step M0 (parallel tracks) adds two things, so a track never edits shared files:
   ``config_validate`` and ``config_path_keys`` is registered with the config
   loader when the spec is registered, so the track's settings live in its own
   package (example values in ``config/examples/<section>.yaml``).
+
+CR-14 adds ``route_patterns``: when the user's message matches one, Champion's first model call of
+the turn must call that specialist (Linux 29 Nov 2026: "Show the fields of *MAT_024 ..." was answered
+twice from the model's memory without any tool call).
+
+CR-5 adds ``accepts_program_tools``: ``False`` means M2 never attaches a trusted
+program (``program_<name>``, ``programs_list``, ``program_run``) to this agent, whatever
+a program manifest or a track declares. Only exactly ``True`` accepts (fail closed).
 """
 
 from __future__ import annotations
@@ -33,6 +41,20 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Iterator, Mapping
 
 NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{1,30}$")
+
+
+@dataclass(frozen=True)
+class DirectAnswer:
+    """CR-15: a request Champion answers itself with one of the agent's own tools, no model call.
+
+    ``match(user_message)`` returns the tool arguments (a dict) or None. Champion runs the tool
+    (policy, audit and memory as for any call) before any model sees the message, when exactly one
+    direct answer of the offered specialists matches; its result is the reply, shown as plain text.
+    An empty, ERROR or BLOCKED result, no match or several matches: the models answer as before.
+    Linux 29 Nov 2026: the Keyword model chose lookup_keyword and wrote CSV although its rule said
+    keyword_fields, and the server ignores tool_choice for atlas/gpt-oss-120b."""
+    tool: str
+    match: Callable[[str], "dict | None"]
 
 
 @dataclass(frozen=True)
@@ -51,6 +73,15 @@ class SpecialistSpec:
     config_defaults: Mapping[str, Any] = field(default_factory=dict, hash=False)  # every key of that section
     config_validate: Callable[[Mapping[str, Any]], list[str]] | None = field(default=None, compare=False)
     config_path_keys: tuple[str, ...] = ()  # keys of the section resolved against the project folder
+    accepts_program_tools: bool = True  # CR-5: False = M2 never attaches trusted program tools to this agent
+    # CR-14: regular expressions (re.search on the user's message); a match makes the orchestrator's
+    # first model call of that turn call this specialist. Only on a top-level specialist (a group).
+    route_patterns: tuple[str, ...] = ()
+    # CR-13.1: a successful call of one of these tools ends this agent's turn and its result is the
+    # agent's answer byte for byte (the model does not rewrite it). Only the agent's own tools.
+    stop_at_tools: tuple[str, ...] = ()
+    # CR-15: requests Champion answers itself with one of these tools (see DirectAnswer)
+    direct_answers: tuple[DirectAnswer, ...] = ()
 
     @property
     def tool_name(self) -> str:

@@ -181,6 +181,7 @@ def test_every_agent_section_has_its_example_file(tmp_path, demo):
     assert example_fragment_problems(examples) == ["old.yaml: no agent declares a config section old"]
 
 
+@pytest.mark.track_agents  # CR-1: every agent of the repository, track packages included
 def test_the_repository_examples_match_the_agents(tmp_path):
     make_config(tmp_path)  # loads the agents of this repository
     assert example_fragment_problems() == []
@@ -256,7 +257,10 @@ def test_a_group_runs_its_sub_agents_shown_and_audited(tmp_path, demo):
     assert '  -> m0demo_agent({"input": "echo hi"})' in out
     assert '      [M0 Demo] -> m0demo_alpha_agent({"input": "echo hi"})' in out
     assert '          [M0 Demo/Alpha] -> m0demo_echo({"text": "hi"})' in out
-    assert "champion> The demo group says hi." in out
+    # CR-13: one group, one sub-agent answer, nothing changed: the user sees Alpha's answer verbatim
+    assert ("champion>\nM0 Demo/Alpha answered (shown exactly as returned; Champion did not rewrite it):\n"  # CR-13.1
+            "Alpha echoed hi.") in out
+    assert "The demo group says hi." not in out and "Alpha says hi." not in out
     # Audit: one row per call, each with the agent that made it.
     agents = {r["tool"]: r["agent"] for r in runtime.audit.recent(10)}
     assert agents == {"m0demo_agent": "Champion", "m0demo_alpha_agent": "M0 Demo",

@@ -11,7 +11,7 @@ How the final configuration is built:
 Relative paths:
 * ``execution.working_directory`` is relative to the directory Champion is
   started from (the folder you work in).
-* All other paths (storage, pydyna, kb) are relative to the project root: the
+* All other paths (storage, kb, agent sections) are relative to the project root: the
   parent of the ``config/`` folder that holds the file, or the file's own
   folder if it is not inside a ``config/`` folder.
 
@@ -21,6 +21,12 @@ loads the specialists, then adds each registered section's defaults, merges
 the file, resolves its path keys and runs its validator, exactly like a
 built-in section. The example values of such a section live in
 ``config/examples/<section>.yaml`` (checked by ``example_fragment_problems``).
+
+Step M1: the file limits used by the core tools moved from ``pydyna`` to ``files``
+(``large_file_bytes``, ``max_model_bytes``, ``model_timeout_seconds``); the old
+``pydyna.<key>`` names still work with a warning. The rest of the ``pydyna`` section
+belongs to the PyDyna package (its own ``config_section``), like every agent's
+``<section>.knowledge_root``.
 
 The API key is never stored in the config. ``get_openai_api_key`` reads the
 configured environment variable from the environment or a ``.env`` file in the
@@ -51,7 +57,12 @@ PLACEHOLDER_MODEL = "REPLACE_WITH_MODEL_ID"
 
 # openai: OpenAI API (Responses API). databricks: Unity AI Gateway of a
 # Databricks workspace (OpenAI-compatible Chat Completions API).
-PROVIDERS = ("openai", "databricks")
+# CR-17: bedrock (AWS Bedrock) and guardian (Azure OpenAI) of the Stellantis GenAI platform,
+# PingFederate token + mTLS certificate (champion/core/genai.py, champion/core/bedrock.py).
+GENAI_PROVIDERS = ("bedrock", "guardian")
+GENAI_ENVIRONMENTS = ("preprod", "prod")
+PROVIDERS = ("openai", "databricks", *GENAI_PROVIDERS)
+MODEL_APIS = ("auto", "responses", "chat")  # CR-7: llm.api
 
 DEFAULTS: dict[str, Any] = {
     "llm": {
@@ -61,12 +72,32 @@ DEFAULTS: dict[str, Any] = {
         "api_key_env": "OPENAI_API_KEY",
         "base_url": None,  # None = api.openai.com; set later for a gateway
         "tracing": False,  # SDK traces would be sent to OpenAI
+        "verify_tls": True,  # false = like curl -k; only allowed with an internal llm.base_url
+        "api": "auto",  # CR-7: auto (openai: Responses, databricks: Chat Completions), responses or chat
+    },
+    "genai": {  # CR-17: llm.provider bedrock / guardian; secrets from the environment or .env
+        "environment": None,  # preprod or prod; must be set for bedrock / guardian
+        "client_id_env": "GENAI_CLIENT_ID",
+        "client_secret_env": "GENAI_CLIENT_SECRET",
+        "api_key_env": "GENAI_API_KEY",  # Guardian only
+        "cert_file": None,  # mTLS client certificate (PEM)
+        "key_file": None,  # its private key (PEM, chmod 600)
+        "ca_bundle": None,  # CA file for the servers; None = default CAs
+        "scope": "prd:ge1",  # PingFederate scope
+        "token_url": None,  # None = PingFederate URL of the environment
+        "bedrock": {"endpoint_url": None, "region": "us-east-1", "max_tokens": 8192,
+                    "read_timeout_seconds": 300},
+        "guardian": {"endpoint": None, "region": "eu", "api_version": "2024-02-01"},
     },
     "orchestration": {
         "max_steps": 8,  # orchestrator max_turns
         "specialist_max_turns": 20,  # nested runs (PyDyna: 20 tool rounds)
         "history_turns": 10,  # earlier conversation turns sent with each request
         "prevent_repeated_action": True,
+        "route_first_call": True,  # CR-14: a message matching a specialist's route_patterns goes to it first
+        "direct_answers": True,  # CR-15: a matching request is answered by its tool, no model call
+        "route_mode": "direct",  # CR-16: direct (Champion calls the specialist) or tool_choice (CR-14)
+        "member_routes": True,  # CR-16.1: inside a group, the one matching sub-agent gets the user's words
     },
     "policy": {
         "default_level": "1.1",
@@ -102,23 +133,44 @@ DEFAULTS: dict[str, Any] = {
     # tests: ["/path/to/venv/bin/python", "-m", "pytest", "-q"]
     "coder": {"checks": {}, "check_env": ["LD_LIBRARY_PATH"]},
     "storage": {"audit_db": "champion.db", "log_dir": "logs"},
-    "agents": {"pydyna": {"enabled": True}, "linux_coder": {"enabled": True}, "coder": {"enabled": True}},
-    "pydyna": {
-        "database_path": None,  # existing Chroma vector_db folder
-        "keyword_reference_path": None,  # keyword_reference.jsonl
-        "python_path": None,  # Python interpreter with ansys-dyna-core
-        "large_file_bytes": 100 * MiB,
-        "max_model_bytes": 8 * GiB,
-        "max_include_files": 1024,
-        "max_include_depth": 64,
-        "model_timeout_seconds": 120,
-        "max_memory_bytes": 4 * GiB,
+    "agents": {"linux_coder": {"enabled": True}, "coder": {"enabled": True}},
+    "files": {  # M1: limits of the core file tools (were pydyna.*)
+        "large_file_bytes": 100 * MiB,  # files this size or larger: no whole read, grep skips them
+        "max_model_bytes": 8 * GiB,  # larger files are refused (edit, hash)
+        "model_timeout_seconds": 120,  # time limit of one pass over a large file
+        "allow_module_names": [],  # CR-10: new .py names allowed although they shadow a module (e.g. "test")
+    },
+    "knowledge": {  # M1: knowledge layer (champion/knowledge/), roots in <section>.knowledge_root
+        "offline": True,  # embedding model from the local cache only (HF_HUB_OFFLINE=1)
+        "verify_hash": True,  # SHA-256 of a collection's store files against MANIFEST.json when it is opened
+        "max_results": 20,  # most results one search or lookup returns
+        "fetch_factor": 5,  # with a track filter: fetch this many times more, then filter
+        "max_hit_chars": 1500,  # text of one result is cut to this
+    },
+    "programs": {  # M2: trusted external programs and scripts as tools (champion/programs/)
+        "folder": "~/.champion/programs",  # holds programs.yaml (the user's manifest); null = none
+        "trust_file": "~/.champion/programs.trust",  # pinned SHA-256 per program (mode 600)
+        "max_direct_tools": 15,  # more programs for one agent: programs_list / program_run instead
+        "max_timeout_seconds": 3600,  # upper bound of a program's timeout_seconds
     },
     "kb": {
-        "sources": {"pydyna": None, "pydpf_post": None},
+        "sources": {},
         "max_source_file_bytes": 2 * MiB,
     },
     "mcp": {"enabled": False, "servers": {}},
+    "memory": {  # M6 (CR-2): memory layers L0-L3 (champion/memory/); off until checked on Linux
+        "enabled": False,
+        "max_turns": 8,            # earlier turns sent with a request (replaces orchestration.history_turns)
+        "max_tokens": 16000,       # estimated budget for earlier turns + the new input
+        "tool_output_chars": 2000,  # tool outputs of older turns are cut to this
+        "full_tool_turns": 2,      # the last N turns keep their tool outputs whole
+        "runtime_state": True,     # L0: <working folder>/.champion/runtime/
+        "keep_archived": 50,       # ended requests kept in runtime/archive/
+        "summaries": True,         # L2: dropped turns are summarised after the turn
+        "preferences": True,       # L3: /memory set ...
+        "user_root": "~/.champion/memory",  # ~ = the real home folder
+        "project": None,           # folder whose .champion/memory keeps the summaries; None = user_root
+    },
 }
 
 # Sections whose sub-keys are free (new agents, MCP servers, kb projects).
@@ -133,11 +185,16 @@ SECRET_NAME = r"TOKEN|SECRET|PASSW|KEY|CREDENTIAL|AUTH|COOKIE|SESSION"
 ROOT_PATH_KEYS = (
     "storage.audit_db",
     "storage.log_dir",
-    "pydyna.database_path",
-    "pydyna.keyword_reference_path",
-    "pydyna.python_path",
     "access.file",
+    "programs.folder",
+    "programs.trust_file",
+    "genai.cert_file",  # CR-17
+    "genai.key_file",
+    "genai.ca_bundle",
 )
+
+# M1: these keys moved from pydyna to files; old names are taken over with a warning.
+MOVED_FILE_KEYS = ("large_file_bytes", "max_model_bytes", "model_timeout_seconds")
 
 
 class ConfigError(ValueError):
@@ -278,6 +335,7 @@ def load_config(path: str | os.PathLike | None = None, *,
             raise ConfigError(f"Invalid YAML in {file}: {exc}") from exc
         if not isinstance(raw, dict):
             raise ConfigError(f"{file} must contain a mapping at the top level")
+        _move_file_keys(raw, warnings)
         _merge(data, raw, "", warnings)
 
     root = project_root() if file is None else _base_dir(file)
@@ -304,6 +362,28 @@ def _validate_sections(data: dict, sections: list[ConfigSection]) -> list[str]:
             problems = [f"validator failed ({type(exc).__name__})"]
         errors += [f"{section.name}: {problem}" for problem in problems]
     return errors
+
+
+def _move_file_keys(raw: dict, warnings: list[str]) -> None:
+    """M1: ``pydyna.large_file_bytes`` and the like are now ``files.*`` (old names still work)."""
+    old = raw.get("pydyna")
+    if not isinstance(old, dict):
+        return
+    new = raw.get("files")
+    if new is None:
+        new = raw["files"] = {}
+    if not isinstance(new, dict):
+        return  # reported by _merge
+    for key in MOVED_FILE_KEYS:
+        if key in old:
+            value = old.pop(key)
+            if key in new:
+                warnings.append(f"'pydyna.{key}' is ignored: 'files.{key}' is set (remove the old key)")
+            else:
+                new[key] = value
+                warnings.append(f"'pydyna.{key}' is now 'files.{key}' (still used; please rename it)")
+    if not old:
+        raw.pop("pydyna")
 
 
 def _base_dir(file: Path) -> Path:
@@ -357,17 +437,31 @@ def _resolve(value: Any, base: Path) -> Any:
     return str(path if path.is_absolute() else (base / path).resolve())
 
 
+REAL_HOME_KEYS = ("programs.folder", "programs.trust_file")  # checked for links: ~ = real home
+
+
 def _resolve_paths(data: dict, root: Path, cwd: Path) -> None:
+    from champion.policy.scope import expand_home  # ~ = real home (links resolved, /home -> /d/people)
+
     data["execution"]["working_directory"] = _resolve(data["execution"]["working_directory"], cwd)
     for dotted in ROOT_PATH_KEYS:
         section, key = dotted.split(".")
-        data[section][key] = _resolve(data[section][key], root)
+        value = data[section][key]
+        if dotted in REAL_HOME_KEYS and isinstance(value, str):
+            value = expand_home(value)
+        data[section][key] = _resolve(value, root)
     sources = data["kb"]["sources"]
     for name in list(sources):
         sources[name] = _resolve(sources[name], root)
     extra = data["policy"]["custom"].get("extra_dirs")
     if isinstance(extra, list):
         data["policy"]["custom"]["extra_dirs"] = [_resolve(d, cwd) for d in extra]
+    memory = data["memory"]
+    for key, base in (("user_root", root), ("project", cwd)):
+        if isinstance(memory.get(key), str) and memory[key]:
+            from champion.policy.scope import expand_home  # ~ = real home (links resolved)
+
+            memory[key] = _resolve(expand_home(memory[key]), base)
 
 
 # --------------------------------------------------------------- validation
@@ -420,12 +514,37 @@ def validate(data: dict) -> list[str]:
         if llm["tracing"] is True:
             errors.append("llm.tracing must be false when llm.provider is databricks "
                           "(SDK traces would be sent to OpenAI)")
+    # CR-7: the model API. The user's vLLM server (LiteLLM, atlas) returns some calls of Champion's own
+    # tools as Responses "mcp_call" items and then refuses them as input ("Unknown input type: mcp_call",
+    # passed on as HTTP 429); Chat Completions has no such items.
+    if isinstance(llm["api"], str):
+        llm["api"] = llm["api"].strip().lower()
+    if llm["api"] not in MODEL_APIS:
+        errors.append(f"llm.api must be one of {', '.join(MODEL_APIS)} (got {llm['api']!r})")
+    elif llm["provider"] == "databricks" and llm["api"] == "responses":
+        errors.append("llm.api: responses is not possible when llm.provider is databricks "
+                      "(the AI Gateway is used with the Chat Completions API); use auto or chat")
+    errors.extend(_genai_problems(data, get, positive_int))  # CR-17
     boolean("llm.tracing")
+    boolean("llm.verify_tls")
+    if llm["verify_tls"] is False:
+        # Certificate checking off is only for an internal server given in llm.base_url, never for
+        # api.openai.com or a Databricks workspace (both have public certificates).
+        if not isinstance(base_url, str):
+            errors.append("llm.verify_tls: false needs llm.base_url (an internal server); "
+                          "certificate checking stays on for api.openai.com")
+        elif llm["provider"] == "databricks" or "openai.com" in base_url.lower():
+            errors.append("llm.verify_tls must be true for api.openai.com and the Databricks AI Gateway")
 
     positive_int("orchestration.max_steps", 50)
     positive_int("orchestration.specialist_max_turns", 100)
     positive_int("orchestration.history_turns", 100)
     boolean("orchestration.prevent_repeated_action")
+    boolean("orchestration.route_first_call")
+    boolean("orchestration.direct_answers")
+    boolean("orchestration.member_routes")
+    if get("orchestration.route_mode") not in ("direct", "tool_choice"):  # CR-16
+        errors.append("orchestration.route_mode must be direct or tool_choice")
 
     level = data["policy"]["default_level"]
     if level not in ACCESS_LEVELS:
@@ -494,23 +613,133 @@ def validate(data: dict) -> list[str]:
     if isinstance(fraction, bool) or not isinstance(fraction, (int, float)) or not 0 < fraction <= 1:
         errors.append(f"edit.approval_max_changed_fraction must be a number above 0 and at most 1 (got {fraction!r})")
 
-    for key in ("large_file_bytes", "max_model_bytes", "max_include_files", "max_include_depth",
-                "model_timeout_seconds", "max_memory_bytes"):
-        positive_int(f"pydyna.{key}")
-    pyd = data["pydyna"]
-    if _is_int(pyd["large_file_bytes"]) and _is_int(pyd["max_model_bytes"]) \
-            and pyd["large_file_bytes"] > pyd["max_model_bytes"]:
-        errors.append("pydyna.large_file_bytes cannot be larger than pydyna.max_model_bytes")
+    for key in MOVED_FILE_KEYS:
+        positive_int(f"files.{key}")
+    files = data["files"]
+    if _is_int(files["large_file_bytes"]) and _is_int(files["max_model_bytes"]) \
+            and files["large_file_bytes"] > files["max_model_bytes"]:
+        errors.append("files.large_file_bytes cannot be larger than files.max_model_bytes")
+    names = files.get("allow_module_names")
+    if not isinstance(names, list) or not all(isinstance(n, str) and n.isidentifier() for n in names):
+        errors.append("files.allow_module_names must be a list of module names, for example [\"test\"] "
+                      f"(got {names!r})")
+    boolean("knowledge.offline")
+    boolean("knowledge.verify_hash")
+    positive_int("knowledge.max_results", 100)
+    positive_int("knowledge.fetch_factor", 20)
+    positive_int("knowledge.max_hit_chars", 20000)
+    positive_int("programs.max_direct_tools", 100)
+    positive_int("programs.max_timeout_seconds", 86400)
+    for key in ("folder", "trust_file"):
+        value = get(f"programs.{key}")
+        if value is not None and not isinstance(value, str):
+            errors.append(f"programs.{key} must be a path or null (got {value!r})")
+    if get("programs.trust_file") is None:
+        errors.append("programs.trust_file cannot be null (programs are only offered after the user trusts them)")
 
     positive_int("kb.max_source_file_bytes")
     boolean("mcp.enabled")
     for name, agent in data["agents"].items():
         if not isinstance(agent, Mapping) or not isinstance(agent.get("enabled", True), bool):
             errors.append(f"agents.{name} must be a mapping with 'enabled: true/false'")
+        elif "model_id" in agent and not (isinstance(agent["model_id"], str) and agent["model_id"].strip()):
+            # CR-8: an agent's own model; leave the key out to use llm.model_id
+            errors.append(f"agents.{name}.model_id must be a model name (leave it out to use llm.model_id)")
+    errors.extend(_validate_memory(data["memory"]))
+    return errors
+
+
+def _validate_memory(memory: Mapping[str, Any]) -> list[str]:
+    from champion.memory.storage import MemoryRefused
+    from champion.memory.working import WorkingSettings
+
+    errors = [f"memory.{key} must be true or false (got {memory[key]!r})"
+              for key in ("enabled", "runtime_state", "summaries", "preferences") if not isinstance(memory[key], bool)]
+    try:  # the same ranges the library checks
+        WorkingSettings(max_turns=memory["max_turns"], max_tokens=memory["max_tokens"],
+                        tool_output_chars=memory["tool_output_chars"], full_tool_turns=memory["full_tool_turns"])
+    except MemoryRefused as exc:
+        errors.append(f"memory.{str(exc).removeprefix('working memory: ')} (got "
+                      f"{ {k: memory[k] for k in ('max_turns', 'max_tokens', 'tool_output_chars', 'full_tool_turns')} })")
+    keep = memory["keep_archived"]
+    if not _is_int(keep) or not 0 <= keep <= 10000:
+        errors.append(f"memory.keep_archived must be a whole number from 0 to 10000 (got {keep!r})")
+    if not isinstance(memory["user_root"], str) or not memory["user_root"]:
+        errors.append("memory.user_root must be a folder path")
+    if memory["project"] is not None and not (isinstance(memory["project"], str) and memory["project"]):
+        errors.append("memory.project must be a folder path or null")
     return errors
 
 
 # --------------------------------------------------------------- OpenAI key
+
+def _genai_problems(data: dict, get: Callable[[str], Any], positive_int: Callable[..., None]) -> list[str]:
+    """CR-17: the genai section, and what llm.provider bedrock / guardian needs."""
+    errors: list[str] = []
+    llm, genai = data["llm"], data["genai"]
+    if isinstance(genai["environment"], str):
+        genai["environment"] = genai["environment"].strip().lower() or None
+    if genai["environment"] is not None and genai["environment"] not in GENAI_ENVIRONMENTS:
+        errors.append(f"genai.environment must be preprod or prod (got {genai['environment']!r})")
+    for key in ("client_id_env", "client_secret_env", "api_key_env"):
+        if not isinstance(genai[key], str) or not genai[key].isidentifier():
+            errors.append(f"genai.{key} must be a valid environment variable name")
+    for key in ("scope",):
+        if not isinstance(genai[key], str) or not genai[key].strip():
+            errors.append(f"genai.{key} must be a non-empty text")
+    for key in ("cert_file", "key_file", "ca_bundle"):
+        if genai[key] is not None and not (isinstance(genai[key], str) and genai[key]):
+            errors.append(f"genai.{key} must be empty or a file path")
+    for dotted in ("genai.token_url", "genai.bedrock.endpoint_url", "genai.guardian.endpoint"):
+        value = get(dotted)
+        if value is not None and not (isinstance(value, str) and value.startswith("https://")):
+            errors.append(f"{dotted} must be empty or an https URL")
+    for dotted in ("genai.bedrock.region", "genai.guardian.region", "genai.guardian.api_version"):
+        if not isinstance(get(dotted), str) or not get(dotted).strip():
+            errors.append(f"{dotted} must be a non-empty text")
+    positive_int("genai.bedrock.max_tokens", 200000)
+    positive_int("genai.bedrock.read_timeout_seconds", 3600)
+    name = llm["provider"]
+    if name in GENAI_PROVIDERS:
+        if genai["environment"] is None:
+            errors.append(f"genai.environment must be set (preprod or prod) when llm.provider is {name}")
+        if llm["base_url"] is not None:
+            errors.append(f"llm.base_url must be empty when llm.provider is {name} "
+                          "(the URLs come from the genai section)")
+        if not genai["cert_file"] or not genai["key_file"]:
+            errors.append(f"genai.cert_file and genai.key_file (mTLS certificate and key) must be set "
+                          f"when llm.provider is {name}")
+        if llm["tracing"] is True:
+            errors.append(f"llm.tracing must be false when llm.provider is {name} "
+                          "(SDK traces would be sent to OpenAI)")
+        if llm["api"] == "responses":
+            errors.append(f"llm.api: responses is not possible when llm.provider is {name} "
+                          "(Chat Completions API only); use auto or chat")
+    return errors
+
+
+def model_api(config: Config) -> str:
+    """CR-7: "chat" (Chat Completions API) or "responses" (Responses API) from llm.api; auto keeps the
+    provider's API (databricks: chat, openai: responses)."""
+    api = config.get("llm.api") or "auto"
+    if api == "auto":
+        return "chat" if config.get("llm.provider") in ("databricks", *GENAI_PROVIDERS) else "responses"
+    return api
+
+
+def agent_model_ids(config: Config) -> dict[str, str]:
+    """CR-8: agents.<name>.model_id of every agent that sets one (names as in the config)."""
+    agents = config.get("agents") or {}
+    return {name: entry["model_id"].strip() for name, entry in agents.items()
+            if isinstance(entry, Mapping) and isinstance(entry.get("model_id"), str) and entry["model_id"].strip()}
+
+
+def agent_model_id(config: Config, name: str, parent: str | None = None) -> str:
+    """CR-8: the model of agent ``name``: its own agents.<name>.model_id, else its group's
+    (``parent``), else llm.model_id."""
+    own = agent_model_ids(config)
+    return own.get(name) or (own.get(parent) if parent else None) or config.get("llm.model_id")
+
 
 def get_openai_api_key(root: Path | None = None,
                        env: Mapping[str, str] | None = None,

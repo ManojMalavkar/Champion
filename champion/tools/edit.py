@@ -6,7 +6,7 @@ approval; every change goes into the session change list and can be undone
 edits or moves.
 
 ``file_edit`` changes text in a file, streaming (``text_patch``): files of any
-size up to ``pydyna.max_model_bytes`` (8 GiB), memory about one chunk. Step
+size up to ``files.max_model_bytes`` (8 GiB), memory about one chunk. Step
 4d: a list of edits (``replace``, ``delete``, ``insert_before``,
 ``insert_after``, ``replace_lines``), each matched against the file as it is
 before the call; all are checked first, overlapping edits are refused, and
@@ -24,9 +24,11 @@ fails, nothing runs. Existing files are never overwritten; nothing is deleted.
 from __future__ import annotations
 
 import difflib
+import functools
 import os
 import re
 import stat
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -61,6 +63,45 @@ register(ToolRule("file_write", "edit", "Replace a whole small text file (asks f
 class Move(BaseModel):
     source: str
     destination: str
+
+
+# CR-10 (live run 28 Nov 2026: Coder created pandas.py with the core file_create): a new .py file must
+# not shadow a Python module, or Python run in that folder imports it instead of the real one.
+SHADOW_ALWAYS = frozenset({"champion", "sitecustomize", "usercustomize"})
+NOT_SHADOWING = frozenset({"__init__", "__main__", "conftest", "setup", "tests", "docs", "doc", "examples",
+                           "example", "scripts", "src", "build", "benchmarks", "tools", "utils", "samples"})
+
+
+@functools.lru_cache(maxsize=1)
+def installed_modules() -> frozenset[str]:
+    """Top-level import names of the installed distributions (pandas, numpy, ansys ...)."""
+    try:
+        from importlib.metadata import packages_distributions
+        names = packages_distributions()
+    except Exception:  # broken metadata must not stop file creation
+        return frozenset()
+    return frozenset(n for n in names if n.isidentifier()) - NOT_SHADOWING
+
+
+def shadowed_module(target: Path, allowed=()) -> str | None:
+    """What a new file ``target`` would shadow, or None. Only ``.py`` files; ``allowed``:
+    ``files.allow_module_names``. Project files (``__init__``, ``conftest``, ``setup``) never count."""
+    if target.suffix != ".py" or target.stem in NOT_SHADOWING or target.stem in (allowed or ()):
+        return None
+    if target.stem in sys.stdlib_module_names:
+        return f"the Python standard library module {target.stem}"
+    if target.stem in SHADOW_ALWAYS or target.stem in installed_modules():
+        return f"the installed Python module {target.stem}"
+    return None
+
+
+def module_name_problem(context: ChampionContext, target: Path) -> str | None:
+    what = shadowed_module(target, context.config.get("files.allow_module_names"))
+    if what is None:
+        return None
+    return (f"{target.name} would shadow {what}: Python run in that folder would import this file instead "
+            f"(fixed rule for every agent). Ask the user for another name, for example {target.stem}_script.py; "
+            f"only the user can allow the name, with files.allow_module_names in the config")
 
 
 def require_write(context: ChampionContext) -> None:
@@ -369,7 +410,7 @@ def _open_existing(context: ChampionContext, target: Path, kind: str, cap: int) 
         if not stat.S_ISREG(before.st_mode):
             raise ToolError(f"{target} is not a regular file")
         if before.st_size > cap:
-            what = "(pydyna.max_model_bytes)" if kind == "edit" else "(edit.max_write_bytes); use file_edit"
+            what = "(files.max_model_bytes)" if kind == "edit" else "(edit.max_write_bytes); use file_edit"
             raise ToolError(f"{target} is {human_size(before.st_size)}, above the safety cap of {human_size(cap)} "
                             f"{what}; nothing changed")
         plan.before = before
@@ -385,8 +426,8 @@ def prepare_edit(context: ChampionContext, path: str, edits: list,
     target = check_path(context.level, context.working_directory, path, "edit")
     ops = _parse_edits(edits)
     check_hash_format(expected_sha256)
-    seconds = context.config.get("pydyna.model_timeout_seconds")
-    plan = _open_existing(context, target, "edit", context.config.get("pydyna.max_model_bytes"))
+    seconds = context.config.get("files.model_timeout_seconds")
+    plan = _open_existing(context, target, "edit", context.config.get("files.max_model_bytes"))
     try:
         fmt = sniff(plan.fd)
         _verify_hash(plan.fd, target, expected_sha256, seconds)
@@ -434,6 +475,9 @@ def _cap_lines(lines: list[str]) -> str:
 def prepare_create(context: ChampionContext, path: str, content: str, create_parents: bool = False) -> FilePlan:
     require_write(context)
     target = check_path(context.level, context.working_directory, path, "edit")
+    problem = module_name_problem(context, target)
+    if problem:
+        raise PolicyDenied(problem)
     data = _content_bytes(context, content, None)
     missing, folder = [], target.parent
     while not os.path.lexists(folder):
@@ -481,7 +525,7 @@ def prepare_write(context: ChampionContext, path: str, content: str, expected_sh
         raise ToolError("file_write needs expected_sha256 (from filesystem_read or file_hash): it replaces the "
                         "whole file, so it must be the version you read; nothing changed")
     check_hash_format(expected_sha256)
-    seconds = context.config.get("pydyna.model_timeout_seconds")
+    seconds = context.config.get("files.model_timeout_seconds")
     plan = _open_existing(context, target, "write", context.config.get("edit.max_write_bytes"))
     try:
         fmt = sniff(plan.fd)
@@ -605,7 +649,7 @@ def _skipped_note(skipped: list[int]) -> str:
 
 def _apply_one(context: ChampionContext, plan: FilePlan, tool: str, agent: str) -> tuple[int, str]:
     """Ask if needed, stage, commit and record one file change."""
-    seconds = context.config.get("pydyna.model_timeout_seconds")
+    seconds = context.config.get("files.model_timeout_seconds")
     try:
         if plan.risk:
             ask(context, approval_request(context, tool, [plan], plan.risk))
@@ -666,7 +710,7 @@ def restore_hunks(context: ChampionContext, target: Path, hunks: list[dict], siz
                   *, apply: bool = True) -> int:
     """Apply the reverse of ``hunks`` (forward blocks, offsets before the change) if the file
     is exactly as the change left it; ``apply=False`` only checks. Returns the size."""
-    seconds = context.config.get("pydyna.model_timeout_seconds")
+    seconds = context.config.get("files.model_timeout_seconds")
     dir_fd, fd = _open_target(target)
     try:
         before = os.fstat(fd)
@@ -695,7 +739,7 @@ def undo_patch(context: ChampionContext, record_file: str, *, apply: bool = True
 def remove_created(context: ChampionContext, path: Path | str, sha256: str, *, apply: bool = True) -> None:
     """Delete a file Champion created, only if it still has the created content."""
     target = check_path(context.level, context.working_directory, str(path), "edit")
-    seconds = context.config.get("pydyna.model_timeout_seconds")
+    seconds = context.config.get("files.model_timeout_seconds")
     dir_fd, fd = _open_target(target)
     try:
         info = os.fstat(fd)
@@ -776,6 +820,9 @@ def organize_files(context: ChampionContext, moves: list, create_folders: list[s
             except PolicyDenied as exc:
                 problems.append(f"destination {destination}: BLOCKED - {exc}")
                 continue
+        problem = None if _is_folder(source) else module_name_problem(context, destination)
+        if problem:
+            problems.append(f"destination {destination}: BLOCKED - {problem}")
         if os.path.lexists(destination):
             problems.append(f"destination {destination} already exists; files are never overwritten")
         if destination == source or source in destination.parents:
