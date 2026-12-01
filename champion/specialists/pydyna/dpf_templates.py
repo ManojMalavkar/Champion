@@ -48,7 +48,8 @@ BINOUT_GLOBAL_ENERGIES = DpfTemplate(
 Reads kinetic, internal and total energy (glstat in the binout) with the DPF operators
 ops.result.global_kinetic_energy, global_internal_energy and global_total_energy and writes
 one CSV next to this script: time, kinetic, internal, total. Change BINOUT before use.
-Needs a DPF server (ansys-dpf-core starts it); Champion never runs this script.
+Champion runs it with run_dpf_script (the user approves; Champion connects to its DPF server);
+run by hand it needs a DPF server.
 """
 import csv
 from pathlib import Path
@@ -73,7 +74,7 @@ with OUTPUT.open("w", newline="", encoding="utf-8") as handle:
         writer.writerow(row)
 print(f"wrote {OUTPUT}")
 ''',
-    sha256="2f2181b9e92f0053180f034b5f80434ae65b6ac99ecb3b9b2ba226e575913f33",
+    sha256="a3309c77ac3a28bc4b3006829913aa683fc94ceb75b485ed92d88ff8acc8de4b",
     operators=("ops.result.global_kinetic_energy", "ops.result.global_internal_energy",
                "ops.result.global_total_energy"),
 )

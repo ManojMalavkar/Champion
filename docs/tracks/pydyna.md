@@ -83,6 +83,7 @@ The working agent is the local copy on the Linux machine: `/nobackup/people/t001
   - [ ] T1.3.1 (29 Nov 2026 overnight, pushed; walkthrough docs/steps/pydyna-13-dpf-templates.md): `dpf_template` with `binout_global_energies` (check_dpf_script and code_check clean); SECFORC has no reader in ansys-dpf-core 0.16.3 (listed as not available). Linux: search hits and a run on a real binout pending.
   - [ ] T1.3.2 DPF sub-agents write scripts (30 Nov 2026; Linux: energies.py not written): guarded file tools, check_dpf_script + code_check after every write, user's names kept, no pandas unless asked. Pushed; Linux check pending.
 - [ ] T1.4 (before it: CR-5 on `main`, the Code agent takes no M2 programs; T1.2, 28 Nov 2026; built 29 Nov 2026, `pydyna_code` sets `accepts_program_tools=False`, pushed) Run with approval (needs M3): host Python backend in a run folder.
+  - [ ] T1.4a DPF scripts run by Champion (1 Dec 2026, user asked, before M3): `run_dpf_script` starts the configured DPF server once per chat (ip and port from its output), checks the script again, asks the user every run, runs it with Champion's Python (gRPC mode from config, insecure for the user's server). Pushed; Linux run pending (docs/steps/pydyna-15-dpf-run.md).
 - [ ] T1.5 Model questions (needs T6).
 - [ ] T1.6 Skills (needs T5). Code templates moved here from T1.2 (user, 28 Nov 2026): contact, boundary condition, initial velocity, load curve, prescribed motion (offline Deck/keywords API, checked like the T1.2 templates).
 

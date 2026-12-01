@@ -77,6 +77,7 @@ from champion.knowledge.tools import make_search_tool
 from champion.policy.scope import check_path, open_no_symlinks
 from champion.policy.tool_policy import ToolRule, register
 from champion.specialists.pydyna import api_catalog, api_check, dpf_catalog, guard
+from champion.specialists.pydyna.dpf_run import run_dpf_script
 from champion.specialists.pydyna import records as rec
 from champion.specialists.pydyna import templates as tpl
 from champion.tools.checks import code_check
@@ -723,6 +724,7 @@ CODE_TOOLS = (pydyna_template, lookup_api, search_pydyna_api, lookup_keyword, CO
 # sub-agents write .py scripts with the same guard as Code; check_dpf_script and code_check run on every write
 DPF_CHECKS = (guard.validator_tool(check_dpf_script), guard.validator_tool(code_check))
 DPF_FILE_TOOLS = (DPF_CHECKS[0], filesystem_read,
-                  *(guard.write_tool(tool, DPF_CHECKS) for tool in (file_create, file_edit, file_write)), DPF_CHECKS[1])
+                  *(guard.write_tool(tool, DPF_CHECKS) for tool in (file_create, file_edit, file_write)), DPF_CHECKS[1],
+                  run_dpf_script)  # T1.4a: runs a checked script on the DPF server, with the user's approval
 DPF_POST_TOOLS = (search_pydpf_post, dpf_template, lookup_dpf_api, find_dpf_operators, *DPF_FILE_TOOLS)
 DPF_CORE_TOOLS = (search_pydpf_core, dpf_template, lookup_dpf_api, find_dpf_operators, *DPF_FILE_TOOLS)

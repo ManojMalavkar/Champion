@@ -28,6 +28,8 @@ imports register collections but never open or rebuild databases.
 from __future__ import annotations
 
 from champion.specialists.base import DirectAnswer, SpecialistSpec
+from champion.specialists.pydyna.dpf_run import DEFAULTS as DPF_RUN_DEFAULTS
+from champion.specialists.pydyna.dpf_run import config_problems as dpf_config_problems
 from champion.specialists.pydyna.tools import CODE_TOOLS, DPF_CORE_TOOLS, DPF_POST_TOOLS, KEYWORD_TOOLS, fields_request
 from champion.specialists.registry import register_specialist
 
@@ -201,7 +203,14 @@ DPF_POST = SpecialistSpec(
 - Keep the user's names and choices: the file name, the binout name, the output; no extra
   libraries (such as pandas) unless the user asks.
 - Give the code in the answer, with the imports, and list the sources it is based on.
-  You cannot open result files or run scripts; the user runs them (they need a DPF server).
+  Run by hand, a script needs a DPF server.
+- run_dpf_script(path) runs a saved script on the DPF server when the user asks to run it or
+  asks for its results (a CSV, values, a plot file). Champion checks the file again, asks the
+  user, starts the DPF server if the chat has none (ip and port are found automatically) and
+  returns the exit code, the output and the files written. Never ask the user for an ip or port
+  and never add connect_to_server to a script. Report only what the run output shows; after a
+  failed run, give the error, fix the script with file_edit and run it again only if the user
+  asks (every run needs the user's approval) (T1.4a).
 {SHARED_RULES}""",
     tools=DPF_POST_TOOLS,
     routing_hints=("plot the displacement of a d3plot with PyDPF-Post", "stress data frame of the last step",
@@ -241,7 +250,14 @@ DPF_CORE = SpecialistSpec(
 - Keep the user's names and choices: the file name, the binout name, the output; no extra
   libraries (such as pandas) unless the user asks.
 - Give the code in the answer, with the imports, and list the sources it is based on.
-  You cannot open result files or run scripts; the user runs them (they need a DPF server).
+  Run by hand, a script needs a DPF server.
+- run_dpf_script(path) runs a saved script on the DPF server when the user asks to run it or
+  asks for its results (a CSV, values, a plot file). Champion checks the file again, asks the
+  user, starts the DPF server if the chat has none (ip and port are found automatically) and
+  returns the exit code, the output and the files written. Never ask the user for an ip or port
+  and never add connect_to_server to a script. Report only what the run output shows; after a
+  failed run, give the error, fix the script with file_edit and run it again only if the user
+  asks (every run needs the user's approval) (T1.4a).
 {SHARED_RULES}""",
     tools=DPF_CORE_TOOLS,
     routing_hints=("read part internal energies from a binout with DPF operators",
@@ -279,7 +295,8 @@ summarise a file or an answer it already gave (T1.2.4): pass its answer on.""",
                     r"(?i)\b(keyword )?deck\b"),
     config_section="pydyna",
     config_defaults={"knowledge_root": "", "database_path": "", "keyword_reference_path": "",
-                     "dpf_core_database_path": ""},
+                     "dpf_core_database_path": "", **DPF_RUN_DEFAULTS},  # T1.4a: dpf_* keys
+    config_validate=dpf_config_problems,
     config_path_keys=("knowledge_root", "database_path", "keyword_reference_path", "dpf_core_database_path"),
     members=(KEYWORD, CODE, DPF_POST, DPF_CORE),
     routing_hints=("which fields does *MAT_024 have", "which contact type for a crash box",
