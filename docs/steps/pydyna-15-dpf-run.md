@@ -50,3 +50,28 @@ mtls sets no variable; no / no approver: nothing runs, no server; failing check:
 after the yes: not run; server that exits, stays quiet (timeout) or is not configured; bad name,
 outside path (also at level 2.2); not offered at 1.1; wrapper text; config checks. Mutations 15, all
 caught. Serverless track 902 passed, 5 skipped. No real DPF server here: Linux run pending.
+
+## T1.4b: keep the server (user, 1 Dec 2026)
+
+"On first chat if it starts then don't close it after terminal closed; if it is idle for long then only
+close, because it takes some time to start the server."
+
+* The server runs detached: own session (no SIGHUP when the terminal closes), output in
+  `server.log` (not a pipe, which would end with Champion). `/exit` no longer stops it.
+* `server.json` in `pydyna.dpf_server_state_dir` (default `~/.champion/dpf_server`, mode 0700): ip,
+  port, pid, process group, command, last use, lease. Every chat reuses the server when its process is
+  alive (a zombie counts as stopped), its port answers and it was started with the same command;
+  otherwise what is left is stopped and a new one started. One decision at a time (`server.lock`).
+* Watchdog (detached, stdlib only, started with the server): stops it after
+  `pydyna.dpf_server_idle_minutes` (default 120) without a run and removes `server.json`; ends when
+  the server ends or another server replaces it. A run holds a lease (its time limit + 60 s), so a
+  server in use is never stopped; the idle time counts from the end of the last run.
+  `dpf_server_idle_minutes: 0`: stop when Champion exits (T1.4a behaviour).
+* By hand: `python -m champion.specialists.pydyna.dpf_run status` / `stop` (`--state-dir DIR`).
+* Run output: "already running, reused" or "started by Champion now", and "kept running; stops after
+  N min without a run".
+
+Tests: 20 (fake server now listens on a free port and accepts connections): reuse in a new chat after
+`/exit`, idle stop, runs keep it alive, lease, idle 0 at exit, dead server / other command / port that
+does not answer -> new start, zombie is not alive, status and stop. Mutations 10, all caught.
+Not tested here: a real terminal close (by design: own session) and the real DPF server.

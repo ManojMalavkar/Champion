@@ -14,3 +14,5 @@ pydyna:
   dpf_start_timeout_seconds: 120
   dpf_run_timeout_seconds: 600
   dpf_max_memory_bytes: 0       # 0: execution.max_memory_bytes
+  dpf_server_idle_minutes: 120  # the server stays after /exit; stopped after this idle time (0: at exit)
+  dpf_server_state_dir: ''      # server.json and server.log; empty: ~/.champion/dpf_server

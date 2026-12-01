@@ -2034,7 +2034,8 @@ Pushed, all serverless suites green (`main` 589 passed; `track/pydyna` 838 passe
 | T1.3.1 | track `c678e18` | dpf_template binout_global_energies (check_dpf_script + code_check clean); SECFORC: no reader in DPF 0.16.3 |
 | CR-16.1 | main `eeca5dd`, `5e5fa14` | 30 Nov (user asked): the one matching sub-agent gets the user's words; members may declare route_patterns |
 | T1.1.4 / T1.2.6 / T1.3.2 | track `fc72c4e` | 30 Nov: Keyword explains without keyword_fields; Code reads files (no invented SHA); DPF agents write checked .py scripts |
-| T1.4a | track (this commit) | 1 Dec: run_dpf_script: Champion starts the DPF server (ip/port from its output), re-checks, asks every run, runs with its venv (insecure gRPC from config) |
+| T1.4a | track `9cbbb7d` | 1 Dec: run_dpf_script: Champion starts the DPF server (ip/port from its output), re-checks, asks every run, runs with its venv (insecure gRPC from config) |
+| T1.4b | track (this commit) | 1 Dec: DPF server kept after the chat, reused, stopped after idle time (watchdog, lease); status/stop by hand |
 
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).

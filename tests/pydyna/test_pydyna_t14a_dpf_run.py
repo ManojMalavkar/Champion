@@ -1,13 +1,16 @@
-"""T1.4a: run_dpf_script, with a fake DPF server script and a fake Python (no real server needed).
+"""T1.4a/T1.4b: run_dpf_script with a fake DPF server (listens on a free port) and a fake Python.
 
 The fake server prints what the user's Ans.Dpf.Grpc.sh printed on Linux (1 Dec 2026): library paths,
 the licensing message, then "server started on ip <ip> and port <port> with pid <pid>".
+T1.4b (user, 1 Dec 2026): the server stays after the chat and is stopped only after an idle time.
 """
 
 import asyncio
 import json
 import os
+import signal
 import stat
+import time
 
 import pytest
 from fake_model import FakeModel, text, tool_call
@@ -24,13 +27,24 @@ from champion.storage.audit import AuditLog
 pytest.importorskip("ansys.dpf.core")  # check_dpf_script needs the installed API
 ASK = "Run the PyDPF script energies.py."
 SCRIPT = dt.get("binout_global_energies").code
-SERVER = """#!/bin/sh
-echo "/opt/dpf/aisol/lib/linx64:/opt/dpf/tp/hdf5/linx64/lib:"
-echo "Messages file /opt/dpf/licensingclient/language/en-us/ansysli_msgs.xml does not exist."
-echo started >> "$MARK_DIR/starts"
-echo "$ANSYS_DPF_ACCEPT_LA" > "$MARK_DIR/server_env"
-echo "server started on ip 127.0.0.1 and port 50123 with pid $$"
-exec sleep 300
+SERVER = """#!/usr/bin/env python3
+import os, socket, time
+mark = os.environ["MARK_DIR"]
+open(os.path.join(mark, "starts"), "a").write("started\\n")
+open(os.path.join(mark, "server_env"), "w").write(os.environ.get("ANSYS_DPF_ACCEPT_LA", ""))
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+s.listen(5)
+print("/opt/dpf/aisol/lib/linx64:/opt/dpf/tp/hdf5/linx64/lib:", flush=True)
+print("Messages file /opt/dpf/licensingclient/language/en-us/ansysli_msgs.xml does not exist.", flush=True)
+print(f"server started on ip 127.0.0.1 and port {s.getsockname()[1]} with pid {os.getpid()}", flush=True)
+s.settimeout(1)
+end = time.time() + 300
+while time.time() < end:  # accept and close, as a real server answers (port_open probes)
+    try:
+        s.accept()[0].close()
+    except OSError:
+        pass
 """
 PYTHON = """#!/bin/sh
 printf '%s\\n' "$3" "$4" "$5" "$DPF_DEFAULT_GRPC_MODE" > ran.txt
@@ -49,19 +63,22 @@ def executable(path, body):
 def setup(tmp_path):
     work = (tmp_path / "work").resolve()
     work.mkdir()
+    state = tmp_path / "state"
     server = executable(tmp_path / "Ans.Dpf.Grpc.sh", SERVER)
     python = executable(tmp_path / "python", PYTHON)
     (work / "energies.py").write_text(SCRIPT)
 
-    def make(mode="insecure", command=None, timeout=10):
+    def make(mode="insecure", command=None, timeout=10, idle=120, run_timeout=600):
         (tmp_path / "c.yaml").write_text(
             f"llm:\n  model_id: m\nexecution:\n  working_directory: '{work}'\n"
             f"pydyna:\n  dpf_server_command: '{server if command is None else command}'\n"
             f"  dpf_server_env: ['ANSYS_DPF_ACCEPT_LA=Y', 'MARK_DIR={tmp_path}']\n"
-            f"  dpf_grpc_mode: {mode}\n  dpf_python: '{python}'\n  dpf_start_timeout_seconds: {timeout}\n")
+            f"  dpf_grpc_mode: {mode}\n  dpf_python: '{python}'\n  dpf_start_timeout_seconds: {timeout}\n"
+            f"  dpf_server_idle_minutes: {idle}\n  dpf_run_timeout_seconds: {run_timeout}\n"
+            f"  dpf_server_state_dir: '{state}'\n")
         return load_config(tmp_path / "c.yaml", env={}, cwd=tmp_path)
     yield make, work, tmp_path
-    dpf_run.stop_all()
+    dpf_run.stop_server(state)
 
 
 def runtime(config, dpf, level="1.2", approve=True):
@@ -94,34 +111,146 @@ def run(config, calls=1, **kw):
     return rt, dpf, asked
 
 
+def recorded(tmp):
+    return dpf_run.read_state(tmp / "state")
+
+
+def wait_until(check, seconds=10.0):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if check():
+            return True
+        time.sleep(0.1)
+    return check()
+
+
 def test_the_script_runs_on_the_server_champion_started_with_ip_and_port_from_its_output(setup):
     make, work, tmp = setup
     rt, dpf, asked = run(make())
+    state = recorded(tmp)
+    address = f"127.0.0.1:{state['port']}"
     out = outputs(dpf, "run_dpf_script")[0]
-    assert "on the DPF server 127.0.0.1:50123 (started by Champion for this chat, gRPC mode insecure)" in out
+    assert f"on the DPF server {address} (started by Champion now; kept running; stops after 120 min" in out
     assert "exit code 0" in out and "wrote energies.csv" in out and out.endswith("Run: PASSED")
     assert "Files written or changed in the working folder: energies.csv, ran.txt" in out
     ip, port, script, mode = (work / "ran.txt").read_text().splitlines()
-    assert (ip, port, script, mode) == ("127.0.0.1", "50123", str(work / "energies.py"), "insecure")
+    assert (ip, int(port), script, mode) == ("127.0.0.1", state["port"], str(work / "energies.py"), "insecure")
     assert (tmp / "server_env").read_text().strip() == "Y"  # dpf_server_env goes to the server
+    assert "server started on ip 127.0.0.1" in (tmp / "state" / "server.log").read_text()
     assert len(asked) == 1 and asked[0].tool == "run_dpf_script" and asked[0].command_class == "check"
     assert "SHA-256" in asked[0].note and "started now with" in asked[0].note and "insecure" in asked[0].note
     row = [r for r in rt.audit.recent(10) if r["tool"] == "run_dpf_script"][0]
     args = json.loads(row["arguments"]) if isinstance(row["arguments"], str) else row["arguments"]
-    assert args["server"] == "127.0.0.1:50123" and len(args["sha256"]) == 64 and args["exit_code"] == 0
+    assert args["server"] == address and len(args["sha256"]) == 64 and args["exit_code"] == 0
 
 
-def test_a_second_run_reuses_the_server_and_exit_stops_it(setup):
+def test_the_server_outlives_the_chat_and_the_next_chat_reuses_it(setup):
     make, work, tmp = setup
-    rt, dpf, asked = run(make(), calls=2)
-    first, second = outputs(dpf, "run_dpf_script")
-    assert "started by Champion earlier in this chat" in second and len(asked) == 2
-    assert "running at 127.0.0.1:50123" in asked[1].note
+    run(make())
+    first = recorded(tmp)
+    dpf_run._stop_at_exit()  # what /exit does: nothing for a kept server
+    assert dpf_run.usable(recorded(tmp))
+    rt, dpf, asked = run(make())  # a new chat
+    out = outputs(dpf, "run_dpf_script")[0]
+    assert "already running, reused" in out and f"running at 127.0.0.1:{first['port']}" in asked[0].note
     assert (tmp / "starts").read_text().splitlines() == ["started"]
-    server = dpf_run.session_server(rt.context)
-    assert server is not None and server.alive
-    dpf_run.stop_all()
-    assert not server.alive and dpf_run.session_server(rt.context) is None
+    assert recorded(tmp)["last_used"] > first["last_used"]
+
+
+def test_the_watchdog_stops_the_server_after_the_idle_time(setup):
+    make, work, tmp = setup
+    run(make(idle=0.04, run_timeout=1))  # 2.4 s idle
+    state = recorded(tmp)
+    assert dpf_run.port_open("127.0.0.1", state["port"])
+    assert wait_until(lambda: recorded(tmp) is None, 15)
+    assert wait_until(lambda: not dpf_run.port_open("127.0.0.1", state["port"]), 5)
+    run(make(idle=0.04, run_timeout=1))  # stopped: the next run starts a new one
+    assert (tmp / "starts").read_text().splitlines() == ["started", "started"]
+
+
+def test_runs_keep_the_server_alive(setup):
+    make, work, tmp = setup
+    config = make(idle=0.1, run_timeout=1)  # 6 s idle
+    run(config)
+    port = recorded(tmp)["port"]
+    for _ in range(3):
+        time.sleep(2.5)
+        run(config)
+    assert recorded(tmp)["port"] == port and dpf_run.port_open("127.0.0.1", port)
+    assert (tmp / "starts").read_text().splitlines() == ["started"]
+
+
+def test_a_server_in_use_is_never_stopped_by_the_watchdog(setup):
+    make, work, tmp = setup
+    run(make(idle=0.02, run_timeout=1))  # 1.2 s idle
+    folder = tmp / "state"
+    dpf_run.touch(folder, busy_seconds=4)  # a run holds the lease
+    time.sleep(3)
+    assert dpf_run.usable(recorded(tmp)), "stopped during the run"
+    dpf_run.touch(folder)  # run over
+    assert wait_until(lambda: recorded(tmp) is None, 10)
+
+
+def test_idle_zero_stops_the_server_when_champion_exits(setup):
+    make, work, tmp = setup
+    run(make(idle=0))
+    port = recorded(tmp)["port"]
+    dpf_run._stop_at_exit()
+    assert recorded(tmp) is None and wait_until(lambda: not dpf_run.port_open("127.0.0.1", port), 5)
+
+
+def test_a_dead_server_or_another_command_starts_a_new_one(setup):
+    make, work, tmp = setup
+    run(make())
+    state = recorded(tmp)
+    os.killpg(state["pgid"], signal.SIGKILL)
+    assert wait_until(lambda: not dpf_run.port_open("127.0.0.1", state["port"]), 5)
+    rt, dpf, asked = run(make())
+    assert "started now with" in asked[0].note and "started by Champion now" in outputs(dpf, "run_dpf_script")[0]
+    other = executable(tmp / "other.sh", SERVER)
+    run(make(command=str(other)))
+    assert (tmp / "starts").read_text().splitlines() == ["started"] * 3 and recorded(tmp)["command"] == str(other)
+
+
+HUNG = """#!/usr/bin/env python3
+import os, socket, time
+open(os.path.join(os.environ["MARK_DIR"], "starts"), "a").write("started\\n")
+s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()  # nothing answers there
+print(f"server started on ip 127.0.0.1 and port {port} with pid {os.getpid()}", flush=True)
+time.sleep(300)
+"""
+
+
+def test_a_live_server_whose_port_does_not_answer_is_replaced(setup):
+    make, work, tmp = setup
+    hung = executable(tmp / "hung.sh", HUNG)
+    config = make(command=str(hung))
+    run(config)
+    first = recorded(tmp)
+    assert dpf_run._alive(first["pid"]) and not dpf_run.port_open("127.0.0.1", first["port"])
+    rt, dpf, asked = run(config)
+    assert "started now with" in asked[0].note
+    assert (tmp / "starts").read_text().splitlines() == ["started", "started"] and recorded(tmp)["pid"] != first["pid"]
+
+
+def test_a_stopped_child_not_yet_collected_is_not_alive():
+    import subprocess
+    child = subprocess.Popen(["sleep", "30"])
+    os.kill(child.pid, signal.SIGKILL)
+    time.sleep(0.5)  # a zombie now: not collected yet
+    assert not dpf_run._alive(child.pid)
+    child.wait()
+
+
+def test_status_and_stop_by_hand(setup, capsys):
+    make, work, tmp = setup
+    run(make())
+    port = recorded(tmp)["port"]
+    assert dpf_run.main(["status", "--state-dir", str(tmp / "state")]) == 0
+    assert f"DPF server at 127.0.0.1:{port}" in capsys.readouterr().out
+    assert dpf_run.main(["stop", "--state-dir", str(tmp / "state")]) == 0
+    assert "stopped the DPF server" in capsys.readouterr().out
+    assert dpf_run.main(["status", "--state-dir", str(tmp / "state")]) == 1
 
 
 def test_mtls_mode_sets_no_insecure_variable(setup):
@@ -166,7 +295,7 @@ def test_server_problems_are_reported_with_its_output(setup):
     assert "stopped before it printed its address" in out and "licence checkout failed" in out
     quiet = executable(tmp / "quiet.sh", "#!/bin/sh\nexec sleep 300\n")
     out = outputs(run(make(command=str(quiet), timeout=1))[1], "run_dpf_script")[0]
-    assert "printed no address in 1 s" in out and dpf_run._RUNNING == []
+    assert "printed no address in 1 s" in out and recorded(tmp) is None
     out = outputs(run(make(command=""))[1], "run_dpf_script")[0]
     assert "pydyna.dpf_server_command is not set" in out and not (work / "ran.txt").exists()
 
@@ -202,10 +331,11 @@ def test_not_offered_without_edit_access_and_the_rules_say_how_to_use_it(setup):
 
 def test_the_wrapper_connects_globally_then_runs_the_unchanged_script():
     compile(dpf_run.WRAPPER, "wrapper", "exec")
+    compile(dpf_run.WATCHDOG, "watchdog", "exec")
     assert "dpf.connect_to_server(ip=sys.argv[1], port=int(sys.argv[2]), as_global=True)" in dpf_run.WRAPPER
     assert "runpy.run_path(script, run_name='__main__')" in dpf_run.WRAPPER
     assert dpf_run.SERVER_LINE.search("server started on ip 10.106.20.128 and port 42203 with pid 1365750").groups() \
-        == ("10.106.20.128", "42203")
+        == ("10.106.20.128", "42203", "1365750")
 
 
 def test_config_values_are_checked():
@@ -213,5 +343,7 @@ def test_config_values_are_checked():
     assert dpf_run.config_problems(good) == []
     assert dpf_run.server_env(["A=1", "LIC=6007@a,6007@b"]) == {"A": "1", "LIC": "6007@a,6007@b"}
     bad = {**good, "dpf_grpc_mode": "tls", "dpf_server_env": ["no equals"], "dpf_run_timeout_seconds": 0,
-           "dpf_max_memory_bytes": -1, "dpf_server_command": None}
-    assert len(dpf_run.config_problems(bad)) == 5
+           "dpf_max_memory_bytes": -1, "dpf_server_command": None, "dpf_server_state_dir": None}
+    assert len(dpf_run.config_problems(bad)) == 6
+    assert dpf_run.config_problems({**good, "dpf_server_idle_minutes": -1}) != []
+    assert dpf_run.config_problems({**good, "dpf_server_idle_minutes": 0}) == []
