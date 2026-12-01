@@ -38,6 +38,7 @@ import atexit
 import dataclasses
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 import queue
@@ -71,11 +72,12 @@ DEFAULTS = {
     "dpf_server_env": [],  # NAME=value strings for the server only, e.g. "ANSYS_DPF_ACCEPT_LA=Y"
     "dpf_grpc_mode": "mtls",  # the client's mode: mtls (DPF default) or insecure (DPF_DEFAULT_GRPC_MODE)
     "dpf_python": "",  # the Python that runs the script; empty: the Python running Champion
-    "dpf_start_timeout_seconds": 120,
+    "dpf_start_timeout_seconds": 600,  # Linux 1 Dec 2026: the server needed more than 120 s to start
     "dpf_run_timeout_seconds": 600,
     "dpf_max_memory_bytes": 0,  # address-space limit of the run; 0: execution.max_memory_bytes
     "dpf_server_idle_minutes": 120,  # T1.4b: stop the kept server after this idle time; 0: at Champion exit
     "dpf_server_state_dir": "",  # T1.4b: server.json, server.log; empty: ~/.champion/dpf_server
+    "dpf_server_adopt": True,  # T1.4c: use the user's own running server of the same install (never stopped)
 }
 GRPC_MODES = ("mtls", "insecure")
 ENV_ITEM = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.DOTALL)
@@ -107,6 +109,8 @@ def config_problems(section: Mapping[str, Any]) -> list[str]:
     idle = section.get("dpf_server_idle_minutes")
     if isinstance(idle, bool) or not isinstance(idle, (int, float)) or idle < 0:
         problems.append("pydyna.dpf_server_idle_minutes must be a number >= 0 (0: stop when Champion exits)")
+    if not isinstance(section.get("dpf_server_adopt"), bool):
+        problems.append("pydyna.dpf_server_adopt must be true or false")
     if not isinstance(section.get("dpf_server_state_dir"), str):
         problems.append("pydyna.dpf_server_state_dir must be a string (empty: ~/.champion/dpf_server)")
     value = section.get("dpf_max_memory_bytes")
@@ -250,6 +254,8 @@ def touch(folder: Path, busy_seconds: float = 0.0) -> None:
 
 
 def _kill_group(pgid: int, pid: int) -> None:
+    if int(pgid or 0) <= 1 or int(pgid) == os.getpgrp():  # 0 = the caller's own group, 1 = init: never
+        return
     try:
         os.killpg(int(pgid), signal.SIGTERM)
     except (ProcessLookupError, PermissionError):
@@ -283,11 +289,15 @@ def stop_server(folder: Path) -> str:
     state = read_state(folder)
     if state is None:
         return "no DPF server started by Champion is recorded"
-    _kill_group(state.get("pgid", 0), state.get("pid", 0))
+    if not state.get("adopted"):  # T1.4c: a server the user started is only forgotten, never stopped
+        _kill_group(state.get("pgid", 0), state.get("pid", 0))
     try:
         (folder / STATE_FILE).unlink()
     except OSError:
         pass
+    if state.get("adopted"):
+        return (f"forgot the DPF server at {state.get('ip')}:{state.get('port')} (pid {state.get('pid')}); "
+                "you started it, so Champion did not stop it")
     return f"stopped the DPF server at {state.get('ip')}:{state.get('port')} (pid {state.get('pid')})"
 
 
@@ -298,6 +308,99 @@ def _stop_at_exit() -> None:
 
 
 atexit.register(_stop_at_exit)
+
+
+# ---------------------------------------------------------------- T1.4c: listening sockets (/proc, Linux)
+
+SERVER_NAME = re.compile(r"^Ans\.Dpf\.Grpc(\.exe)?$")
+
+
+def _listening() -> dict[int, tuple[str, int]]:
+    """Socket inode -> (ip, port) of every listening TCP socket (/proc/net/tcp and tcp6)."""
+    found: dict[int, tuple[str, int]] = {}
+    for name, size in (("tcp", 8), ("tcp6", 32)):
+        try:
+            lines = Path(f"/proc/net/{name}").read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            parts = line.split()
+            if len(parts) < 10 or parts[3] != "0A":  # 0A: LISTEN
+                continue
+            address, port = parts[1].split(":")
+            raw = bytes.fromhex(address)
+            raw = b"".join(raw[i:i + 4][::-1] for i in range(0, len(raw), 4))  # 32-bit words, little-endian
+            ip = ipaddress.ip_address(raw) if size == 32 else ipaddress.IPv4Address(raw)
+            if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+                ip = ip.ipv4_mapped
+            text = "127.0.0.1" if ip.is_unspecified else str(ip)
+            found[int(parts[9])] = (text, int(port, 16))
+    return found
+
+
+def sockets_of(pids: list[int]) -> list[tuple[int, str, int]]:
+    """(pid, ip, port) of the listening TCP sockets these processes hold."""
+    listening = _listening()
+    found = []
+    for pid in pids:
+        try:
+            fds = os.listdir(f"/proc/{pid}/fd")
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                link = os.readlink(f"/proc/{pid}/fd/{fd}")
+            except OSError:
+                continue
+            if link.startswith("socket:[") and int(link[8:-1]) in listening:
+                found.append((pid, *listening[int(link[8:-1])]))
+    return found
+
+
+def _processes() -> list[tuple[int, int, int, list[str]]]:
+    """(pid, uid, process group, argv) of every process that can be read."""
+    rows = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            uid = os.stat(f"/proc/{name}").st_uid
+            stat_text = Path(f"/proc/{name}/stat").read_text()
+            argv = Path(f"/proc/{name}/cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        fields = stat_text.rsplit(")", 1)[1].split()
+        if fields[0] == "Z":
+            continue
+        rows.append((int(name), uid, int(fields[2]), [a.decode(errors="replace") for a in argv if a]))
+    return rows
+
+
+def group_sockets(pgid: int) -> list[tuple[int, str, int]]:
+    return sockets_of([pid for pid, _, group, _ in _processes() if group == pgid])
+
+
+def _server_program(argv: list[str]) -> str | None:
+    """The real path of the DPF server program in a command line (the program or a script's first argument)."""
+    for arg in argv[:2]:
+        if SERVER_NAME.match(os.path.basename(arg)):
+            return os.path.realpath(arg)
+    return None
+
+
+def own_servers(command: str) -> list[dict]:
+    """The user's running DPF servers (Ans.Dpf.Grpc) of the same install as ``command`` that listen."""
+    argv = shlex.split(command)
+    install = os.path.dirname(os.path.realpath(argv[0])) if argv else None
+    found = []
+    for pid, uid, group, args in _processes():
+        program = _server_program(args)
+        if uid != os.getuid() or program is None or (install and os.path.dirname(program) != install):
+            continue
+        for _, ip, port in sockets_of([pid]):
+            if port_open(ip, port):
+                found.append({"ip": ip, "port": port, "pid": pid, "pgid": 0, "command": command, "adopted": True})
+    return found
 
 
 def start_server(command: str, env: Mapping[str, str], timeout: float, folder: Path, idle_seconds: float) -> dict:
@@ -312,23 +415,35 @@ def start_server(command: str, env: Mapping[str, str], timeout: float, folder: P
                                    env={**os.environ, **dict(env)}, start_new_session=True, close_fds=True)
     _CHILDREN.append(process)
     deadline = time.monotonic() + timeout
+    began = time.monotonic()
     while True:
         text = log_path.read_text(errors="replace")
         match = SERVER_LINE.search(text)
         if match:
+            ip, port, pid = match.group(1), int(match.group(2)), int(match.group(3) or process.pid)
+            break
+        found = [s for s in group_sockets(process.pid) if port_open(s[1], s[2])]  # T1.4c: no line needed
+        if found:
+            pid, ip, port = found[0]
             break
         if process.poll() is not None or time.monotonic() > deadline:
             stopped = process.poll() is not None
             _kill_group(process.pid, process.pid)
+            try:
+                process.wait(timeout=5)  # collect it (no <defunct> script left behind)
+            except subprocess.TimeoutExpired:
+                pass
+            text = log_path.read_text(errors="replace")  # what it wrote until it ended
             tail = "\n".join(text.splitlines()[-10:]) or "(no output)"
-            why = "stopped before it printed its address" if stopped else f"printed no address in {timeout:.0f} s"
+            why = ("stopped before it printed its address" if stopped
+                   else f"neither printed its address nor listened on a port in {timeout:.0f} s "
+                        "(pydyna.dpf_start_timeout_seconds)")
             raise ToolError(f"the DPF server {why} (expected 'server started on ip ... and port ...'); "
                             f"its last output:\n{tail}")
-        time.sleep(0.1)
+        time.sleep(0.5)
     now = time.time()
-    state = {"ip": match.group(1), "port": int(match.group(2)),
-             "pid": int(match.group(3)) if match.group(3) else process.pid, "pgid": process.pid,
-             "command": command, "started": now, "last_used": now, "idle_seconds": idle_seconds}
+    state = {"ip": ip, "port": port, "pid": pid, "pgid": process.pid, "command": command, "started": now,
+             "last_used": now, "idle_seconds": idle_seconds, "start_seconds": round(time.monotonic() - began, 1)}
     _write_state(folder, state)
     if idle_seconds > 0:
         subprocess.Popen([sys.executable, "-c", WATCHDOG, str(folder / STATE_FILE), str(idle_seconds),
@@ -354,6 +469,14 @@ def obtain_server(context: ChampionContext, command: str, busy_seconds: float) -
                             "script, for example .../aisol/bin/linx64/Ans.Dpf.Grpc.sh); tell the user")
         if state is not None:  # dead, not answering or another command: stop what is left, start anew
             stop_server(folder)
+        if context.config.get("pydyna.dpf_server_adopt"):
+            own = own_servers(command)
+            if own:  # T1.4c: the user's own server; never stopped by Champion, no watchdog
+                now = time.time()
+                state = {**own[0], "started": now, "last_used": now, "idle_seconds": 0}
+                _write_state(folder, state)
+                _touch(folder, busy_seconds)
+                return read_state(folder) or state, True
         env = server_env(context.config.get("pydyna.dpf_server_env") or [])
         state = start_server(command, env, float(context.config.get("pydyna.dpf_start_timeout_seconds")),
                              folder, idle)
@@ -380,6 +503,8 @@ def main(argv: list[str] | None = None) -> int:
     idle = time.time() - float(state["last_used"])
     limit = float(state.get("idle_seconds") or 0)
     stops = f"stops after {limit / 60:.0f} min idle" if limit else "stops when that Champion exits"
+    if state.get("adopted"):
+        stops = "started by you; Champion never stops it"
     print(f"DPF server at {state['ip']}:{state['port']} (pid {state['pid']}); idle {idle / 60:.1f} min; {stops}")
     return 0
 
@@ -467,6 +592,8 @@ async def run_script(ctx: Any, path: str, audit: dict) -> str:
     address = f"{server['ip']}:{server['port']}"
     idle = float(server.get("idle_seconds") or 0)
     keeps = f"kept running; stops after {idle / 60:.0f} min without a run" if idle else "stops when Champion exits"
+    if server.get("adopted"):
+        keeps = "your own server; Champion never stops it"
     started = f"{'already running, reused' if reused else 'started by Champion now'}; {keeps}"
     audit["server"] = address
     if _digest(file) != digest:

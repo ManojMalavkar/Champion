@@ -68,14 +68,14 @@ def setup(tmp_path):
     python = executable(tmp_path / "python", PYTHON)
     (work / "energies.py").write_text(SCRIPT)
 
-    def make(mode="insecure", command=None, timeout=10, idle=120, run_timeout=600):
+    def make(mode="insecure", command=None, timeout=10, idle=120, run_timeout=600, adopt=True):
         (tmp_path / "c.yaml").write_text(
             f"llm:\n  model_id: m\nexecution:\n  working_directory: '{work}'\n"
             f"pydyna:\n  dpf_server_command: '{server if command is None else command}'\n"
             f"  dpf_server_env: ['ANSYS_DPF_ACCEPT_LA=Y', 'MARK_DIR={tmp_path}']\n"
             f"  dpf_grpc_mode: {mode}\n  dpf_python: '{python}'\n  dpf_start_timeout_seconds: {timeout}\n"
             f"  dpf_server_idle_minutes: {idle}\n  dpf_run_timeout_seconds: {run_timeout}\n"
-            f"  dpf_server_state_dir: '{state}'\n")
+            f"  dpf_server_state_dir: '{state}'\n  dpf_server_adopt: {'true' if adopt else 'false'}\n")
         return load_config(tmp_path / "c.yaml", env={}, cwd=tmp_path)
     yield make, work, tmp_path
     dpf_run.stop_server(state)
@@ -242,6 +242,112 @@ def test_a_stopped_child_not_yet_collected_is_not_alive():
     child.wait()
 
 
+QUIET = """#!/usr/bin/env python3
+import os, socket, time
+mark = os.environ["MARK_DIR"]
+open(os.path.join(mark, "starts"), "a").write("started\\n")
+s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(5); s.settimeout(1)
+open(os.path.join(mark, "quiet_port"), "w").write(str(s.getsockname()[1]))
+print("Messages file .../ansysli_msgs.xml does not exist.", flush=True)  # no address line
+end = time.time() + 300
+while time.time() < end:
+    try:
+        s.accept()[0].close()
+    except OSError:
+        pass
+"""
+
+
+def test_the_port_is_found_from_the_listening_socket_without_the_address_line(setup):
+    make, work, tmp = setup
+    quiet = executable(tmp / "quiet_server.sh", QUIET)
+    rt, dpf, asked = run(make(command=str(quiet)))
+    state = recorded(tmp)
+    assert state["port"] == int((tmp / "quiet_port").read_text()) and state["ip"] == "127.0.0.1"
+    assert "Run: PASSED" in outputs(dpf, "run_dpf_script")[0]
+    assert (work / "ran.txt").read_text().splitlines()[1] == str(state["port"])
+
+
+def own_server(folder):
+    """A server the user started: Ans.Dpf.Grpc.exe next to the configured script (same install)."""
+    import subprocess
+    exe = executable(folder / "Ans.Dpf.Grpc.exe", QUIET)
+    process = subprocess.Popen([str(exe)], env={**os.environ, "MARK_DIR": str(folder)}, start_new_session=True,
+                               stdout=subprocess.DEVNULL)
+    assert wait_until(lambda: (folder / "quiet_port").exists() and
+                      dpf_run.port_open("127.0.0.1", int((folder / "quiet_port").read_text())), 10)
+    (folder / "starts").unlink()
+    return process, int((folder / "quiet_port").read_text())
+
+
+def test_the_users_own_server_of_the_same_install_is_used_and_never_stopped(setup):
+    make, work, tmp = setup
+    process, port = own_server(tmp)
+    try:
+        rt, dpf, asked = run(make())
+        out = outputs(dpf, "run_dpf_script")[0]
+        assert f"on the DPF server 127.0.0.1:{port} (already running, reused; your own server; Champion never " \
+               "stops it" in out and "Run: PASSED" in out
+        assert not (tmp / "starts").exists()  # Champion started nothing
+        state = recorded(tmp)
+        assert state["adopted"] is True and state["pid"] == process.pid
+        rt, dpf, asked = run(make())  # the next chat: the record is reused
+        assert "already running, reused" in outputs(dpf, "run_dpf_script")[0] and not (tmp / "starts").exists()
+        assert "forgot the DPF server" in dpf_run.stop_server(tmp / "state")
+        dpf_run._stop_at_exit()
+        assert process.poll() is None and dpf_run.port_open("127.0.0.1", port)  # still running
+    finally:
+        os.killpg(process.pid, signal.SIGTERM)
+        process.wait(timeout=10)
+
+
+def test_no_adoption_when_switched_off_or_from_another_install(setup, tmp_path_factory):
+    make, work, tmp = setup
+    other = tmp_path_factory.mktemp("other_install")
+    process, port = own_server(other)
+    try:
+        run(make())  # another install folder: not adopted
+        assert recorded(tmp)["port"] != port and (tmp / "starts").exists()
+        dpf_run.stop_server(tmp / "state")
+    finally:
+        os.killpg(process.pid, signal.SIGTERM)
+        process.wait(timeout=10)
+    process, port = own_server(tmp)
+    try:
+        run(make(adopt=False))
+        assert recorded(tmp)["port"] != port and not recorded(tmp).get("adopted")
+    finally:
+        os.killpg(process.pid, signal.SIGTERM)
+        process.wait(timeout=10)
+
+
+def test_group_0_1_and_our_own_group_are_never_signalled():
+    import subprocess
+    import sys
+    code = ("import os; from champion.specialists.pydyna import dpf_run; "
+            "dpf_run._kill_group(0, os.getpid()); dpf_run._kill_group(1, 1); "
+            "dpf_run._kill_group(os.getpgrp(), os.getpid()); print('alive')")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120,
+                         start_new_session=True)  # own group: a missing guard ends only this child
+    assert out.stdout.strip() == "alive", out.stderr
+
+
+def test_an_ipv6_listener_on_all_addresses_is_found():
+    import socket
+    try:
+        s = socket.socket(socket.AF_INET6)
+        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        s.bind(("::", 0))
+        s.listen(1)
+    except OSError:
+        pytest.skip("no IPv6 here")
+    try:
+        found = dpf_run.sockets_of([os.getpid()])
+        assert (os.getpid(), "127.0.0.1", s.getsockname()[1]) in found
+    finally:
+        s.close()
+
+
 def test_status_and_stop_by_hand(setup, capsys):
     make, work, tmp = setup
     run(make())
@@ -295,7 +401,7 @@ def test_server_problems_are_reported_with_its_output(setup):
     assert "stopped before it printed its address" in out and "licence checkout failed" in out
     quiet = executable(tmp / "quiet.sh", "#!/bin/sh\nexec sleep 300\n")
     out = outputs(run(make(command=str(quiet), timeout=1))[1], "run_dpf_script")[0]
-    assert "printed no address in 1 s" in out and recorded(tmp) is None
+    assert "neither printed its address nor listened on a port in 1 s" in out and recorded(tmp) is None
     out = outputs(run(make(command=""))[1], "run_dpf_script")[0]
     assert "pydyna.dpf_server_command is not set" in out and not (work / "ran.txt").exists()
 

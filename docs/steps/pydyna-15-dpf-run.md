@@ -85,3 +85,24 @@ Fixed: descriptions say DPF scripts run on the DPF server with the user's approv
 route; routing hint "run the PyDPF script energies.py". `python -m ...dpf_run` warned (runpy: module
 already imported by the package): new `champion.specialists.pydyna.dpfctl status|stop`.
 Tests 22; serverless 912 passed, 5 skipped.
+
+## T1.4c: slow start, port from the socket, the user's own server (Linux, 1 Dec 2026)
+
+Linux: Champion's start failed with "printed no address in 120 s"; a test showed the server does print
+"server started on ip ... and port ..." to a file (with or without `stdbuf`), only later than 30 s and
+120 s; the user's own server (pid 1365750, port 42203) was running all along.
+
+* `dpf_start_timeout_seconds` default 600 (was 120).
+* While starting, Champion also looks for a listening TCP socket of the server's process group
+  (`/proc/<pid>/fd` and `/proc/net/tcp`, `tcp6`, IPv4-mapped addresses as IPv4): ip and port without
+  the address line. `start_seconds` in `server.json`.
+* `dpf_server_adopt: true` (default): before starting, Champion uses the user's own running
+  `Ans.Dpf.Grpc.exe` of the same install folder as `dpf_server_command` that listens and answers.
+  Recorded as adopted: no watchdog, never stopped (`dpfctl stop` only forgets it).
+* A server that ends during the start: its log is read again after it ended (the last lines were
+  lost before). The script is collected (no `<defunct>`).
+* `_kill_group` never signals group 0 (the caller's own), 1 or Champion's own group.
+
+Tests 27 (quiet server found by its socket, own server adopted / other install not / adoption off,
+adopted server survives stop and exit, IPv6 listener on all addresses, guard). Serverless 917 passed,
+5 skipped.
