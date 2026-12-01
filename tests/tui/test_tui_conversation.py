@@ -10,6 +10,7 @@ pytest.importorskip("textual")
 
 from fake_model import FakeModel, text, tool_call  # noqa: E402
 
+from champion.agents.orchestrator import NO_TOOL_NOTE  # noqa: E402
 from champion.core.config import load_config  # noqa: E402
 from champion.core.runtime import ChampionRuntime  # noqa: E402
 from champion.tui.app import ChampionApp  # noqa: E402
@@ -19,6 +20,11 @@ from champion.tui.logo import LogoState  # noqa: E402
 from champion.tui.widgets import Panel  # noqa: E402
 
 FIXED = datetime(2026, 11, 22, 10, 0, 0)
+
+
+def no_tool(answer: str) -> str:
+    """An answer that used no tool, as the core shows it since CR-14 (the TUI shows it unchanged)."""
+    return f"{answer}\n\n{NO_TOOL_NOTE}"
 
 
 class SlowModel(FakeModel):
@@ -97,7 +103,7 @@ def test_tui_question_right_answer_left_no_labels(tmp_path):
         [user] = items(app, UserMessage)
         [reply] = items(app, AnswerMessage)
         assert user.message == "Find duplicate PART IDs" and user.styles.text_align == "right"
-        assert reply.message == "**Found** 4 duplicate PART IDs."
+        assert reply.message == no_tool("**Found** 4 duplicate PART IDs.")
         assert reply.region.x < user.region.x + user.region.width - len(user.message)  # answer starts further left
         notes = [n.message for n in items(app, NoteLine)]
         assert notes == ["[120 tokens, 1 model call(s)]"]  # the chat's own tokens line
@@ -120,7 +126,7 @@ def test_tui_requests_share_one_loop_no_event_loop_closed(tmp_path):
         for question in ("first", "which level", "third"):
             await send(app, pilot, question)
             await wait_turn(app, pilot)
-        assert [a.message for a in items(app, AnswerMessage)] == ["one", "two", "three"]
+        assert [a.message for a in items(app, AnswerMessage)] == [no_tool("one"), "two", no_tool("three")]
         assert not [n for n in items(app, NoteLine) if n.kind == "error"]
         assert app.query_one(LogoState).state == "idle"
         threads.append(app._requests_thread)
@@ -170,7 +176,7 @@ def test_tui_error_keeps_app_usable_and_logo_red(tmp_path):
         model.outputs.append(text("ok now"))
         await send(app, pilot, "again")
         await wait_turn(app, pilot)
-        assert [a.message for a in items(app, AnswerMessage)] == ["ok now"]
+        assert [a.message for a in items(app, AnswerMessage)] == [no_tool("ok now")]
         assert app.query_one(LogoState).state == "idle"
 
     run_app(app, check)
