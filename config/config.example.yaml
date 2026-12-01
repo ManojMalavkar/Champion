@@ -36,6 +36,31 @@ llm:
                                     # responses or chat. Use chat for a vLLM/LiteLLM server that answers
                                     # "Unknown input type: mcp_call" (shown as HTTP 429).
 
+# CR-17: Stellantis GenAI platform, used with llm.provider bedrock (AWS Bedrock, e.g. model_id
+# us.anthropic.claude-opus-4-6-v1, CRI profile IDs, region us-east-1) or guardian (Azure OpenAI; model_id =
+# deployment: gpt-4.1, gpt-5, gpt-5-mini, gpt-5.1). Leave llm.base_url empty; llm.api auto (Chat Completions).
+# Secrets in the environment or .env (chmod 600): GENAI_CLIENT_ID, GENAI_CLIENT_SECRET, and GENAI_API_KEY
+# for Guardian. Bedrock needs boto3: pip install -e ".[bedrock]".
+genai:
+  environment: null                 # preprod or prod (must be set for bedrock / guardian)
+  client_id_env: GENAI_CLIENT_ID
+  client_secret_env: GENAI_CLIENT_SECRET
+  api_key_env: GENAI_API_KEY        # Guardian only
+  cert_file: null                   # mTLS client certificate, e.g. ~/.champion/genai/certificate-genai.pem
+  key_file: null                    # its key, e.g. ~/.champion/genai/preprod-genai-mtls.key (chmod 600)
+  ca_bundle: null                   # CA file for the servers; null = default CAs
+  scope: prd:ge1                    # PingFederate scope
+  token_url: null                   # null = PingFederate of the environment
+  bedrock:
+    endpoint_url: null              # null = gateway of the environment
+    region: us-east-1
+    max_tokens: 8192                # answer limit when an agent sets none
+    read_timeout_seconds: 300
+  guardian:
+    endpoint: null                  # null = https://{region}.<environment> Guardian URL
+    region: eu                      # only eu for now
+    api_version: "2024-02-01"
+
 orchestration:
   max_steps: 8                      # orchestrator turns per request
   specialist_max_turns: 20          # turns inside one specialist call

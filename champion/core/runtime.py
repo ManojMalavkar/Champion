@@ -12,6 +12,9 @@ Design points:
   (``/ai-gateway/mlflow/v1``), which speaks the Chat Completions API, so the
   model is ``OpenAIChatCompletionsModel``; with ``openai`` it is
   ``OpenAIResponsesModel``.
+* CR-17: ``llm.provider: bedrock`` gives a ``BedrockChatClient`` (``core/bedrock.py``, Converse API
+  behind the same Chat Completions model), ``guardian`` an ``AsyncAzureOpenAI``; both with the
+  PingFederate token and the mTLS certificate of ``core/genai.py``.
 * Tracing is off unless ``llm.tracing`` is true (SDK traces go to OpenAI).
 * ``llm.verify_tls: false`` (only with an internal ``llm.base_url``) turns
   the server certificate check off, like ``curl -k``; the chat start line and
@@ -44,7 +47,7 @@ from agents import (Agent, ModelSettings, OpenAIChatCompletionsModel, OpenAIResp
 from agents.models.interface import Model
 from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 
-from champion.core.config import (PLACEHOLDER_MODEL, Config, agent_model_id, agent_model_ids, get_openai_api_key,
+from champion.core.config import (GENAI_PROVIDERS, PLACEHOLDER_MODEL, Config, agent_model_id, agent_model_ids, get_openai_api_key,
                                   model_api)
 from champion.core.context import ChampionContext
 from champion.core.hooks import ToolEvent, ToolEventRecorder
@@ -56,6 +59,20 @@ class RuntimeSetupError(RuntimeError):
 
 
 def build_client(config: Config, env: Mapping[str, str] | None = None) -> AsyncOpenAI:
+    provider = config.get("llm.provider")
+    if provider in GENAI_PROVIDERS:  # CR-17: Stellantis GenAI platform
+        from champion.core.genai import GenAISetupError
+
+        try:
+            if provider == "bedrock":
+                from champion.core.bedrock import build_bedrock_client
+
+                return build_bedrock_client(config, env)  # type: ignore[return-value]
+            from champion.core.genai import build_guardian_client
+
+            return build_guardian_client(config, env)
+        except GenAISetupError as exc:
+            raise RuntimeSetupError(str(exc)) from None
     api_key_env = config.get("llm.api_key_env")
     key, _source = get_openai_api_key(config.root, env, api_key_env)
     if key is None:
