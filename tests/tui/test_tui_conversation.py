@@ -75,7 +75,7 @@ def run_app(app, check, size=(140, 40)):
 
 async def send(app, pilot, message: str) -> None:
     app.query_one(ChatInput).text = message
-    await pilot.press("enter")
+    await pilot.press("ctrl+s")  # Ctrl+S sends; Enter is the new line (user's choice, 1 Dec 2026)
     await pilot.pause()
 
 
@@ -209,15 +209,35 @@ def test_tui_enter_sends_newline_keys_add_lines(tmp_path):
     app = make_app(tmp_path, model)
 
     async def check(app, pilot):
-        # Alt+Enter on the user's terminal arrives as Escape then Enter in one burst
-        await pilot.press("a", "ctrl+j", "b", "shift+enter", "c", "escape", "enter", "d")
-        assert app.query_one(ChatInput).text == "a\nb\nc\nd"
-        assert items(app, UserMessage) == []  # nothing sent yet
-        await pilot.press("escape")
-        await asyncio.sleep(0.3)  # a typed Esc, then Enter later: Enter sends
-        await pilot.press("enter")
+        await pilot.press("a", "enter", "b", "ctrl+j", "c", "shift+enter", "d")
+        assert app.query_one(ChatInput).text == "a\nb\nc\nd"  # Enter (and Ctrl+J, Shift+Enter) add a line
+        assert items(app, UserMessage) == [] and model.calls == []  # nothing sent yet
+        await pilot.press("ctrl+s")
         await wait_turn(app, pilot)
         assert [u.message for u in items(app, UserMessage)] == ["a\nb\nc\nd"]  # one message
+        await pilot.press("ctrl+s")  # empty box: nothing is sent
+        await pilot.pause()
+        assert len(items(app, UserMessage)) == 1
+
+    run_app(app, check)
+
+
+def test_tui_send_button_sends_and_is_disabled_while_running(tmp_path):
+    model = SlowModel()
+    app = make_app(tmp_path, model)
+
+    async def check(app, pilot):
+        app.query_one(ChatInput).text = "via button"
+        await pilot.click("#send")
+        for _ in range(100):
+            if model.entered:
+                break
+            await asyncio.sleep(0.05)
+        assert [u.message for u in items(app, UserMessage)] == ["via button"]
+        assert app.busy and app.query_one("#send").disabled
+        await pilot.press("ctrl+c")
+        await wait_turn(app, pilot, timeout=5)
+        assert not app.query_one("#send").disabled and app.focused is app.query_one(ChatInput)
 
     run_app(app, check)
 

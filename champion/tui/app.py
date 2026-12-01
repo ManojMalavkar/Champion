@@ -31,7 +31,7 @@ from textual import events, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
-from textual.widgets import TabbedContent, TabPane
+from textual.widgets import Button, TabbedContent, TabPane
 
 from champion.chat import answer, describe_error, format_event
 from champion.core.hooks import ToolEvent
@@ -66,7 +66,8 @@ class ChampionApp(App):
     CSS_PATH = "theme.tcss"
     TITLE = TITLE
     BINDINGS = [Binding("f6", "toggle_right", "Right panel", priority=True), Binding("ctrl+q", "quit", "Quit"),
-                Binding("ctrl+c", "cancel_turn", "Cancel", priority=True)]
+                Binding("ctrl+c", "cancel_turn", "Cancel", priority=True),
+                Binding("ctrl+s", "send", "Send", priority=True)]  # Enter is the new line (user's choice)
 
     def __init__(self, runtime: Any, *, clock: Callable[[], datetime] = datetime.now,
                  logo_path: Path | None = LOGO_PNG) -> None:
@@ -100,7 +101,11 @@ class ChampionApp(App):
                         with TabPane(label, id=tab):
                             if tab == "conversation":
                                 yield ConversationView(id="conversation-log")
-                                yield ChatInput(id="chat-input")
+                                with Horizontal(id="input-row"):
+                                    yield ChatInput(id="chat-input")
+                                    send = Button("Send", id="send", variant="primary")
+                                    send.can_focus = False  # click only; a focusable widget here pulls the tabs back
+                                    yield send
                                 yield Panel(HINT, id="input-hint")
                             else:
                                 yield Panel(tab_note(tab, self.runtime), id=f"{tab}-note", classes="note")
@@ -170,6 +175,16 @@ class ChampionApp(App):
             self.set_focus(None)
 
     # ------------------------------------------------------------ conversation (T9.3)
+    def action_send(self) -> None:
+        if not self.busy:
+            self.query_one(ChatInput).submit()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "send":
+            self.action_send()
+            if not self.busy:
+                self.query_one(ChatInput).focus()
+
     def set_status(self, status: str) -> None:
         self.ui_state.runtime_status = status
         self.refresh_state()
@@ -191,6 +206,7 @@ class ChampionApp(App):
         self.busy = True
         chat_input = self.query_one(ChatInput)
         chat_input.disabled = True
+        self.query_one("#send", Button).disabled = True
         self.query_one("#input-hint", Panel).set_text(BUSY_HINT)
         self._actions = view.start_actions()
         self._open_tools = 0
@@ -275,6 +291,7 @@ class ChampionApp(App):
         self.busy = False
         chat_input = self.query_one(ChatInput)
         chat_input.disabled = False
+        self.query_one("#send", Button).disabled = False
         chat_input.focus()
         self.query_one("#input-hint", Panel).set_text(HINT)
         self.set_status("error" if outcome == "error" else "idle")

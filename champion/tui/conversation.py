@@ -8,7 +8,6 @@ needs approval is refused by the policy ("not possible here") and never runs.
 
 from __future__ import annotations
 
-import time
 from typing import Any, Callable
 
 from rich.text import Text
@@ -23,9 +22,8 @@ from champion.tui.state import ORCHESTRATOR
 USER_COLOR = "#12b8f5"
 COMMANDS = ("/help", "/level", "/access", "/audit", "/changes", "/undo", "/new", "/usage")
 EXIT_COMMANDS = ("/exit", "/quit")
-HINT = ("Enter send · Alt+Enter or Ctrl+J new line · Up/Down history · Ctrl+C cancel · "
+HINT = ("Ctrl+S or Send: send · Enter new line · Up/Down history (empty box) · Ctrl+C cancel · "
         "F6 right panel · Ctrl+Q quit")
-ESC_ENTER_SECONDS = 0.15  # Alt+Enter arrives as Escape + Enter in one burst; a typed Esc, Enter is slower
 BUSY_HINT = "working... Ctrl+C cancels this request"
 
 
@@ -56,13 +54,13 @@ class TeeRuntime:
 
 
 class ChatInput(TextArea):
-    """Multi-line input: Enter sends, Alt+Enter, Ctrl+J (or Shift+Enter where the terminal reports it) adds a line, a paste stays one message,
-    Up/Down recall earlier inputs while the box is empty or shows a recalled input."""
+    """Multi-line input: Enter adds a line, Ctrl+S (app binding) or the Send button sends, a paste
+    stays one message, Up/Down recall earlier inputs while the box is empty or shows a recalled input.
 
-    # Shift+Enter works only where the terminal reports it (kitty keyboard protocol). The user's Linux
-    # terminal sends Shift+Enter as plain Enter and Alt+Enter as Escape then Enter (key test,
-    # 1 Dec 2026), so Escape+Enter within ESC_ENTER_SECONDS and Ctrl+J also add a line.
-    NEWLINE_KEYS = ("shift+enter", "ctrl+j", "alt+enter")
+    User's choice 1 Dec 2026: the user's terminal sends Shift+Enter as plain Enter, so Enter is the
+    new line and Ctrl+S sends."""
+
+    NEWLINE_KEYS = ("enter", "shift+enter", "ctrl+j", "alt+enter")
 
     class Submitted(Message):
         def __init__(self, text: str) -> None:
@@ -73,7 +71,6 @@ class ChatInput(TextArea):
         super().__init__(soft_wrap=True, show_line_numbers=False, tab_behavior="focus", **kwargs)
         self.sent: list[str] = []  # earlier inputs (TextArea.history is the undo history)
         self._index: int | None = None
-        self._escape_at = float("-inf")
 
     def _browsing(self) -> bool:
         if not self.text:
@@ -92,23 +89,22 @@ class ChatInput(TextArea):
         self.text = "" if index is None else self.sent[index]
         self.move_cursor(self.document.end)
 
+    def submit(self) -> bool:
+        """Send the text (Ctrl+S, Send button). Returns False when there is nothing to send."""
+        if self.disabled or not self.text.strip():
+            return False
+        text = self.text
+        self.sent.append(text)
+        self._index = None
+        self.clear()
+        self.post_message(self.Submitted(text))
+        return True
+
     async def _on_key(self, event: events.Key) -> None:
-        alt_enter = event.key == "enter" and time.monotonic() - self._escape_at <= ESC_ENTER_SECONDS
-        self._escape_at = time.monotonic() if event.key == "escape" else float("-inf")
-        if event.key in self.NEWLINE_KEYS or alt_enter:
+        if event.key in self.NEWLINE_KEYS:
             event.prevent_default()
             event.stop()
             self.insert("\n")
-            return
-        if event.key == "enter":
-            event.prevent_default()
-            event.stop()
-            if self.text.strip():
-                text = self.text
-                self.sent.append(text)
-                self._index = None
-                self.clear()
-                self.post_message(self.Submitted(text))
             return
         if event.key in ("up", "down") and self.sent and self._browsing():
             event.prevent_default()
