@@ -34,6 +34,23 @@ class SlowModel(FakeModel):
         raise AssertionError("not cancelled")
 
 
+class LoopBoundModel(FakeModel):
+    """Like the OpenAI client: keeps a resource on the loop of its first request (its HTTP pool).
+    A later request on another loop fails as on Linux: RuntimeError('Event loop is closed')."""
+
+    def __init__(self, outputs) -> None:
+        super().__init__(outputs)
+        self.loop = None
+
+    async def get_response(self, *args, **kwargs):
+        loop = asyncio.get_running_loop()
+        if self.loop is None:
+            self.loop = loop
+        elif self.loop is not loop:
+            raise RuntimeError("Event loop is closed")
+        return await super().get_response(*args, **kwargs)
+
+
 def make_app(tmp_path: Path, model) -> ChampionApp:
     folder = tmp_path / "config"
     folder.mkdir(exist_ok=True)
@@ -92,6 +109,26 @@ def test_tui_question_right_answer_left_no_labels(tmp_path):
         assert app.query_one(ChatInput).text == "" and not app.query_one(ChatInput).disabled
 
     run_app(app, check)
+
+
+def test_tui_requests_share_one_loop_no_event_loop_closed(tmp_path):
+    model = LoopBoundModel([text("one"), tool_call("session_info"), text("two"), text("three")])
+    app = make_app(tmp_path, model)
+    threads = []
+
+    async def check(app, pilot):
+        for question in ("first", "which level", "third"):
+            await send(app, pilot, question)
+            await wait_turn(app, pilot)
+        assert [a.message for a in items(app, AnswerMessage)] == ["one", "two", "three"]
+        assert not [n for n in items(app, NoteLine) if n.kind == "error"]
+        assert app.query_one(LogoState).state == "idle"
+        threads.append(app._requests_thread)
+        for line in app.query_one("#resources", Panel).plain.splitlines():
+            assert len(line) <= 28, line  # right panel lines do not wrap
+
+    run_app(app, check)
+    assert threads[0] is not None and not threads[0].is_alive()  # loop stopped when the app closed
 
 
 def test_tui_tool_calls_shown_in_action_block(tmp_path):
@@ -166,12 +203,15 @@ def test_tui_enter_sends_newline_keys_add_lines(tmp_path):
     app = make_app(tmp_path, model)
 
     async def check(app, pilot):
-        await pilot.press("a", "ctrl+j", "b", "shift+enter", "c")
-        assert app.query_one(ChatInput).text == "a\nb\nc"
+        # Alt+Enter on the user's terminal arrives as Escape then Enter in one burst
+        await pilot.press("a", "ctrl+j", "b", "shift+enter", "c", "escape", "enter", "d")
+        assert app.query_one(ChatInput).text == "a\nb\nc\nd"
         assert items(app, UserMessage) == []  # nothing sent yet
+        await pilot.press("escape")
+        await asyncio.sleep(0.3)  # a typed Esc, then Enter later: Enter sends
         await pilot.press("enter")
         await wait_turn(app, pilot)
-        assert [u.message for u in items(app, UserMessage)] == ["a\nb\nc"]  # one message
+        assert [u.message for u in items(app, UserMessage)] == ["a\nb\nc\nd"]  # one message
 
     run_app(app, check)
 

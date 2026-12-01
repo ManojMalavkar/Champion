@@ -116,12 +116,18 @@ class ResourceUsage(Panel):
         disk = resources.disk_usage(path)
         text = Text()
         color = LEVEL_COLORS[resources.ram_level(ram, self._thresholds)]
-        text.append(f"RAM   {resources.human(ram.used)} / {resources.human(ram.total)}  {ram.percent:.0f}%"
-                    if ram else "RAM   n/a", style=color)
+        # short lines: the right panel is 30 columns wide and must not wrap
+        if ram:
+            used, total = resources.human(ram.used), resources.human(ram.total)
+            if used.split()[-1] == total.split()[-1]:  # same unit: "55.2 / 125.4 GB"
+                used = used.split()[0]
+            text.append(f"RAM   {ram.percent:.0f}%  {used} / {total}", style=color)
+        else:
+            text.append("RAM   n/a", style=color)
         color = LEVEL_COLORS[resources.disk_level(disk, self._thresholds)]
-        text.append(f"\nDisk  {resources.human(disk.free)} free ({100 - disk.percent:.0f}%)"
+        text.append(f"\nDisk  {100 - disk.percent:.0f}% free  {resources.human(disk.free)}"
                     if disk else "\nDisk  n/a", style=color)
-        text.append(f"\n      {label}", style="grey50")
+        text.append(f"\n{label}", style="grey50")
         self.set_text(text)
 
 

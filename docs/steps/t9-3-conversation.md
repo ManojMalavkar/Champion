@@ -16,9 +16,16 @@ Track T9 (`track/tui`), plan in `docs/tracks/tui.md`. Built after the user's fir
   * Slash commands (`/access`, `/changes`, ...) are not sent to the model; a note says they come later (T9.5). `/exit` and `/quit` close the TUI. A line like `/CAE/model what is in it?` is a normal question.
 * Approvals: the TUI has no approver yet (T9.4), so a command that needs approval is refused by the policy ("not possible here") and nothing runs.
 
+## Fix after the first Linux run (22 Nov 2026)
+* Every second request failed with `Error: RuntimeError: Event loop is closed`. Cause: a new event loop per request; the OpenAI client keeps its HTTP connections on the loop of its first request. Fix: one request loop in a background thread for the whole session (`ChampionApp.request_loop`, stopped when the app closes); the Textual thread worker waits for each request. Regression test `test_tui_requests_share_one_loop_no_event_loop_closed` (a fake model bound to its first loop) fails on the old code and passes now. Note: the attribute is `_requests_loop`, because Textual's `App` uses `_loop` itself.
+* Shift+Enter: many terminals send it as plain Enter, so the TUI cannot see it. Ctrl+J and Alt+Enter also add a line. Shift+Enter works where the terminal reports it.
+* Key test on the user's Linux terminal (1 Dec 2026): Shift+Enter -> `key='enter'` (same as Enter, cannot be told apart); Alt+Enter -> `escape` then `enter`. So the input treats Escape + Enter within 0.15 s as a new line (a typed Esc, then Enter later still sends). Hint now says "Alt+Enter or Ctrl+J new line".
+* RAM/Disk lines shortened so they do not wrap in the 30-column right panel.
+
 ## Verify
 * `pytest tests/tui` - 19 tests (8 new in `test_tui_conversation.py`): answer left / question right / no labels / tokens line; tool lines and Completed header with thinking -> working -> idle; error note + red logo + next request works; Ctrl+C stops a slow request without quitting; Enter vs Ctrl+J / Shift+Enter; Up/Down history; slash commands not sent; a delete via the Linux agent is BLOCKED and the file stays.
 * TUI tests 3 runs in a row: 19 passed each; full suite on serverless: 288 passed.
+* After the fix: 20 TUI tests, 3 runs in a row; full suite 289 passed.
 
 ## Linux check (user)
 ```

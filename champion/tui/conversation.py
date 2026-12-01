@@ -8,6 +8,7 @@ needs approval is refused by the policy ("not possible here") and never runs.
 
 from __future__ import annotations
 
+import time
 from typing import Any, Callable
 
 from rich.text import Text
@@ -22,8 +23,9 @@ from champion.tui.state import ORCHESTRATOR
 USER_COLOR = "#12b8f5"
 COMMANDS = ("/help", "/level", "/access", "/audit", "/changes", "/undo", "/new", "/usage")
 EXIT_COMMANDS = ("/exit", "/quit")
-HINT = ("Enter send · Shift+Enter or Ctrl+J new line · Up/Down history · Ctrl+C cancel · "
+HINT = ("Enter send · Alt+Enter or Ctrl+J new line · Up/Down history · Ctrl+C cancel · "
         "F6 right panel · Ctrl+Q quit")
+ESC_ENTER_SECONDS = 0.15  # Alt+Enter arrives as Escape + Enter in one burst; a typed Esc, Enter is slower
 BUSY_HINT = "working... Ctrl+C cancels this request"
 
 
@@ -54,10 +56,13 @@ class TeeRuntime:
 
 
 class ChatInput(TextArea):
-    """Multi-line input: Enter sends, Shift+Enter or Ctrl+J adds a line, a paste stays one message,
+    """Multi-line input: Enter sends, Alt+Enter, Ctrl+J (or Shift+Enter where the terminal reports it) adds a line, a paste stays one message,
     Up/Down recall earlier inputs while the box is empty or shows a recalled input."""
 
-    NEWLINE_KEYS = ("shift+enter", "ctrl+j")
+    # Shift+Enter works only where the terminal reports it (kitty keyboard protocol). The user's Linux
+    # terminal sends Shift+Enter as plain Enter and Alt+Enter as Escape then Enter (key test,
+    # 1 Dec 2026), so Escape+Enter within ESC_ENTER_SECONDS and Ctrl+J also add a line.
+    NEWLINE_KEYS = ("shift+enter", "ctrl+j", "alt+enter")
 
     class Submitted(Message):
         def __init__(self, text: str) -> None:
@@ -68,6 +73,7 @@ class ChatInput(TextArea):
         super().__init__(soft_wrap=True, show_line_numbers=False, tab_behavior="focus", **kwargs)
         self.sent: list[str] = []  # earlier inputs (TextArea.history is the undo history)
         self._index: int | None = None
+        self._escape_at = float("-inf")
 
     def _browsing(self) -> bool:
         if not self.text:
@@ -87,6 +93,13 @@ class ChatInput(TextArea):
         self.move_cursor(self.document.end)
 
     async def _on_key(self, event: events.Key) -> None:
+        alt_enter = event.key == "enter" and time.monotonic() - self._escape_at <= ESC_ENTER_SECONDS
+        self._escape_at = time.monotonic() if event.key == "escape" else float("-inf")
+        if event.key in self.NEWLINE_KEYS or alt_enter:
+            event.prevent_default()
+            event.stop()
+            self.insert("\n")
+            return
         if event.key == "enter":
             event.prevent_default()
             event.stop()
@@ -96,11 +109,6 @@ class ChatInput(TextArea):
                 self._index = None
                 self.clear()
                 self.post_message(self.Submitted(text))
-            return
-        if event.key in self.NEWLINE_KEYS:
-            event.prevent_default()
-            event.stop()
-            self.insert("\n")
             return
         if event.key in ("up", "down") and self.sent and self._browsing():
             event.prevent_default()

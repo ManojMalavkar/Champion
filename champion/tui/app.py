@@ -4,9 +4,13 @@ Layout follows docs/tracks/tui.md. The shell shows what the core already has
 (model, tokens, access counts, changes, agents from the registry) and says
 "not available yet" where the core piece is not built. No mock data.
 
-T9.3: the Conversation tab sends one request at a time. The turn runs in a
-thread worker with its own event loop (so a blocking approver can be added in
-T9.4) and goes through ``champion.chat.answer``. UI updates from the worker go
+T9.3: the Conversation tab sends one request at a time. All requests run on
+ONE asyncio loop in a background thread that lives as long as the app (the
+OpenAI client keeps its HTTP connections on the loop of its first request; a
+new loop per request gave "Event loop is closed" on every second request). A
+Textual thread worker waits for each request, so the UI stays responsive and
+a blocking approver can be added in T9.4. Requests go through
+``champion.chat.answer``. UI updates from the worker go
 through ``call_from_thread``. Ctrl+C cancels the running request. The logo
 state follows the turn: thinking (no tool open), working (a tool runs), idle,
 error (the request ended with an error); the pulse comes in T9.2.
@@ -15,6 +19,8 @@ error (the request ended with an error); the pulse comes in T9.2.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -27,7 +33,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.widgets import TabbedContent, TabPane
 
-from champion.chat import answer, format_event
+from champion.chat import answer, describe_error, format_event
 from champion.core.hooks import ToolEvent
 from champion.tui.conversation import (BUSY_HINT, HINT, ActionBlock, ChatInput, ConversationView, TeeRuntime,
                                        command_word)
@@ -71,7 +77,9 @@ class ChampionApp(App):
         self._logo_path = logo_path
         self._right_choice: bool | None = None  # set by F6; None = follow the terminal width
         self.busy = False
-        self._turn_loop: asyncio.AbstractEventLoop | None = None
+        # one loop for all requests (not ``_loop``: Textual's App uses that name for its own loop)
+        self._requests_loop: asyncio.AbstractEventLoop | None = None
+        self._requests_thread: threading.Thread | None = None
         self._turn_task: asyncio.Task | None = None
         self._actions: ActionBlock | None = None
         self._open_tools = 0
@@ -189,22 +197,42 @@ class ChampionApp(App):
         self.set_status("thinking")
         self.run_turn(text, time.monotonic())
 
+    def request_loop(self) -> asyncio.AbstractEventLoop:
+        """The session's request loop, started on first use and kept until the app closes."""
+        if self._requests_loop is None:
+            self._requests_loop = asyncio.new_event_loop()
+            self._requests_thread = threading.Thread(target=self._requests_loop.run_forever,
+                                                     name="champion-requests", daemon=True)
+            self._requests_thread.start()
+        return self._requests_loop
+
+    def on_unmount(self) -> None:
+        loop, thread = self._requests_loop, self._requests_thread
+        if loop is not None and thread is not None:
+            loop.call_soon_threadsafe(loop.stop)
+            thread.join(timeout=2)
+            if not thread.is_alive():
+                loop.close()
+        self._requests_loop = None
+
+    async def _request(self, text: str) -> bool:
+        self._turn_task = asyncio.current_task()
+        proxy = TeeRuntime(self.runtime, self._tool_event_from_worker)
+        return await answer(proxy, text, self._write_from_worker, self._answer_from_worker)
+
     @work(thread=True, exclusive=True, group="turn")
     def run_turn(self, text: str, started: float) -> None:
-        """One request in its own event loop; the result goes back to the UI thread."""
-        loop = asyncio.new_event_loop()
+        """Run one request on the session loop and wait for it; the result goes back to the UI thread."""
         outcome = "error"
         try:
-            proxy = TeeRuntime(self.runtime, self._tool_event_from_worker)
-            task = loop.create_task(answer(proxy, text, self._write_from_worker, self._answer_from_worker))
-            self._turn_loop, self._turn_task = loop, task
-            try:
-                outcome = "ok" if loop.run_until_complete(task) else "error"
-            except asyncio.CancelledError:
-                outcome = "stopped"
+            future = asyncio.run_coroutine_threadsafe(self._request(text), self.request_loop())
+            outcome = "ok" if future.result() else "error"
+        except (asyncio.CancelledError, concurrent.futures.CancelledError):
+            outcome = "stopped"
+        except Exception as exc:  # not caught by chat.answer: keep the TUI alive
+            self.call_from_thread(self.turn_note, f"Error: {describe_error(exc)}")
         finally:
-            self._turn_loop = self._turn_task = None
-            loop.close()
+            self._turn_task = None
             self.call_from_thread(self.turn_finished, outcome, time.monotonic() - started)
 
     def _tool_event_from_worker(self, event: ToolEvent) -> None:
@@ -252,6 +280,6 @@ class ChampionApp(App):
         self.set_status("error" if outcome == "error" else "idle")
 
     def action_cancel_turn(self) -> None:
-        loop, task = self._turn_loop, self._turn_task
+        loop, task = self._requests_loop, self._turn_task
         if self.busy and loop is not None and task is not None:
             loop.call_soon_threadsafe(task.cancel)
