@@ -338,6 +338,33 @@ def test_the_wrapper_connects_globally_then_runs_the_unchanged_script():
         == ("10.106.20.128", "42203", "1365750")
 
 
+def test_a_dpf_run_request_goes_to_pydyna_and_its_dpf_core_agent():
+    """Linux 1 Dec 2026: "DPF run" was answered by Champion ("I can't run Python scripts")."""
+    import re
+
+    from champion.specialists.pydyna import CODE, KEYWORD
+
+    for words in ("DPF run", "Run the DPF script energies.py", "run energies.py with dpf"):
+        assert any(re.search(p, words) for p in PYDYNA.route_patterns), words
+        assert any(re.search(p, words) for p in DPF_CORE.route_patterns), words
+        assert not any(re.search(p, words) for p in (*CODE.route_patterns, *KEYWORD.route_patterns)), words
+    for spec in (PYDYNA, DPF_CORE, DPF_POST):
+        text = " ".join(spec.description.split())
+        assert "does not run code yet" not in text and "or run scripts yet" not in text
+        assert "approval" in text
+    assert "run the PyDPF script energies.py" in PYDYNA.routing_hints
+
+
+def test_dpfctl_runs_without_the_runpy_warning(tmp_path):
+    import subprocess
+    import sys
+
+    out = subprocess.run([sys.executable, "-W", "error::RuntimeWarning", "-m", "champion.specialists.pydyna.dpfctl",
+                          "status", "--state-dir", str(tmp_path)], capture_output=True, text=True, timeout=120)
+    assert out.returncode == 1 and "no DPF server started by Champion is running" in out.stdout
+    assert "RuntimeWarning" not in out.stderr
+
+
 def test_config_values_are_checked():
     good = dict(dpf_run.DEFAULTS)
     assert dpf_run.config_problems(good) == []

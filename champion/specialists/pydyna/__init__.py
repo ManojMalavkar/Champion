@@ -178,7 +178,8 @@ DPF_POST = SpecialistSpec(
     description=("PyDPF-Post expert: high-level Python post-processing of LS-DYNA results (d3plot) with "
                  "simulations and data frames: displacements, stresses, energies, with example code, and "
                  "checking a PyDPF-Post script (a .py file in the working folder or code text) against the "
-                 "installed ansys-dpf-post and ansys-dpf-core. It does not run code yet."),
+                 "installed ansys-dpf-post and ansys-dpf-core, and running a checked script on the DPF server "
+                 "with the user's approval (run_dpf_script, T1.4a)."),
     instructions=f"""You are PyDyna's DPF-Post sub-agent. You write Ansys PyDPF-Post / PyDPF-Core Python.
 - find_dpf_operators (lsdyna=true for d3plot / binout) to find the DPF operator of a result; then
   lookup_dpf_api on it for the exact input and output pins.
@@ -224,7 +225,8 @@ DPF_CORE = SpecialistSpec(
     description=("PyDPF-Core expert: DPF operators and workflows on LS-DYNA results (d3plot, binout): part "
                  "and global energies, contact and section forces, Model, DataSources, fields containers, "
                  "operator chains, with example code, and checking a PyDPF-Core script (a .py file in the "
-                 "working folder or code text) against the installed ansys-dpf-core. It does not run code yet."),
+                 "working folder or code text) against the installed ansys-dpf-core, and running a checked "
+                 "script on the DPF server with the user's approval (run_dpf_script, T1.4a)."),
     instructions=f"""You are PyDyna's DPF-Core sub-agent. You write Ansys PyDPF-Core Python (operators, workflows).
 - find_dpf_operators (lsdyna=true for d3plot / binout) to find the operator of a result; then
   lookup_dpf_api on it for the exact input and output pins and the usage line.
@@ -262,7 +264,7 @@ DPF_CORE = SpecialistSpec(
     tools=DPF_CORE_TOOLS,
     routing_hints=("read part internal energies from a binout with DPF operators",
                    "which DPF operator gives the contact force of an LS-DYNA interface",
-                   "check my PyDPF-Core script read_binout.py"),
+                   "check my PyDPF-Core script read_binout.py", "run the PyDPF script energies.py"),
 )
 
 PYDYNA = register_specialist(SpecialistSpec(
@@ -275,7 +277,9 @@ PYDYNA = register_specialist(SpecialistSpec(
                  "with code you wrote: it writes the script into the working folder from checked templates and the "
                  "installed API and checks it without running it. Also LS-DYNA keyword cards and fields, material "
                  "and contact choice, checking card parameters, and d3plot / binout post-processing code; answers "
-                 "from its knowledge base with sources. It does not read the user's model files or run scripts yet."),
+                 "from its knowledge base with sources. It runs PyDPF scripts (DPF run) on the DPF server, which "
+                 "Champion starts and finds by itself, with the user's approval (T1.4a); it does not run PyDyna "
+                 "deck scripts or read the user's model files yet."),
     instructions="""You are PyDyna. You lead four sub-agents and send each part of the task to the right one:
 - keyword: LS-DYNA keyword cards, fields, material / contact / section choice, parameter checks.
 - code: PyDyna (ansys-dyna-core) scripts that build or change decks: written into the working
@@ -291,7 +295,7 @@ Call a sub-agent once for each part of the task. Never call it again only to sho
 summarise a file or an answer it already gave (T1.2.4): pass its answer on.""",
     # CR-14 (Linux 29 Nov 2026: "*MAT_024" answered twice from memory): these go to PyDyna first.
     route_patterns=(r"\*[A-Z][A-Z0-9_]{2,}",  # an LS-DYNA keyword such as *MAT_024
-                    r"(?i)\b(pydyna|ansys-dyna-core|ls-?dyna|pydpf|d3plot|binout)\b",
+                    r"(?i)\b(pydyna|ansys-dyna-core|ls-?dyna|pydpf|dpf|d3plot|binout)\b",  # T1.4a: "DPF run"
                     r"(?i)\b(keyword )?deck\b"),
     config_section="pydyna",
     config_defaults={"knowledge_root": "", "database_path": "", "keyword_reference_path": "",
@@ -301,5 +305,6 @@ summarise a file or an answer it already gave (T1.2.4): pass its answer on.""",
     members=(KEYWORD, CODE, DPF_POST, DPF_CORE),
     routing_hints=("which fields does *MAT_024 have", "which contact type for a crash box",
                    "write a PyDyna script shell_part.py that builds a deck with one shell part",
-                   "save the PyDyna script as build_deck.py", "plot energies from d3plot with PyDPF-Post"),
+                   "save the PyDyna script as build_deck.py", "plot energies from d3plot with PyDPF-Post",
+                   "run the PyDPF script energies.py"),
 ))

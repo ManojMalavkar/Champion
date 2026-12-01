@@ -67,7 +67,7 @@ close, because it takes some time to start the server."
   the server ends or another server replaces it. A run holds a lease (its time limit + 60 s), so a
   server in use is never stopped; the idle time counts from the end of the last run.
   `dpf_server_idle_minutes: 0`: stop when Champion exits (T1.4a behaviour).
-* By hand: `python -m champion.specialists.pydyna.dpf_run status` / `stop` (`--state-dir DIR`).
+* By hand: `python -m champion.specialists.pydyna.dpfctl status` / `stop` (`--state-dir DIR`).
 * Run output: "already running, reused" or "started by Champion now", and "kept running; stops after
   N min without a run".
 
@@ -75,3 +75,13 @@ Tests: 20 (fake server now listens on a free port and accepts connections): reus
 `/exit`, idle stop, runs keep it alive, lease, idle 0 at exit, dead server / other command / port that
 does not answer -> new start, zombie is not alive, status and stop. Mutations 10, all caught.
 Not tested here: a real terminal close (by design: own session) and the real DPF server.
+
+## T1.4b.1: "DPF run" reaches PyDyna (Linux, 1 Dec 2026)
+
+Linux on `8d2f49f`: 20 tests passed; "DPF run" was answered by Champion ("I can't run Python scripts
+myself"), so no server started (`status`: none, correct). Causes: the PyDyna, DPF-Core and DPF-Post
+descriptions still said they do not run scripts; the top-level route words had `pydpf` but not `dpf`.
+Fixed: descriptions say DPF scripts run on the DPF server with the user's approval; `dpf` in the
+route; routing hint "run the PyDPF script energies.py". `python -m ...dpf_run` warned (runpy: module
+already imported by the package): new `champion.specialists.pydyna.dpfctl status|stop`.
+Tests 22; serverless 912 passed, 5 skipped.

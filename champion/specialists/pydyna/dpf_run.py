@@ -19,7 +19,7 @@ Champion's venv (ansys-dpf-core 0.16.3) connects only with ``DPF_DEFAULT_GRPC_MO
    it; ``server.json`` (ip, port, pid, last use) in ``pydyna.dpf_server_state_dir`` (default
    ``~/.champion/dpf_server``) lets every later chat reuse it when its process is alive and its port
    answers. A watchdog started with it stops it after ``pydyna.dpf_server_idle_minutes`` without a
-   run (0: stop when Champion exits). By hand: ``python -m champion.specialists.pydyna.dpf_run
+   run (0: stop when Champion exits). By hand: ``python -m champion.specialists.pydyna.dpfctl
    status|stop``.
 4. The script runs with ``pydyna.dpf_python`` (default: the Python running Champion) through a
    small wrapper that calls ``dpf.connect_to_server(ip, port, as_global=True)`` and then runs the
@@ -362,10 +362,10 @@ def obtain_server(context: ChampionContext, command: str, busy_seconds: float) -
 
 
 def main(argv: list[str] | None = None) -> int:
-    """``python -m champion.specialists.pydyna.dpf_run status|stop [--state-dir DIR]``."""
+    """``python -m champion.specialists.pydyna.dpfctl status|stop [--state-dir DIR]``."""
     import argparse
 
-    parser = argparse.ArgumentParser(prog="python -m champion.specialists.pydyna.dpf_run")
+    parser = argparse.ArgumentParser(prog="python -m champion.specialists.pydyna.dpfctl")
     parser.add_argument("action", choices=("status", "stop"))
     parser.add_argument("--state-dir", default="")
     args = parser.parse_args(argv)
@@ -510,6 +510,3 @@ async def run_dpf_script(ctx: RunContextWrapper[ChampionContext], path: str) -> 
     audit: dict = {"path": path}
     return await run_guarded_async(ctx, "run_dpf_script", audit, lambda: run_script(ctx, path, audit))
 
-
-if __name__ == "__main__":
-    sys.exit(main())
