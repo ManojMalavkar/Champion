@@ -19,7 +19,8 @@ from champion.chat import format_event  # noqa: E402
 from champion.core.hooks import ToolEvent  # noqa: E402
 from champion.tui.conversation import (ARM_SECONDS, ActionBlock, AnswerMessage, ApprovalScreen, ChatInput,  # noqa: E402
                                        ConversationView, NoteLine, UserMessage, command_word)
-from champion.tui.logo import LogoState  # noqa: E402
+from champion.tui.logo import (LOGO_CELLS, LOGO_GIF, LOGO_PNG, LogoState, gif_frames,  # noqa: E402
+                               image_lines, reduced_motion_from_env)
 from champion.tui.widgets import Panel  # noqa: E402
 
 FIXED = datetime(2026, 11, 22, 10, 0, 0)
@@ -288,6 +289,115 @@ def test_tui_slash_commands_not_sent_to_model(tmp_path):
     assert command_word("/access") == "/access"
     assert command_word("/CAE/M250/model what is in it?") is None  # a path is a question
     assert command_word("/access\nmore") is None
+
+
+# ------------------------------------------------------------ T9.2 logo animation
+def test_tui_gif_frames_skip_empty_frames_and_keep_size():
+    pytest.importorskip("PIL")
+    frames = gif_frames(LOGO_GIF)
+    assert len(frames) == 61  # 63 frames in m_logo.gif, frame 0 and the last are empty
+    for lines, seconds in frames:
+        assert len(lines) == LOGO_CELLS[1] and all(len(line) == LOGO_CELLS[0] for line in lines)
+        assert seconds > 0
+    assert any(line.plain.strip() for line in frames[0][0])  # the first frame shown is not empty
+
+
+def test_tui_reduced_motion_flag_from_env():
+    assert reduced_motion_from_env({"CHAMPION_TUI_REDUCED_MOTION": "1"})
+    assert reduced_motion_from_env({"CHAMPION_TUI_REDUCED_MOTION": "yes"})
+    assert not reduced_motion_from_env({"CHAMPION_TUI_REDUCED_MOTION": "0"})
+    assert not reduced_motion_from_env({})
+
+
+def make_logo_app(tmp_path, model, **logo):
+    folder = tmp_path / "config"
+    folder.mkdir(exist_ok=True)
+    (folder / "config.yaml").write_text("llm:\n  model_id: test-model\n")
+    runtime = ChampionRuntime(load_config(folder / "config.yaml", env={}, cwd=tmp_path), model=model)
+    return ChampionApp(runtime, clock=lambda: FIXED, **logo)
+
+
+async def wait_entered(model, timeout: float = 5.0) -> None:
+    for _ in range(int(timeout / 0.05)):
+        if model.entered:
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("model not called")
+
+
+def test_tui_logo_animates_only_while_busy(tmp_path):
+    pytest.importorskip("PIL")
+    model = SlowModel()
+    app = make_logo_app(tmp_path, model, logo_path=LOGO_PNG, logo_gif=LOGO_GIF, reduced_motion=False)
+
+    async def check(app, pilot):
+        logo = app.query_one(LogoState)
+        still = [line.plain for line in logo.lines()]
+        await asyncio.sleep(0.4)
+        assert logo.state == "idle" and not logo.animating and logo.frames_shown == 0  # idle: no timer
+        await send(app, pilot, "slow question")
+        await wait_entered(model)
+        assert logo.state == "thinking" and logo.animating
+        await asyncio.sleep(0.8)
+        assert logo.frames_shown > 0
+        assert [line.plain for line in logo.lines()] != still or logo.frame > 0  # a GIF frame, not the PNG
+        await pilot.press("ctrl+c")
+        await wait_turn(app, pilot, timeout=5)
+        assert logo.state == "idle" and not logo.animating and logo.frame == 0
+        assert [line.plain for line in logo.lines()] == still  # back to the still PNG
+        shown = logo.frames_shown
+        await asyncio.sleep(0.4)
+        assert logo.frames_shown == shown  # stopped
+
+    run_app(app, check)
+
+
+def test_tui_working_is_faster_than_thinking():
+    pytest.importorskip("PIL")
+    logo = LogoState(LOGO_PNG, LOGO_GIF)
+    logo.set_reactive(LogoState.state, "thinking")  # not mounted: set without the watcher (no timer)
+    slow = logo._delay()
+    logo.set_reactive(LogoState.state, "working")
+    fast = logo._delay()
+    assert fast < slow
+
+
+def test_tui_reduced_motion_keeps_still_logo(tmp_path):
+    pytest.importorskip("PIL")
+    model = SlowModel()
+    app = make_logo_app(tmp_path, model, logo_path=LOGO_PNG, logo_gif=LOGO_GIF, reduced_motion=True)
+
+    async def check(app, pilot):
+        logo = app.query_one(LogoState)
+        still = [line.plain for line in image_lines(LOGO_PNG)]
+        await send(app, pilot, "slow question")
+        await wait_entered(model)
+        await asyncio.sleep(0.5)
+        assert logo.state == "thinking" and not logo.animating and logo.frames_shown == 0
+        assert [line.plain for line in logo.lines()] == still
+        assert "thinking" in app.query_one("#title", Panel).plain  # the title still names the state
+        await pilot.press("ctrl+c")
+        await wait_turn(app, pilot, timeout=5)
+
+    run_app(app, check)
+
+
+def test_tui_text_logo_pulses_without_image_files(tmp_path):
+    model = SlowModel()
+    app = make_logo_app(tmp_path, model, logo_path=None, logo_gif=None, reduced_motion=False)
+
+    async def check(app, pilot):
+        logo = app.query_one(LogoState)
+        assert not logo.uses_image and logo.frame_count == 0 and logo.animates
+        await send(app, pilot, "slow question")
+        await wait_entered(model)
+        await asyncio.sleep(1.0)  # thinking: one step every 0.45 s
+        assert logo.frames_shown >= 1
+        await pilot.press("ctrl+c")
+        await wait_turn(app, pilot, timeout=5)
+        assert not logo.animating
+
+    run_app(app, check)
 
 
 def delete_outputs(*after):

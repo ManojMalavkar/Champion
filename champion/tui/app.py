@@ -38,7 +38,7 @@ from champion.core.hooks import ToolEvent
 from champion.agents.orchestrator import DECLINED_ANSWER
 from champion.tui.conversation import (BUSY_HINT, HINT, ActionBlock, ApprovalScreen, ChatInput, ConversationView,
                                        TeeRuntime, command_word)
-from champion.tui.logo import LOGO_PNG, LogoState
+from champion.tui.logo import LOGO_GIF, LOGO_PNG, LogoState, reduced_motion_from_env
 from champion.tui.state import ChampionUIState, build_state
 from champion.tui.widgets import (AgentSoftware, AgentUsage, ContextSummary, Panel, ResourceUsage, SourceRow,
                                   StatusFooter)
@@ -71,12 +71,16 @@ class ChampionApp(App):
                 Binding("ctrl+s", "send", "Send", priority=True)]  # Enter is the new line (user's choice)
 
     def __init__(self, runtime: Any, *, clock: Callable[[], datetime] = datetime.now,
-                 logo_path: Path | None = LOGO_PNG) -> None:
+                 logo_path: Path | None = LOGO_PNG, logo_gif: Path | None = LOGO_GIF,
+                 reduced_motion: bool | None = None) -> None:
         super().__init__()
         self.runtime = runtime
         self.ui_state: ChampionUIState = build_state(runtime)
         self._clock = clock
         self._logo_path = logo_path
+        self._logo_gif = logo_gif
+        # T9.2: --reduced-motion, else CHAMPION_TUI_REDUCED_MOTION (Settings tab later, T9.12)
+        self.reduced_motion = reduced_motion_from_env() if reduced_motion is None else reduced_motion
         self._right_choice: bool | None = None  # set by F6; None = follow the terminal width
         self.busy = False
         # one loop for all requests (not ``_loop``: Textual's App uses that name for its own loop)
@@ -100,7 +104,7 @@ class ChampionApp(App):
     def compose(self) -> ComposeResult:
         with Vertical(id="main"):
             with Horizontal(id="header"):
-                yield LogoState(self._logo_path, id="logo")
+                yield LogoState(self._logo_path, self._logo_gif, reduced_motion=self.reduced_motion, id="logo")
                 with Vertical(id="header-text"):
                     yield Panel(TITLE, id="title")
                     yield SourceRow("working", id="working-row")
