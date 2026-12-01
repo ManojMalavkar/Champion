@@ -22,6 +22,11 @@ Track T9 (`track/tui`), plan in `docs/tracks/tui.md`. Built after the user's fir
 * Key test on the user's Linux terminal (1 Dec 2026): Shift+Enter -> `key='enter'` (same as Enter, cannot be told apart); Alt+Enter -> `escape` then `enter`. So the input treats Escape + Enter within 0.15 s as a new line (a typed Esc, then Enter later still sends). Hint now says "Alt+Enter or Ctrl+J new line".
 * RAM/Disk lines shortened so they do not wrap in the 30-column right panel.
 
+## Keys changed (user's choice, 1 Dec 2026)
+* **Enter adds a new line**; **Ctrl+S sends**, and a **Send** button next to the input sends too. This replaces "Enter sends" above (the Escape+Enter timing is removed). Ctrl+J and Shift+Enter also add a line.
+* The Send button is disabled while a request runs and is click-only (not focusable: a focusable widget in the Conversation pane pulled the tabs back to Conversation).
+* Tests: `send()` uses Ctrl+S; Enter/Ctrl+J/Shift+Enter add lines and nothing is sent; Ctrl+S on an empty box sends nothing; `test_tui_send_button_sends_and_is_disabled_while_running`. 21 TUI tests (3 runs), full suite 645 passed. Pushed as 97b3008.
+
 ## Verify
 * `pytest tests/tui` - 19 tests (8 new in `test_tui_conversation.py`): answer left / question right / no labels / tokens line; tool lines and Completed header with thinking -> working -> idle; error note + red logo + next request works; Ctrl+C stops a slow request without quitting; Enter vs Ctrl+J / Shift+Enter; Up/Down history; slash commands not sent; a delete via the Linux agent is BLOCKED and the file stays.
 * TUI tests 3 runs in a row: 19 passed each; full suite on serverless: 288 passed.
