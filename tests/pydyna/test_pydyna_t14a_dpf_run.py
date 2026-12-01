@@ -352,6 +352,9 @@ def test_a_dpf_run_request_goes_to_pydyna_and_its_dpf_core_agent():
         text = " ".join(spec.description.split())
         assert "does not run code yet" not in text and "or run scripts yet" not in text
         assert "approval" in text
+    assert "It runs PyDPF scripts (DPF run) on the DPF server" in " ".join(PYDYNA.description.split())
+    for spec in (DPF_CORE, DPF_POST):
+        assert "running a checked script on the DPF server" in " ".join(spec.description.split())
     assert "run the PyDPF script energies.py" in PYDYNA.routing_hints
 
 
