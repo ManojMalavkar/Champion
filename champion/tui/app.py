@@ -35,8 +35,9 @@ from textual.widgets import Button, TabbedContent, TabPane
 
 from champion.chat import answer, describe_error, format_event
 from champion.core.hooks import ToolEvent
-from champion.tui.conversation import (BUSY_HINT, HINT, ActionBlock, ChatInput, ConversationView, TeeRuntime,
-                                       command_word)
+from champion.agents.orchestrator import DECLINED_ANSWER
+from champion.tui.conversation import (BUSY_HINT, HINT, ActionBlock, ApprovalScreen, ChatInput, ConversationView,
+                                       TeeRuntime, command_word)
 from champion.tui.logo import LOGO_PNG, LogoState
 from champion.tui.state import ChampionUIState, build_state
 from champion.tui.widgets import (AgentSoftware, AgentUsage, ContextSummary, Panel, ResourceUsage, SourceRow,
@@ -86,6 +87,15 @@ class ChampionApp(App):
         self._open_tools = 0
         self._expected_tool_line: str | None = None
         self._last_event: ToolEvent | None = None
+        self._declined = False
+        # T9.4: the approval waiting on the request thread (event, answer box, dialog)
+        self._approval: tuple[threading.Event, list, ApprovalScreen | None] | None = None
+
+    def base_query(self, selector, expect_type=None):
+        """query_one on the main screen. ``App.query_one`` searches the active screen only, so while the
+        approval dialog is open it would not find the main widgets (refresh timer, tool lines)."""
+        screen = self.screen_stack[0] if self.screen_stack else self.screen
+        return screen.query_one(selector) if expect_type is None else screen.query_one(selector, expect_type)
 
     def compose(self) -> ComposeResult:
         with Vertical(id="main"):
@@ -121,7 +131,8 @@ class ChampionApp(App):
         self.refresh_state()
         self.apply_size(self.size.width, self.size.height)
         self.set_interval(REFRESH_SECONDS, self.refresh_state)
-        self.query_one(ChatInput).focus()
+        self.base_query(ChatInput).focus()
+        self.runtime.context.approver = self.approve_from_worker  # T9.4: Yes/No dialog
 
     def on_resize(self, event: events.Resize) -> None:
         self.apply_size(event.size.width, event.size.height)
@@ -137,37 +148,37 @@ class ChampionApp(App):
         """Read the core again; widgets whose text did not change are not redrawn."""
         self.ui_state = build_state(self.runtime, status=self.ui_state.runtime_status, previous=self.ui_state)
         state = self.ui_state
-        self.query_one(LogoState).state = state.runtime_status
+        self.base_query(LogoState).state = state.runtime_status
         title = TITLE if state.runtime_status == "idle" else f"{TITLE} · {state.runtime_status}"
-        self.query_one("#title", Panel).set_text(title)
-        self.query_one("#working-row", SourceRow).show(state.working_context)
-        self.query_one("#base-row", SourceRow).show(state.base_context)
-        self.query_one(AgentUsage).show(state)
-        self.query_one(AgentSoftware).show(state)
-        self.query_one(ContextSummary).show(state)
-        self.query_one(StatusFooter).show(state)
-        self.query_one("#paths-note", Panel).set_text(tab_note("paths", self.runtime))
+        self.base_query("#title", Panel).set_text(title)
+        self.base_query("#working-row", SourceRow).show(state.working_context)
+        self.base_query("#base-row", SourceRow).show(state.base_context)
+        self.base_query(AgentUsage).show(state)
+        self.base_query(AgentSoftware).show(state)
+        self.base_query(ContextSummary).show(state)
+        self.base_query(StatusFooter).show(state)
+        self.base_query("#paths-note", Panel).set_text(tab_note("paths", self.runtime))
 
     # ------------------------------------------------------------ layout
     def apply_size(self, width: int, height: int) -> None:
         small = width < MIN_WIDTH or height < MIN_HEIGHT
-        self.query_one("#main").display = not small
-        message = self.query_one("#too-small", Panel)
+        self.base_query("#main").display = not small
+        message = self.base_query("#too-small", Panel)
         message.display = small
         if small:
             message.set_text(Text(f"Terminal too small: {width}x{height}. "
                                   f"mChampion needs at least {MIN_WIDTH}x{MIN_HEIGHT}."))
-        right = self.query_one("#right")
+        right = self.base_query("#right")
         right.display = self._right_choice if self._right_choice is not None else width >= NARROW_WIDTH
 
     def action_toggle_right(self) -> None:
-        right = self.query_one("#right")
+        right = self.base_query("#right")
         self._right_choice = not right.display
         right.display = self._right_choice
 
     def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated) -> None:
         """Back on Conversation the input gets the focus; on other tabs the hidden input lets it go."""
-        chat_input = self.query_one(ChatInput)
+        chat_input = self.base_query(ChatInput)
         if event.pane.id == "conversation":
             if not chat_input.disabled:
                 chat_input.focus()
@@ -177,13 +188,13 @@ class ChampionApp(App):
     # ------------------------------------------------------------ conversation (T9.3)
     def action_send(self) -> None:
         if not self.busy:
-            self.query_one(ChatInput).submit()
+            self.base_query(ChatInput).submit()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "send":
             self.action_send()
             if not self.busy:
-                self.query_one(ChatInput).focus()
+                self.base_query(ChatInput).focus()
 
     def set_status(self, status: str) -> None:
         self.ui_state.runtime_status = status
@@ -192,7 +203,7 @@ class ChampionApp(App):
     def on_chat_input_submitted(self, message: ChatInput.Submitted) -> None:
         if self.busy:
             return
-        view = self.query_one(ConversationView)
+        view = self.base_query(ConversationView)
         text = message.text
         word = command_word(text)
         if word in ("/exit", "/quit"):
@@ -204,10 +215,10 @@ class ChampionApp(App):
                           "Modified Files. Nothing was sent to the model.")
             return
         self.busy = True
-        chat_input = self.query_one(ChatInput)
+        chat_input = self.base_query(ChatInput)
         chat_input.disabled = True
-        self.query_one("#send", Button).disabled = True
-        self.query_one("#input-hint", Panel).set_text(BUSY_HINT)
+        self.base_query("#send", Button).disabled = True
+        self.base_query("#input-hint", Panel).set_text(BUSY_HINT)
         self._actions = view.start_actions()
         self._open_tools = 0
         self.set_status("thinking")
@@ -223,6 +234,7 @@ class ChampionApp(App):
         return self._requests_loop
 
     def on_unmount(self) -> None:
+        self._release_approval(False)  # a request waiting for an answer gets No
         loop, thread = self._requests_loop, self._requests_thread
         if loop is not None and thread is not None:
             loop.call_soon_threadsafe(loop.stop)
@@ -263,7 +275,50 @@ class ChampionApp(App):
             self.call_from_thread(self.turn_note, line)
 
     def _answer_from_worker(self, text: str) -> None:
-        self.call_from_thread(self.query_one(ConversationView).add_answer, text)
+        if text.startswith(DECLINED_ANSWER):
+            self._declined = True
+        self.call_from_thread(self.base_query(ConversationView).add_answer, text)
+
+    # ------------------------------------------------------------ approval (T9.4)
+    def approve_from_worker(self, request: Any) -> bool:
+        """``context.approver``: called by a tool on the request thread; waits for the dialog.
+        Never blocks the UI thread (there it answers No)."""
+        if threading.get_ident() == self._thread_id:
+            return False
+        done, box = threading.Event(), [False]
+        self._approval = (done, box, None)
+        try:
+            self.call_from_thread(self.show_approval, request)
+        except RuntimeError:  # app not running
+            return False
+        done.wait()
+        self._approval = None
+        return bool(box[0])
+
+    def show_approval(self, request: Any) -> None:
+        if self._approval is None:
+            return
+        done, box, _ = self._approval
+        screen = ApprovalScreen(request)
+        self._approval = (done, box, screen)
+        if self._actions is not None:
+            self._actions.note(f"? approval needed ({request.command_class}): {' '.join(request.argv)[:160]}")
+        self.set_status("waiting for approval")
+        self.push_screen(screen, callback=self.approval_answered)
+
+    def approval_answered(self, approved: bool | None) -> None:
+        if self._actions is not None:
+            self._actions.note("approved" if approved else "not approved; nothing was run",
+                               "green" if approved else "yellow")
+        if self.busy:
+            self.set_status("working")
+        self._release_approval(bool(approved))
+
+    def _release_approval(self, approved: bool) -> None:
+        if self._approval is not None:
+            done, box, _ = self._approval
+            box[0] = approved
+            done.set()
 
     def tool_event(self, event: ToolEvent) -> None:
         self._open_tools = max(0, self._open_tools + (1 if event.phase == "start" else -1))
@@ -276,12 +331,15 @@ class ChampionApp(App):
 
     def turn_note(self, line: str) -> None:
         kind = "error" if line.startswith("Error:") else "stopped" if line.startswith("Stopped:") else "note"
-        self.query_one(ConversationView).add_note(line.strip(), kind)
+        self.base_query(ConversationView).add_note(line.strip(), kind)
 
     def turn_finished(self, outcome: str, seconds: float) -> None:
-        view = self.query_one(ConversationView)
+        view = self.base_query(ConversationView)
+        if outcome == "ok" and self._declined:
+            outcome = "declined"  # the core's fixed answer after a no: the block stays open
+        self._declined = False
         if self._actions is not None:
-            if self._actions.lines or outcome != "ok":
+            if self._actions.lines or outcome not in ("ok", "declined"):
                 self._actions.finish(outcome, seconds)
             else:
                 self._actions.remove()  # no tool call: only the answer is shown
@@ -289,14 +347,20 @@ class ChampionApp(App):
             view.add_note("Stopped by the user. Nothing more is run for this request.", "stopped")
         self._actions = None
         self.busy = False
-        chat_input = self.query_one(ChatInput)
+        chat_input = self.base_query(ChatInput)
         chat_input.disabled = False
-        self.query_one("#send", Button).disabled = False
+        self.base_query("#send", Button).disabled = False
         chat_input.focus()
-        self.query_one("#input-hint", Panel).set_text(HINT)
+        self.base_query("#input-hint", Panel).set_text(HINT)
         self.set_status("error" if outcome == "error" else "idle")
 
     def action_cancel_turn(self) -> None:
         loop, task = self._requests_loop, self._turn_task
         if self.busy and loop is not None and task is not None:
-            loop.call_soon_threadsafe(task.cancel)
+            loop.call_soon_threadsafe(task.cancel)  # runs once the request thread is free again
+        if self._approval is not None:  # Ctrl+C during the dialog: No, then the request stops
+            screen = self._approval[2]
+            if screen is not None and screen.is_attached:
+                screen.dismiss(False)
+            else:
+                self._release_approval(False)

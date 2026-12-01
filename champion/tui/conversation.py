@@ -2,19 +2,23 @@
 
 A turn goes through ``champion.chat.answer``, so error texts, the max-turns
 stop, the tokens line and the change summary are the chat's own. The TUI only
-places them. Approvals: until T9.4 the TUI sets no approver, so a command that
-needs approval is refused by the policy ("not possible here") and never runs.
+places them. Approvals (T9.4): ``ApprovalScreen`` is the Yes/No dialog; the core
+keeps the rules (a no ends the request with its fixed answer and the same
+request is not asked again in that turn).
 """
 
 from __future__ import annotations
 
+import time
 from typing import Any, Callable
 
 from rich.text import Text
 from textual import events
-from textual.containers import VerticalScroll
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
-from textual.widgets import Markdown, Static, TextArea
+from textual.screen import ModalScreen
+from textual.widgets import Button, Markdown, Static, TextArea
 
 from champion.core.hooks import ToolEvent
 from champion.tui.state import ORCHESTRATOR
@@ -134,43 +138,119 @@ class NoteLine(Static):
         self.kind = kind
 
 
+OUTCOMES = {  # header word, style; only "ok" collapses, the others stay open (T9.4)
+    "ok": ("✓ Completed", "green"),
+    "error": ("✗ Failed", "bold red"),
+    "stopped": ("■ Stopped", "yellow"),
+    "declined": ("✗ Not approved", "yellow"),
+}
+
+
 class ActionBlock(Static):
-    """Live tool lines of one request (collapsing comes in T9.4)."""
+    """Live lines of one request: tool calls (``chat.format_event``, sub-agents indented by the core),
+    approval lines, BLOCKED/ERROR in red. Large results show only their size (the core's format).
+    On success it collapses to its header, e.g. ``✓ Completed · Linux + PyDyna · 7 tool calls · 4.2 s``;
+    a click opens or closes it. On failure, stop or a declined approval it stays open."""
 
     def __init__(self) -> None:
         super().__init__(classes="action")
-        self.lines: list[str] = []
+        self.lines: list[tuple[str, str]] = []  # (text, style)
         self.agents: list[str] = []
+        self.tool_calls = 0
         self.header = "▾ Working..."
         self.header_style = "cyan"
+        self.expanded = True
+        self.finished = False
+        self.shown = Text()  # what is drawn now (for tests and checks)
         self._draw()
 
     def _draw(self) -> None:
-        text = Text(self.header, style=self.header_style)
-        for line in self.lines:
-            style = "red" if ("BLOCKED:" in line or "ERROR:" in line) else "grey62"
-            text.append("\n  " + line, style=style)
+        arrow = "" if not self.finished else ("▾ " if self.expanded else "▸ ")
+        text = Text(arrow + self.header, style=self.header_style)
+        if self.expanded:
+            for line, style in self.lines:
+                text.append("\n  " + line, style=style)
+        self.shown = text
         self.update(text)
 
     def add(self, line: str, event: ToolEvent) -> None:
-        self.lines.append(line)
+        style = "red" if ("BLOCKED:" in line or "ERROR:" in line) else "grey62"
+        self.lines.append((line, style))
+        if event.phase == "start":
+            self.tool_calls += 1
         if event.agent != ORCHESTRATOR and event.agent not in self.agents:
             self.agents.append(event.agent)
         self._draw()
 
+    def note(self, line: str, style: str = "yellow") -> None:
+        """An approval line (asked / approved / not approved)."""
+        self.lines.append((line, style))
+        self._draw()
+
     @property
-    def tool_calls(self) -> int:
-        return sum(1 for line in self.lines if "-> " in line)
+    def plain_lines(self) -> list[str]:
+        return [line for line, _ in self.lines]
 
     def finish(self, outcome: str, seconds: float) -> None:
-        calls = self.tool_calls
-        parts = [{"ok": "✓ Completed", "error": "✗ Failed", "stopped": "■ Stopped"}[outcome]]
+        word, style = OUTCOMES[outcome]
+        parts = [word]
         if self.agents:
             parts.append(" + ".join(self.agents))
-        parts += [f"{calls} tool call{'s' if calls != 1 else ''}", f"{seconds:.1f} s"]
+        parts += [f"{self.tool_calls} tool call{'s' if self.tool_calls != 1 else ''}", f"{seconds:.1f} s"]
         self.header = " · ".join(parts)
-        self.header_style = {"ok": "green", "error": "bold red", "stopped": "yellow"}[outcome]
+        self.header_style = style
+        self.finished = True
+        self.expanded = outcome != "ok"
         self._draw()
+
+    def on_click(self) -> None:
+        if self.finished:
+            self.expanded = not self.expanded
+            self._draw()
+
+
+ARM_SECONDS = 0.5  # keys or clicks in the first moment after the dialog opens do not answer it
+
+
+class ApprovalScreen(ModalScreen[bool]):
+    """Yes/No for one ``ApprovalRequest`` (its own ``describe()`` text). Focus starts on No; Esc or N
+    is No, Y is Yes. Input typed before the dialog (or in its first ``ARM_SECONDS``) never answers it."""
+
+    BINDINGS = [Binding("escape", "answer(False)", "No"), Binding("n", "answer(False)", "No"),
+                Binding("y", "answer(True)", "Yes")]
+
+    def __init__(self, request: Any, *, clock: Callable[[], float] = time.monotonic) -> None:
+        super().__init__(id="approval")
+        self.request = request
+        self._clock = clock
+        self._armed_at = float("inf")
+        self.ignored = 0  # early keys/clicks that were not taken as an answer
+
+    def compose(self):
+        with Vertical(id="approval-box"):
+            yield Static(Text(self.request.describe()), id="approval-text")
+            yield Static(Text("Approve? Y yes · N or Esc no", style="bold"), id="approval-hint")
+            with Horizontal(id="approval-buttons"):
+                yield Button("Yes", id="yes", variant="warning")
+                yield Button("No", id="no", variant="primary")
+
+    def on_mount(self) -> None:
+        self.query_one("#no", Button).focus()
+        self._armed_at = self._clock() + ARM_SECONDS
+
+    @property
+    def armed(self) -> bool:
+        return self._clock() >= self._armed_at
+
+    def action_answer(self, approved: bool) -> None:
+        if not self.armed:
+            self.ignored += 1
+            return
+        self.dismiss(approved)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.action_answer(event.button.id == "yes")
 
 
 class ConversationView(VerticalScroll):

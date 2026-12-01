@@ -14,8 +14,11 @@ from champion.agents.orchestrator import NO_TOOL_NOTE  # noqa: E402
 from champion.core.config import load_config  # noqa: E402
 from champion.core.runtime import ChampionRuntime  # noqa: E402
 from champion.tui.app import ChampionApp  # noqa: E402
-from champion.tui.conversation import (ActionBlock, AnswerMessage, ChatInput, ConversationView, NoteLine,  # noqa: E402
-                                       UserMessage, command_word)
+from champion.agents.orchestrator import DECLINED_ANSWER  # noqa: E402
+from champion.chat import format_event  # noqa: E402
+from champion.core.hooks import ToolEvent  # noqa: E402
+from champion.tui.conversation import (ARM_SECONDS, ActionBlock, AnswerMessage, ApprovalScreen, ChatInput,  # noqa: E402
+                                       ConversationView, NoteLine, UserMessage, command_word)
 from champion.tui.logo import LogoState  # noqa: E402
 from champion.tui.widgets import Panel  # noqa: E402
 
@@ -57,11 +60,12 @@ class LoopBoundModel(FakeModel):
         return await super().get_response(*args, **kwargs)
 
 
-def make_app(tmp_path: Path, model) -> ChampionApp:
+def make_app(tmp_path: Path, model, level: str | None = None) -> ChampionApp:
     folder = tmp_path / "config"
     folder.mkdir(exist_ok=True)
     (folder / "config.yaml").write_text("llm:\n  model_id: test-model\n")
-    runtime = ChampionRuntime(load_config(folder / "config.yaml", env={}, cwd=tmp_path), model=model)
+    extra = {"level": level} if level else {}  # 1.2 = working folder read and edit (the user's level)
+    runtime = ChampionRuntime(load_config(folder / "config.yaml", env={}, cwd=tmp_path), model=model, **extra)
     return ChampionApp(runtime, clock=lambda: FIXED, logo_path=None)
 
 
@@ -153,11 +157,18 @@ def test_tui_tool_calls_shown_in_action_block(tmp_path):
         await send(app, pilot, "Which access level?")
         await wait_turn(app, pilot)
         [block] = items(app, ActionBlock)
-        first, second = (line.strip() for line in block.lines)  # chat.format_event lines
+        first, second = (line.strip() for line in block.plain_lines)  # chat.format_event lines
         assert first.startswith("-> session_info(") and second.startswith("<- session_info:")
         assert block.header.startswith("✓ Completed") and "1 tool call" in block.header
         assert [a.message for a in items(app, AnswerMessage)] == ["Level 1.1."]
         assert statuses[0] == "thinking" and "working" in statuses and statuses[-1] == "idle"
+        # T9.4: success collapses to the header; a click opens it, another closes it
+        assert not block.expanded and "session_info" not in block.shown.plain
+        assert block.shown.plain.startswith("▸ ✓ Completed")
+        await pilot.click(ActionBlock)
+        assert block.expanded and "-> session_info(" in block.shown.plain
+        await pilot.click(ActionBlock)
+        assert not block.expanded
 
     run_app(app, check)
 
@@ -279,20 +290,112 @@ def test_tui_slash_commands_not_sent_to_model(tmp_path):
     assert command_word("/access\nmore") is None
 
 
-def test_tui_approval_needed_is_refused_until_t9_4(tmp_path):
-    model = FakeModel([tool_call("linux_coder_agent", {"input": "delete old.k"}),  # orchestrator -> Linux
-                       tool_call("shell_run", {"argv": ["rm", "old.k"]}),  # Linux tries the delete
-                       text("not deleted: approval not possible"), text("could not delete")])
+def delete_outputs(*after):
+    """Orchestrator -> Linux -> shell_run rm old.k (needs approval), then the given answers."""
+    return [tool_call("linux_coder_agent", {"input": "delete old.k"}, call_id="o1"),
+            tool_call("shell_run", {"argv": ["rm", "old.k"]}, call_id="s1"), *after]
+
+
+async def wait_dialog(app, pilot, timeout: float = 10.0) -> ApprovalScreen:
+    for _ in range(int(timeout / 0.05)):
+        if isinstance(app.screen, ApprovalScreen):
+            await pilot.pause()
+            return app.screen
+        await asyncio.sleep(0.05)
+    raise AssertionError("approval dialog did not open")
+
+
+async def answer_dialog(pilot, screen, key: str) -> None:
+    await asyncio.sleep(ARM_SECONDS + 0.1)  # after the guard time
+    await pilot.press(key)
+    await pilot.pause()
+
+
+def test_tui_failed_block_stays_open_and_three_indent_levels(tmp_path):
+    model = FakeModel([])
     app = make_app(tmp_path, model)
+
+    async def check(app, pilot):
+        await send(app, pilot, "hello")
+        await wait_turn(app, pilot)
+        [block] = items(app, ActionBlock)
+        assert block.header.startswith("✗ Failed") and block.expanded  # failure stays open
+        # three levels as the core formats them: orchestrator, specialist, sub-agent of a group
+        demo = ActionBlock()
+        for agent in ("Champion", "Linux", "PyDyna/Keyword"):
+            event = ToolEvent("start", agent, "t", "{}")
+            demo.add(format_event(event), event)
+        indents = [len(line) - len(line.lstrip()) for line in demo.plain_lines]
+        assert indents[0] < indents[1] < indents[2], demo.plain_lines
+        assert "[PyDyna/Keyword]" in demo.plain_lines[2]
+        demo.finish("ok", 1.0)
+        assert demo.header.startswith("✓ Completed · Linux + PyDyna/Keyword · 3 tool calls")
+
+    run_app(app, check)
+
+
+def test_tui_approval_yes_runs_the_command(tmp_path):
+    model = FakeModel(delete_outputs(text("deleted old.k"), text("Deleted old.k.")))
+    app = make_app(tmp_path, model, level="1.2")
     (tmp_path / "old.k").write_text("x")
 
     async def check(app, pilot):
-        assert app.runtime.context.approver is None
         await send(app, pilot, "delete old.k")
+        screen = await wait_dialog(app, pilot)
+        assert "rm old.k" in screen.request.describe()  # the core's own approval text is shown
+        assert screen.focused is screen.query_one("#no")  # focus starts on No
+        assert "waiting for approval" in app.base_query("#title", Panel).plain
+        app.refresh_state()  # the refresh timer works while the dialog is open
+        await answer_dialog(pilot, screen, "y")
         await wait_turn(app, pilot)
         [block] = items(app, ActionBlock)
-        assert any("[Linux]" in line and "<- shell_run: BLOCKED" in line for line in block.lines), block.lines
-        assert "Linux" in block.header
+        assert any(line == "approved" for line in block.plain_lines), block.plain_lines
+        assert not any("BLOCKED" in line for line in block.plain_lines), block.plain_lines
 
     run_app(app, check)
-    assert (tmp_path / "old.k").exists()  # nothing was deleted
+    assert not (tmp_path / "old.k").exists()  # yes: the command ran
+
+
+def test_tui_approval_no_ends_turn_with_fixed_answer_and_early_keys_ignored(tmp_path):
+    model = FakeModel(delete_outputs())  # after a no the model is not called again (no output left)
+    app = make_app(tmp_path, model, level="1.2")
+    (tmp_path / "old.k").write_text("x")
+    asked = []
+    original = app.show_approval
+    app.show_approval = lambda request: (asked.append(request), original(request))
+
+    async def check(app, pilot):
+        await send(app, pilot, "delete old.k")
+        screen = await wait_dialog(app, pilot)
+        await pilot.press("y", "enter")  # typed at once: inside the guard time, not an answer
+        assert isinstance(app.screen, ApprovalScreen) and screen.ignored >= 1
+        await answer_dialog(pilot, screen, "escape")  # Esc = No
+        await wait_turn(app, pilot)
+        [block] = items(app, ActionBlock)
+        assert block.header.startswith("✗ Not approved") and block.expanded
+        assert "not approved; nothing was run" in block.plain_lines
+        assert [a.message for a in items(app, AnswerMessage)][-1].startswith(DECLINED_ANSWER)
+        assert len(asked) == 1  # not asked again in this turn
+        assert app.query_one(LogoState).state == "idle"
+
+    run_app(app, check)
+    assert (tmp_path / "old.k").exists()  # no: nothing was deleted
+
+
+def test_tui_ctrl_c_during_approval_answers_no_and_stops(tmp_path):
+    model = FakeModel(delete_outputs())
+    app = make_app(tmp_path, model, level="1.2")
+    (tmp_path / "old.k").write_text("x")
+
+    async def check(app, pilot):
+        await send(app, pilot, "delete old.k")
+        await wait_dialog(app, pilot)
+        await pilot.press("ctrl+c")
+        await wait_turn(app, pilot)
+        assert not isinstance(app.screen, ApprovalScreen)
+        [block] = items(app, ActionBlock)
+        assert block.expanded and block.header.startswith(("■ Stopped", "✗ Not approved")), block.header
+        assert app.is_running and not app.query_one(ChatInput).disabled
+
+    run_app(app, check)
+    assert (tmp_path / "old.k").exists()

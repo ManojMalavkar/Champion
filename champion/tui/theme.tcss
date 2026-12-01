@@ -114,6 +114,44 @@
     padding: 0 1;
 }
 
+/* Approval dialog (T9.4) */
+ApprovalScreen {
+    align: center middle;
+    background: $background 60%;
+}
+
+#approval-box {
+    width: 90;
+    max-width: 95%;
+    height: auto;
+    max-height: 90%;
+    border: thick #ffb000;
+    background: $surface;
+    padding: 1 2;
+}
+
+#approval-text {
+    height: auto;
+}
+
+#approval-hint {
+    margin: 1 0 0 0;
+}
+
+#approval-buttons {
+    height: auto;
+    align-horizontal: right;
+    margin: 1 0 0 0;
+}
+
+#approval-buttons Button {
+    margin: 0 0 0 2;
+}
+
+.action {
+    height: auto;
+}
+
 #too-small {
     display: none;
     width: 100%;
