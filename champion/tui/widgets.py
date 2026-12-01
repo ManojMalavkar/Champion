@@ -149,10 +149,12 @@ class SourceRow(Panel):
         self.show(None)
 
     def show(self, context: Any) -> None:
-        text = Text(f"{self.role.capitalize():<8}│ ", style="bold")
+        text = Text()
+        text.append(f"{self.role.capitalize():<8}", style="bold #ffffff")
+        text.append("│ ", style="#3a4656")
         if context is None:
-            text.append("not selected", style="grey50")
-            text.append("   (JobID or location: T9.8)", style="grey35")
+            text.append("Not selected", style="#8a93a3")
+            text.append("  (JobID or Location)", style="#5f6b7a")  # choosing one comes in T9.8
         else:
             source = getattr(context, "source_type", "")
             job = getattr(context, "job_id", None)

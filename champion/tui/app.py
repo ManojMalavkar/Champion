@@ -37,7 +37,7 @@ from champion.chat import answer, describe_error, format_event
 from champion.core.hooks import ToolEvent
 from champion.agents.orchestrator import DECLINED_ANSWER
 from champion.tui.conversation import (BUSY_HINT, HINT, ActionBlock, ApprovalScreen, ChatInput, ConversationView,
-                                       TeeRuntime, command_word)
+                                       HintBar, TeeRuntime, command_word)
 from champion.tui.logo import LOGO_GIF, LOGO_PNG, LogoState, reduced_motion_from_env
 from champion.tui.state import ChampionUIState, build_state
 from champion.tui.widgets import (AgentSoftware, AgentUsage, ContextSummary, Panel, ResourceUsage, SourceRow,
@@ -120,7 +120,7 @@ class ChampionApp(App):
                                     send = Button("➤", id="send", tooltip="Send (Ctrl+S)")
                                     send.can_focus = False  # click only; a focusable widget here pulls the tabs back
                                     yield send
-                                yield Panel(HINT, id="input-hint")
+                                yield HintBar(HINT, id="input-hint")
                             else:
                                 yield Panel(tab_note(tab, self.runtime), id=f"{tab}-note", classes="note")
                 with Vertical(id="right"):
@@ -194,6 +194,15 @@ class ChampionApp(App):
         if not self.busy:
             self.base_query(ChatInput).submit()
 
+    def on_text_area_changed(self, event: ChatInput.Changed) -> None:
+        if event.text_area.id == "chat-input":
+            self.update_send_arrow()
+
+    def update_send_arrow(self) -> None:
+        """The arrow is dim while the input is empty and highlighted when there is text to send."""
+        ready = bool(self.base_query(ChatInput).text.strip())
+        self.base_query("#send", Button).set_class(ready, "-ready")
+
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "send":
             self.action_send()
@@ -222,7 +231,7 @@ class ChampionApp(App):
         chat_input = self.base_query(ChatInput)
         chat_input.disabled = True
         self.base_query("#send", Button).disabled = True
-        self.base_query("#input-hint", Panel).set_text(BUSY_HINT)
+        self.base_query("#input-hint", HintBar).set_text(BUSY_HINT)
         self._actions = view.start_actions()
         self._open_tools = 0
         self.set_status("thinking")
@@ -355,7 +364,7 @@ class ChampionApp(App):
         chat_input.disabled = False
         self.base_query("#send", Button).disabled = False
         chat_input.focus()
-        self.base_query("#input-hint", Panel).set_text(HINT)
+        self.base_query("#input-hint", HintBar).set_text(HINT)
         self.set_status("error" if outcome == "error" else "idle")
 
     def action_cancel_turn(self) -> None:

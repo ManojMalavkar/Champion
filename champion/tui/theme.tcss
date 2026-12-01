@@ -32,6 +32,21 @@
     height: 1fr;
 }
 
+/* Colours (1 Dec 2026): active tab cyan, inactive gray */
+#tabs Tab {
+    color: #8a93a3;
+}
+
+#tabs Tab.-active {
+    color: #12b8f5;
+    text-style: bold;
+}
+
+#tabs Underline > .underline--bar {
+    color: #12b8f5;
+    background: #1e3a5f;
+}
+
 #tabs TabPane#conversation {
     height: 1fr;
     padding: 0;
@@ -83,6 +98,8 @@
 .answer {
     margin: 0 10 0 0;
     padding: 0 1;  /* Markdown's own bottom padding row removed */
+    color: #ffffff;  /* Champion's answers white */
+    background: transparent;
 }
 
 .answer > MarkdownBlock:last-of-type {
@@ -131,8 +148,12 @@
     padding: 0;
     margin: 0;
     background: transparent;
-    color: #12b8f5;
+    color: #3a4656;  /* dim while the input is empty */
     text-style: bold;
+}
+
+#send.-ready {
+    color: #12b8f5;  /* highlighted when there is text to send */
 }
 
 #send:hover {
@@ -151,6 +172,7 @@
 }
 
 #input-hint {
+    height: 1;  /* one line; HintBar hides lower-priority shortcuts instead of wrapping */
     color: #5f6b7a;
     padding: 0 1;
 }

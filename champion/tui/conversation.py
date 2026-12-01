@@ -29,9 +29,15 @@ from champion.tui.state import ORCHESTRATOR
 USER_COLOR = "#12b8f5"
 COMMANDS = ("/help", "/level", "/access", "/audit", "/changes", "/undo", "/new", "/usage")
 EXIT_COMMANDS = ("/exit", "/quit")
-HINT = ("Ctrl+S or ➤ send · Enter new line · Up/Down history (empty box) · Ctrl+C cancel · "
-        "F6 right panel · Ctrl+Q quit")
+# One shortcut line (user's look request, 1 Dec 2026): (key, label, priority); on a narrow pane the
+# highest priority numbers are hidden first, so the line never wraps.
+HINT_ITEMS = (("Ctrl+S", "Send", 0), ("Enter", "Newline", 1), ("↑↓", "History", 4),
+              ("Ctrl+C", "Cancel", 2), ("F6", "Panel", 5), ("Ctrl+Q", "Quit", 3))
+HINT_SEP = " │ "
+HINT = HINT_SEP.join(f"{key} {label}" for key, label, _ in HINT_ITEMS)
 BUSY_HINT = "working... Ctrl+C cancels this request"
+KEY_COLOR, LABEL_COLOR, SEP_COLOR = "#8a93a3", "#5f6b7a", "#3a4656"  # dim grays
+PLACEHOLDER_COLOR = "#8a93a3"
 
 
 def command_word(text: str) -> str | None:
@@ -84,7 +90,7 @@ class ChatInput(TextArea):
         if self.text or y != 0 or self.disabled:
             return super().render_line(y)
         width = max(1, self.content_region.width)
-        hint = Style(color="#5f6b7a", italic=True)
+        hint = Style(color=PLACEHOLDER_COLOR, italic=True)
         text = self.PLACEHOLDER[:width]
         if self.has_focus:  # keep a visible cursor on the first cell
             segments = [Segment(text[0], hint + Style(reverse=True)), Segment(text[1:], hint)]
@@ -132,6 +138,46 @@ class ChatInput(TextArea):
             self._recall(-1 if event.key == "up" else 1)
             return
         await super()._on_key(event)
+
+
+class HintBar(Static):
+    """The shortcut line under the input: always one row. ``set_text(HINT)`` shows the shortcuts that
+    fit (lower-priority ones hidden first), any other text (BUSY_HINT) is shown cut to the width.
+    ``plain`` is the text that was set (tests)."""
+
+    DEFAULT_CSS = "HintBar { height: 1; }"
+
+    def __init__(self, text: str = HINT, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self.plain = text
+
+    def set_text(self, text: str) -> None:
+        if text != self.plain:
+            self.plain = text
+            self.refresh()
+
+    def shown_items(self, width: int | None = None) -> list[tuple[str, str, int]]:
+        width = self.content_region.width if width is None else width
+        items = list(HINT_ITEMS)
+        while len(items) > 1 and len(HINT_SEP.join(f"{k} {l}" for k, l, _ in items)) > width:
+            items.remove(max(items, key=lambda item: item[2]))
+        return items
+
+    def render(self) -> Text:
+        width = max(1, self.content_region.width)
+        if self.plain != HINT:
+            return Text(self.plain[:width], style=LABEL_COLOR, no_wrap=True)
+        line = Text(no_wrap=True)
+        for index, (key, label, _) in enumerate(self.shown_items(width)):
+            if index:
+                line.append(HINT_SEP, style=SEP_COLOR)
+            line.append(key, style=KEY_COLOR)
+            line.append(f" {label}", style=LABEL_COLOR)
+        line.truncate(width)
+        return line
+
+    def on_resize(self) -> None:
+        self.refresh()
 
 
 class UserMessage(Static):

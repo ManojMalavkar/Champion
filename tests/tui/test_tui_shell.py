@@ -86,7 +86,8 @@ def test_tui_shell_layout_tabs_footer_and_right_panel(tmp_path):
         assert "none started by agents" in text_of(app, "#software")
         assert "Files affected" in text_of(app, "#context")
         assert "RAM" in text_of(app, "#resources") and "Champion working folder" in text_of(app, "#resources")
-        assert "not selected" in text_of(app, "#working-row") and "not selected" in text_of(app, "#base-row")
+        assert "Not selected  (JobID or Location)" in text_of(app, "#working-row")
+        assert "Not selected  (JobID or Location)" in text_of(app, "#base-row")
         assert not app.query_one("#too-small").display
 
     run_app(app, (140, 40), check)

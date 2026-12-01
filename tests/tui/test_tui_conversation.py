@@ -17,8 +17,8 @@ from champion.tui.app import ChampionApp  # noqa: E402
 from champion.agents.orchestrator import DECLINED_ANSWER  # noqa: E402
 from champion.chat import format_event  # noqa: E402
 from champion.core.hooks import ToolEvent  # noqa: E402
-from champion.tui.conversation import (ARM_SECONDS, ActionBlock, AnswerMessage, ApprovalScreen, ChatInput,  # noqa: E402
-                                       ConversationView, NoteLine, UserMessage, command_word)
+from champion.tui.conversation import (ARM_SECONDS, HINT, ActionBlock, AnswerMessage, ApprovalScreen,  # noqa: E402
+                                       ChatInput, ConversationView, HintBar, NoteLine, UserMessage, command_word)
 from champion.tui.logo import (LOGO_CELLS, LOGO_GIF, LOGO_PNG, LogoState, gif_frames,  # noqa: E402
                                image_lines, reduced_motion_from_env)
 from champion.tui.widgets import Panel  # noqa: E402
@@ -205,7 +205,7 @@ def test_tui_ctrl_c_cancels_running_request(tmp_path):
                 break
             await asyncio.sleep(0.05)
         assert app.busy and app.query_one(ChatInput).disabled
-        assert "Ctrl+C" in app.query_one("#input-hint", Panel).plain
+        assert "Ctrl+C" in app.query_one("#input-hint", HintBar).plain
         await pilot.press("ctrl+c")
         await wait_turn(app, pilot, timeout=5)
         assert any(n.kind == "stopped" and "Stopped by the user" in n.message for n in items(app, NoteLine))
@@ -327,6 +327,64 @@ def test_tui_layout_title_arrow_and_resize(tmp_path):
             assert arrow.x + arrow.width == row.x + row.width - 1, size  # right edge, inside the border
             assert arrow.y == row.y + 1 and box.x + box.width == arrow.x, size
             assert len(app.query("TabPane")) == 6 and app.query_one("#footer").region.height == 1
+
+    run_app(app, check)
+
+
+def test_tui_shortcuts_one_line_hide_low_priority_first():
+    assert HINT == "Ctrl+S Send │ Enter Newline │ ↑↓ History │ Ctrl+C Cancel │ F6 Panel │ Ctrl+Q Quit"
+    bar = HintBar()
+    assert [k for k, _, _ in bar.shown_items(200)] == ["Ctrl+S", "Enter", "↑↓", "Ctrl+C", "F6", "Ctrl+Q"]
+    assert [k for k, _, _ in bar.shown_items(len(HINT) - 1)] == ["Ctrl+S", "Enter", "↑↓", "Ctrl+C", "Ctrl+Q"]
+    assert len(HINT) == 81
+    assert [k for k, _, _ in bar.shown_items(60)] == ["Ctrl+S", "Enter", "Ctrl+C", "Ctrl+Q"]  # 57 chars
+    assert [k for k, _, _ in bar.shown_items(55)] == ["Ctrl+S", "Enter", "Ctrl+C"]
+    assert [k for k, _, _ in bar.shown_items(12)] == ["Ctrl+S"]  # never less than Send
+
+
+def test_tui_shortcut_line_and_header_at_sizes(tmp_path):
+    app = make_app(tmp_path, FakeModel([]))
+
+    async def check(app, pilot):
+        for size, right in (((140, 40), True), ((110, 30), True), ((90, 24), False), ((90, 24), True),
+                            ((140, 40), True)):
+            await pilot.resize_terminal(*size)
+            await pilot.pause()
+            if app.query_one("#right").display != right:
+                await pilot.press("f6")
+            await pilot.pause()
+            await pilot.pause()
+            bar = app.query_one(HintBar)
+            line = bar.render()
+            assert bar.region.height == 1 and line.cell_len <= bar.content_region.width, (size, right)
+            assert line.plain.startswith("Ctrl+S Send"), (size, line.plain)
+            # header: title rows, then Working, then Base, all inside the 5 logo rows, nothing overlapping
+            header = app.query_one("#header").region
+            title, working, base = (app.query_one("#title").region, app.query_one("#working-row").region,
+                                    app.query_one("#base-row").region)
+            assert title.y == header.y and working.y == title.y + title.height and base.y == working.y + 1, size
+            assert base.y + base.height <= header.y + 5 and title.x == working.x == base.x, size
+            logo = app.query_one("#logo").region
+            assert title.x >= logo.x + logo.width, size  # branding beside the logo, not over it
+
+    run_app(app, check)
+
+
+def test_tui_send_arrow_dim_when_empty_highlighted_with_text(tmp_path):
+    app = make_app(tmp_path, FakeModel([text("ok")]))
+
+    async def check(app, pilot):
+        arrow = app.query_one("#send")
+        assert not arrow.has_class("-ready")
+        await pilot.press("h", "i")
+        assert arrow.has_class("-ready")
+        await pilot.press("backspace", "backspace")
+        assert not arrow.has_class("-ready")
+        await pilot.press(" ", "enter")  # only blanks: still dim
+        assert not arrow.has_class("-ready")
+        await pilot.press("x", "ctrl+s")  # sent: the box is cleared and the arrow dims again
+        await wait_turn(app, pilot)
+        assert app.query_one(ChatInput).text == "" and not arrow.has_class("-ready")
 
     run_app(app, check)
 
