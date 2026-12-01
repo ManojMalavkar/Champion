@@ -16,4 +16,5 @@ pydyna:
   dpf_max_memory_bytes: 0       # 0: execution.max_memory_bytes
   dpf_server_idle_minutes: 120  # the server stays after /exit; stopped after this idle time (0: at exit)
   dpf_server_state_dir: ''      # server.json and server.log; empty: ~/.champion/dpf_server
+  dpf_run_env: [LD_LIBRARY_PATH]  # copied from Champion's environment into the run
   dpf_server_adopt: true        # use your own running server of the same install (never stopped by Champion)

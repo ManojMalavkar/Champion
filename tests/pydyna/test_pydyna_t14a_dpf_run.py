@@ -47,7 +47,7 @@ while time.time() < end:  # accept and close, as a real server answers (port_ope
         pass
 """
 PYTHON = """#!/bin/sh
-printf '%s\\n' "$3" "$4" "$5" "$DPF_DEFAULT_GRPC_MODE" > ran.txt
+printf '%s\\n' "$3" "$4" "$5" "$DPF_DEFAULT_GRPC_MODE" "$LD_LIBRARY_PATH" > ran.txt
 echo "time,kinetic,internal,total" > energies.csv
 echo "wrote energies.csv"
 """
@@ -124,8 +124,10 @@ def wait_until(check, seconds=10.0):
     return check()
 
 
-def test_the_script_runs_on_the_server_champion_started_with_ip_and_port_from_its_output(setup):
+def test_the_script_runs_on_the_server_champion_started_with_ip_and_port_from_its_output(setup, monkeypatch):
     make, work, tmp = setup
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/opt/ansa/python/linux64/lib64")  # Linux: a shared-library Python
+    monkeypatch.setenv("LD_PRELOAD", "/tmp/evil.so")
     rt, dpf, asked = run(make())
     state = recorded(tmp)
     address = f"127.0.0.1:{state['port']}"
@@ -133,15 +135,18 @@ def test_the_script_runs_on_the_server_champion_started_with_ip_and_port_from_it
     assert f"on the DPF server {address} (started by Champion now; kept running; stops after 120 min" in out
     assert "exit code 0" in out and "wrote energies.csv" in out and out.endswith("Run: PASSED")
     assert "Files written or changed in the working folder: energies.csv, ran.txt" in out
-    ip, port, script, mode = (work / "ran.txt").read_text().splitlines()
+    ip, port, script, mode, libs = (work / "ran.txt").read_text().splitlines()
     assert (ip, int(port), script, mode) == ("127.0.0.1", state["port"], str(work / "energies.py"), "insecure")
+    assert libs == "/opt/ansa/python/linux64/lib64"  # T1.4d: dpf_run_env passes LD_LIBRARY_PATH (not LD_PRELOAD)
     assert (tmp / "server_env").read_text().strip() == "Y"  # dpf_server_env goes to the server
     assert "server started on ip 127.0.0.1" in (tmp / "state" / "server.log").read_text()
     assert len(asked) == 1 and asked[0].tool == "run_dpf_script" and asked[0].command_class == "check"
     assert "SHA-256" in asked[0].note and "started now with" in asked[0].note and "insecure" in asked[0].note
+    assert "starting can take several minutes" in asked[0].note
     row = [r for r in rt.audit.recent(10) if r["tool"] == "run_dpf_script"][0]
     args = json.loads(row["arguments"]) if isinstance(row["arguments"], str) else row["arguments"]
     assert args["server"] == address and len(args["sha256"]) == 64 and args["exit_code"] == 0
+    assert args["env"] == ["DPF_DEFAULT_GRPC_MODE", "LD_LIBRARY_PATH"]  # names only, never values
 
 
 def test_the_server_outlives_the_chat_and_the_next_chat_reuses_it(setup):
@@ -285,6 +290,7 @@ def test_the_users_own_server_of_the_same_install_is_used_and_never_stopped(setu
     process, port = own_server(tmp)
     try:
         rt, dpf, asked = run(make())
+        assert f"your own server at 127.0.0.1:{port} (pid {process.pid}; Champion never stops it)" in asked[0].note
         out = outputs(dpf, "run_dpf_script")[0]
         assert f"on the DPF server 127.0.0.1:{port} (already running, reused; your own server; Champion never " \
                "stops it" in out and "Run: PASSED" in out
@@ -293,6 +299,7 @@ def test_the_users_own_server_of_the_same_install_is_used_and_never_stopped(setu
         assert state["adopted"] is True and state["pid"] == process.pid
         rt, dpf, asked = run(make())  # the next chat: the record is reused
         assert "already running, reused" in outputs(dpf, "run_dpf_script")[0] and not (tmp / "starts").exists()
+        assert "(your own server; Champion never stops it)" in asked[0].note
         assert "forgot the DPF server" in dpf_run.stop_server(tmp / "state")
         dpf_run._stop_at_exit()
         assert process.poll() is None and dpf_run.port_open("127.0.0.1", port)  # still running
@@ -481,5 +488,8 @@ def test_config_values_are_checked():
     bad = {**good, "dpf_grpc_mode": "tls", "dpf_server_env": ["no equals"], "dpf_run_timeout_seconds": 0,
            "dpf_max_memory_bytes": -1, "dpf_server_command": None, "dpf_server_state_dir": None}
     assert len(dpf_run.config_problems(bad)) == 6
+    assert dpf_run.config_problems({**good, "dpf_run_env": ["LD_PRELOAD", "PATH"]}) == [
+        "pydyna.dpf_run_env: LD_PRELOAD, PATH cannot be passed to the run (fixed by Champion)"]
+    assert dpf_run.config_problems({**good, "dpf_run_env": ["bad name"]}) != []
     assert dpf_run.config_problems({**good, "dpf_server_idle_minutes": -1}) != []
     assert dpf_run.config_problems({**good, "dpf_server_idle_minutes": 0}) == []

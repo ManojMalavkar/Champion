@@ -106,3 +106,19 @@ Linux: Champion's start failed with "printed no address in 120 s"; a test showed
 Tests 27 (quiet server found by its socket, own server adopted / other install not / adoption off,
 adopted server survives stop and exit, IPv6 listener on all addresses, guard). Serverless 917 passed,
 5 skipped.
+
+## T1.4d: the run gets LD_LIBRARY_PATH; the approval names the real server (Linux, 1 Dec 2026)
+
+Linux on `4155df8`: routing, template, checks, file_edit with the real SHA-256 and the approval were
+right; the run failed at once: exit 127, "libpython3.11.so.1.0: cannot open shared object file"
+(Champion's venv Python uses ANSA's shared Python; the clean environment had no LD_LIBRARY_PATH). The
+approval said "started now" although the user's own server was running, and the call took 470 s.
+
+* `pydyna.dpf_run_env` (default `[LD_LIBRARY_PATH]`): names copied from Champion's environment into the
+  run, like `coder.check_env` for run_check; the fixed names (`CHECK_ENV_FIXED`: PATH, HOME,
+  LD_PRELOAD, ...) and DPF_DEFAULT_GRPC_MODE are refused. Audit: names only.
+* The approval names the server that will be used: running (Champion's or your own), "your own
+  server at ip:port (pid; Champion never stops it)", or "started now with ...; starting can take
+  several minutes".
+* Open: why the 4155df8 chat did not adopt the user's server (own_servers found it from the shell);
+  `server.json` after that run will tell.

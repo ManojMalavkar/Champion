@@ -77,6 +77,7 @@ DEFAULTS = {
     "dpf_max_memory_bytes": 0,  # address-space limit of the run; 0: execution.max_memory_bytes
     "dpf_server_idle_minutes": 120,  # T1.4b: stop the kept server after this idle time; 0: at Champion exit
     "dpf_server_state_dir": "",  # T1.4b: server.json, server.log; empty: ~/.champion/dpf_server
+    "dpf_run_env": ["LD_LIBRARY_PATH"],  # T1.4d: copied from Champion's environment into the run (shared-library Python)
     "dpf_server_adopt": True,  # T1.4c: use the user's own running server of the same install (never stopped)
 }
 GRPC_MODES = ("mtls", "insecure")
@@ -109,6 +110,16 @@ def config_problems(section: Mapping[str, Any]) -> list[str]:
     idle = section.get("dpf_server_idle_minutes")
     if isinstance(idle, bool) or not isinstance(idle, (int, float)) or idle < 0:
         problems.append("pydyna.dpf_server_idle_minutes must be a number >= 0 (0: stop when Champion exits)")
+    from champion.core.config import CHECK_ENV_FIXED
+
+    names = section.get("dpf_run_env")
+    if not isinstance(names, list) or not all(isinstance(n, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", n)
+                                              for n in names):
+        problems.append("pydyna.dpf_run_env must be a list of environment variable names")
+    else:
+        fixed = sorted(set(names) & set(CHECK_ENV_FIXED) | {n for n in names if n.startswith("DPF_DEFAULT_GRPC")})
+        if fixed:
+            problems.append(f"pydyna.dpf_run_env: {', '.join(fixed)} cannot be passed to the run (fixed by Champion)")
     if not isinstance(section.get("dpf_server_adopt"), bool):
         problems.append("pydyna.dpf_server_adopt must be true or false")
     if not isinstance(section.get("dpf_server_state_dir"), str):
@@ -522,6 +533,17 @@ def _snapshot(folder: Path) -> dict[str, tuple[int, int]]:
     return found
 
 
+def run_env(context: ChampionContext, mode: str) -> dict[str, str]:
+    """Variables for the run: ``pydyna.dpf_run_env`` names from Champion's environment (for example
+    LD_LIBRARY_PATH: Linux 1 Dec 2026, "libpython3.11.so.1.0: cannot open shared object file" in the
+    clean environment) and DPF_DEFAULT_GRPC_MODE for insecure mode."""
+    names = context.config.get("pydyna.dpf_run_env") or []
+    env = {name: os.environ[name] for name in names if name in os.environ}
+    if mode == "insecure":
+        env["DPF_DEFAULT_GRPC_MODE"] = "insecure"
+    return env
+
+
 def _python(context: ChampionContext) -> str:
     python = context.config.get("pydyna.dpf_python") or sys.executable
     if not os.path.isabs(python) or not os.access(python, os.X_OK):
@@ -579,9 +601,16 @@ async def run_script(ctx: Any, path: str, audit: dict) -> str:
     memory = int(context.config.get("pydyna.dpf_max_memory_bytes") or 0) or limits.memory_bytes
     limits = dataclasses.replace(limits, timeout_seconds=float(context.config.get("pydyna.dpf_run_timeout_seconds")),
                                  memory_bytes=memory)
-    where = (f"running at {running['ip']}:{running['port']}" if running
-             else f"started now with {command}")
-    audit.update({"sha256": digest, "grpc_mode": mode})
+    own = [] if running or not context.config.get("pydyna.dpf_server_adopt") else own_servers(command)
+    if running:  # T1.4d: the note names the server that will be used (Linux: it said "started now" wrongly)
+        where = f"running at {running['ip']}:{running['port']}"
+        if running.get("adopted"):
+            where += " (your own server; Champion never stops it)"
+    elif own:
+        where = f"your own server at {own[0]['ip']}:{own[0]['port']} (pid {own[0]['pid']}; Champion never stops it)"
+    else:
+        where = f"started now with {command}; starting can take several minutes"
+    audit.update({"sha256": digest, "grpc_mode": mode, "env": sorted(run_env(context, mode))})  # names only
     ask(context, ApprovalRequest(
         "run_dpf_script", python, (python, "-c", "<connect to the DPF server, then run the script>", str(file)),
         "check", str(folder), context.level.name, (str(file),),
@@ -601,8 +630,7 @@ async def run_script(ctx: Any, path: str, audit: dict) -> str:
     before = _snapshot(folder)
     folder_state = state_dir(context.config)
     result = await asyncio.to_thread(run_steps, [[python, "-c", WRAPPER, server["ip"], str(server["port"]), str(file)]],
-                                     str(folder), limits, {"DPF_DEFAULT_GRPC_MODE": mode} if mode == "insecure" else {},
-                                     executables=[python])
+                                     str(folder), limits, run_env(context, mode), executables=[python])
     after = _snapshot(folder)
     touch(folder_state)  # the lease ends; the idle time starts after the run
     written = sorted(name for name, stamp in after.items() if before.get(name) != stamp)
