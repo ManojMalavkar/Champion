@@ -16,7 +16,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Callable, Mapping
 
-from champion.core.config import PLACEHOLDER_MODEL, Config, agent_model_ids, get_openai_api_key, model_api
+from champion.core.config import GENAI_PROVIDERS, PLACEHOLDER_MODEL, Config, agent_model_ids, get_openai_api_key, model_api
 
 OK, WARN, FAIL = "OK", "WARN", "FAIL"
 API_NAMES = {"chat": "Chat Completions API", "responses": "Responses API"}  # CR-7: llm.api
@@ -79,6 +79,12 @@ def check_config(config: Config) -> list[CheckResult]:
                                    + f"; all other agents: {model}"))
     api = model_api(config)  # CR-7
     results.append(CheckResult("Model API", OK, f"{API_NAMES[api]} (llm.api: {config.get('llm.api')})"))
+    if is_genai(config):  # CR-17
+        from champion.core.genai import bedrock_url, guardian_url, token_url
+
+        url = bedrock_url(config) if config.get("llm.provider") == "bedrock" else guardian_url(config)
+        results.append(CheckResult("GenAI platform", OK, f"{config.get('llm.provider')} "
+                                   f"{config.get('genai.environment')}: {url} (token: {token_url(config)})"))
     level = config.get("policy.default_level")
     results.append(CheckResult("Default access level", OK, level))
     tracing = config.get("llm.tracing")
@@ -92,6 +98,8 @@ def check_config(config: Config) -> list[CheckResult]:
 
 
 def check_api_key(config: Config, env: Mapping[str, str] | None = None) -> list[CheckResult]:
+    if is_genai(config):  # CR-17
+        return check_genai(config, env)
     api_key_env = config.get("llm.api_key_env")
     key, source = get_openai_api_key(config.root, env, api_key_env)
     if key is None:
@@ -203,6 +211,8 @@ def check_tool_calls(config: Config, env: Mapping[str, str] | None = None) -> li
     """CR-8: can each model call a tool through the API the chat uses? One small request per model
     with one test tool (the tool is never run). WARN: answered without a tool call, or (Responses
     API) the call came back as an ``mcp_call`` item (CR-7: use llm.api: chat)."""
+    if is_genai(config):  # CR-17
+        return check_genai_online(config, env, tools=True)
     key, _ = get_openai_api_key(config.root, env, config.get("llm.api_key_env"))
     if key is None:
         return [CheckResult("Tool calls", FAIL, "skipped: no key")]
@@ -253,6 +263,8 @@ def check_online(config: Config, env: Mapping[str, str] | None = None) -> list[C
     ``openai``: Responses API. ``databricks``: Chat Completions API on the
     workspace Unity AI Gateway (``llm.base_url``).
     """
+    if is_genai(config):  # CR-17
+        return check_genai_online(config, env)
     key, _ = get_openai_api_key(config.root, env, config.get("llm.api_key_env"))
     if key is None:
         return [CheckResult("OpenAI connection", FAIL, "skipped: no key")]
@@ -298,6 +310,117 @@ def check_online(config: Config, env: Mapping[str, str] | None = None) -> list[C
             code = f" (HTTP {status})" if status else ""
             results.append(CheckResult(f"Model {model}", FAIL, f"{type(exc).__name__}{code}"))
     return results
+
+
+# ----------------------------------------------- CR-17: Stellantis GenAI platform (Bedrock, Guardian)
+
+def is_genai(config: Config) -> bool:
+    return config.get("llm.provider") in GENAI_PROVIDERS
+
+
+def check_genai(config: Config, env: Mapping[str, str] | None = None) -> list[CheckResult]:
+    """Secrets found (values never shown), certificate and key files, boto3 for Bedrock."""
+    from pathlib import Path
+
+    from champion.core.genai import find_secrets
+
+    results = []
+    sources = find_secrets(config, env)
+    for name, source in sources.items():
+        if source == "missing":
+            results.append(CheckResult(f"GenAI secret {name}", FAIL,
+                                       f"not found in the environment or {config.root / '.env'}"))
+        else:
+            results.append(CheckResult(f"GenAI secret {name}", OK, f"found in {source} (value not shown)"))
+    for label in ("genai.cert_file", "genai.key_file"):
+        path = config.get(label)
+        if not path:
+            results.append(CheckResult(label, FAIL, "not set in config.yaml"))
+        elif not Path(path).is_file():
+            results.append(CheckResult(label, FAIL, f"file not found: {path}"))
+        else:
+            mode = stat.S_IMODE(Path(path).stat().st_mode)
+            if label == "genai.key_file" and os.name == "posix" and mode & 0o077:
+                results.append(CheckResult(label, WARN, f"{path}: {oct(mode)}, readable by others; run chmod 600 {path}"))
+            else:
+                results.append(CheckResult(label, OK, path))
+    if config.get("llm.provider") == "bedrock" and importlib.util.find_spec("boto3") is None:
+        results.append(CheckResult("Package boto3", FAIL, "missing (needed for llm.provider bedrock); "
+                                                          "pip install -e '.[bedrock]'"))
+    dotenv_file = config.root / ".env"
+    if ".env" in sources.values() and os.name == "posix":
+        mode = stat.S_IMODE(dotenv_file.stat().st_mode)
+        if mode & 0o077:
+            results.append(CheckResult(".env permissions", WARN,
+                                       f"{oct(mode)}: readable by others; run chmod 600 {dotenv_file}"))
+    return results
+
+
+def _genai_client(config: Config, env: Mapping[str, str] | None):
+    """The client the chat uses, with short time limits and no retries."""
+    if config.get("llm.provider") == "bedrock":
+        from champion.core.bedrock import build_bedrock_client
+
+        return build_bedrock_client(config, env, read_timeout=30, max_attempts=1)
+    from champion.core.genai import build_guardian_client
+
+    return build_guardian_client(config, env, timeout=30, max_retries=0)
+
+
+def _genai_error(exc: BaseException) -> str:
+    """The error type and HTTP status only (messages may echo request details); setup errors in full
+    (they never hold a secret)."""
+    from champion.core.genai import GenAISetupError
+
+    if isinstance(exc, GenAISetupError):
+        return str(exc)
+    status = getattr(exc, "status_code", None)
+    response = getattr(exc, "response", None)
+    if status is None and isinstance(response, Mapping):  # botocore ClientError
+        status = (response.get("ResponseMetadata") or {}).get("HTTPStatusCode")
+    return f"{type(exc).__name__}" + (f" (HTTP {status})" if status else "")
+
+
+def check_genai_online(config: Config, env: Mapping[str, str] | None = None, *,
+                       tools: bool = False) -> list[CheckResult]:
+    """One small Chat Completions request per model through the Bedrock / Guardian client of the chat."""
+    label = "Tool calls" if tools else "GenAI connection"
+    try:
+        client = _genai_client(config, env)
+    except Exception as exc:  # noqa: BLE001
+        return [CheckResult(label, FAIL, _genai_error(exc))]
+    platform = f"{config.get('llm.provider')} {config.get('genai.environment')}"
+
+    async def run() -> list[CheckResult]:
+        results = []
+        for model in models_to_check(config):
+            try:
+                if tools:
+                    response = await client.chat.completions.create(
+                        model=model, max_tokens=256, messages=[{"role": "user", "content": PING_PROMPT}],
+                        tools=[{"type": "function", "function": PING_TOOL}])
+                    if response.choices[0].message.tool_calls:
+                        results.append(CheckResult(f"Model {model} tools", OK,
+                                                   f"tool call returned ({API_NAMES['chat']}, {platform})"))
+                    else:
+                        results.append(CheckResult(f"Model {model} tools", WARN, "answered without calling the tool"))
+                else:
+                    await client.chat.completions.create(
+                        model=model, max_tokens=16, messages=[{"role": "user", "content": "Reply with OK."}])
+                    results.append(CheckResult(f"Model {model}", OK, f"{API_NAMES['chat']} succeeded ({platform})"))
+            except Exception as exc:  # noqa: BLE001
+                results.append(CheckResult(f"Model {model} tools" if tools else f"Model {model}", FAIL,
+                                           _genai_error(exc)))
+        close = getattr(client, "close", None)
+        if callable(close):
+            closing = close()
+            if hasattr(closing, "__await__"):
+                await closing
+        return results
+
+    import asyncio
+
+    return asyncio.run(run())
 
 
 def run_checks(config: Config, *, online: bool = False,

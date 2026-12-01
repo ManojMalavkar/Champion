@@ -57,7 +57,11 @@ PLACEHOLDER_MODEL = "REPLACE_WITH_MODEL_ID"
 
 # openai: OpenAI API (Responses API). databricks: Unity AI Gateway of a
 # Databricks workspace (OpenAI-compatible Chat Completions API).
-PROVIDERS = ("openai", "databricks")
+# CR-17: bedrock (AWS Bedrock) and guardian (Azure OpenAI) of the Stellantis GenAI platform,
+# PingFederate token + mTLS certificate (champion/core/genai.py, champion/core/bedrock.py).
+GENAI_PROVIDERS = ("bedrock", "guardian")
+GENAI_ENVIRONMENTS = ("preprod", "prod")
+PROVIDERS = ("openai", "databricks", *GENAI_PROVIDERS)
 MODEL_APIS = ("auto", "responses", "chat")  # CR-7: llm.api
 
 DEFAULTS: dict[str, Any] = {
@@ -70,6 +74,20 @@ DEFAULTS: dict[str, Any] = {
         "tracing": False,  # SDK traces would be sent to OpenAI
         "verify_tls": True,  # false = like curl -k; only allowed with an internal llm.base_url
         "api": "auto",  # CR-7: auto (openai: Responses, databricks: Chat Completions), responses or chat
+    },
+    "genai": {  # CR-17: llm.provider bedrock / guardian; secrets from the environment or .env
+        "environment": None,  # preprod or prod; must be set for bedrock / guardian
+        "client_id_env": "GENAI_CLIENT_ID",
+        "client_secret_env": "GENAI_CLIENT_SECRET",
+        "api_key_env": "GENAI_API_KEY",  # Guardian only
+        "cert_file": None,  # mTLS client certificate (PEM)
+        "key_file": None,  # its private key (PEM, chmod 600)
+        "ca_bundle": None,  # CA file for the servers; None = default CAs
+        "scope": "prd:ge1",  # PingFederate scope
+        "token_url": None,  # None = PingFederate URL of the environment
+        "bedrock": {"endpoint_url": None, "region": "us-east-1", "max_tokens": 8192,
+                    "read_timeout_seconds": 300},
+        "guardian": {"endpoint": None, "region": "eu", "api_version": "2024-02-01"},
     },
     "orchestration": {
         "max_steps": 8,  # orchestrator max_turns
@@ -170,6 +188,9 @@ ROOT_PATH_KEYS = (
     "access.file",
     "programs.folder",
     "programs.trust_file",
+    "genai.cert_file",  # CR-17
+    "genai.key_file",
+    "genai.ca_bundle",
 )
 
 # M1: these keys moved from pydyna to files; old names are taken over with a warning.
@@ -503,6 +524,7 @@ def validate(data: dict) -> list[str]:
     elif llm["provider"] == "databricks" and llm["api"] == "responses":
         errors.append("llm.api: responses is not possible when llm.provider is databricks "
                       "(the AI Gateway is used with the Chat Completions API); use auto or chat")
+    errors.extend(_genai_problems(data, get, positive_int))  # CR-17
     boolean("llm.tracing")
     boolean("llm.verify_tls")
     if llm["verify_tls"] is False:
@@ -651,12 +673,57 @@ def _validate_memory(memory: Mapping[str, Any]) -> list[str]:
 
 # --------------------------------------------------------------- OpenAI key
 
+def _genai_problems(data: dict, get: Callable[[str], Any], positive_int: Callable[..., None]) -> list[str]:
+    """CR-17: the genai section, and what llm.provider bedrock / guardian needs."""
+    errors: list[str] = []
+    llm, genai = data["llm"], data["genai"]
+    if isinstance(genai["environment"], str):
+        genai["environment"] = genai["environment"].strip().lower() or None
+    if genai["environment"] is not None and genai["environment"] not in GENAI_ENVIRONMENTS:
+        errors.append(f"genai.environment must be preprod or prod (got {genai['environment']!r})")
+    for key in ("client_id_env", "client_secret_env", "api_key_env"):
+        if not isinstance(genai[key], str) or not genai[key].isidentifier():
+            errors.append(f"genai.{key} must be a valid environment variable name")
+    for key in ("scope",):
+        if not isinstance(genai[key], str) or not genai[key].strip():
+            errors.append(f"genai.{key} must be a non-empty text")
+    for key in ("cert_file", "key_file", "ca_bundle"):
+        if genai[key] is not None and not (isinstance(genai[key], str) and genai[key]):
+            errors.append(f"genai.{key} must be empty or a file path")
+    for dotted in ("genai.token_url", "genai.bedrock.endpoint_url", "genai.guardian.endpoint"):
+        value = get(dotted)
+        if value is not None and not (isinstance(value, str) and value.startswith("https://")):
+            errors.append(f"{dotted} must be empty or an https URL")
+    for dotted in ("genai.bedrock.region", "genai.guardian.region", "genai.guardian.api_version"):
+        if not isinstance(get(dotted), str) or not get(dotted).strip():
+            errors.append(f"{dotted} must be a non-empty text")
+    positive_int("genai.bedrock.max_tokens", 200000)
+    positive_int("genai.bedrock.read_timeout_seconds", 3600)
+    name = llm["provider"]
+    if name in GENAI_PROVIDERS:
+        if genai["environment"] is None:
+            errors.append(f"genai.environment must be set (preprod or prod) when llm.provider is {name}")
+        if llm["base_url"] is not None:
+            errors.append(f"llm.base_url must be empty when llm.provider is {name} "
+                          "(the URLs come from the genai section)")
+        if not genai["cert_file"] or not genai["key_file"]:
+            errors.append(f"genai.cert_file and genai.key_file (mTLS certificate and key) must be set "
+                          f"when llm.provider is {name}")
+        if llm["tracing"] is True:
+            errors.append(f"llm.tracing must be false when llm.provider is {name} "
+                          "(SDK traces would be sent to OpenAI)")
+        if llm["api"] == "responses":
+            errors.append(f"llm.api: responses is not possible when llm.provider is {name} "
+                          "(Chat Completions API only); use auto or chat")
+    return errors
+
+
 def model_api(config: Config) -> str:
     """CR-7: "chat" (Chat Completions API) or "responses" (Responses API) from llm.api; auto keeps the
     provider's API (databricks: chat, openai: responses)."""
     api = config.get("llm.api") or "auto"
     if api == "auto":
-        return "chat" if config.get("llm.provider") == "databricks" else "responses"
+        return "chat" if config.get("llm.provider") in ("databricks", *GENAI_PROVIDERS) else "responses"
     return api
 
 
