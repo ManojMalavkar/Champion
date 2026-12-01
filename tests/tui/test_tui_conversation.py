@@ -291,6 +291,82 @@ def test_tui_slash_commands_not_sent_to_model(tmp_path):
     assert command_word("/access\nmore") is None
 
 
+# ------------------------------------------------------------ title, send arrow, spacing (1 Dec 2026)
+def test_tui_title_block_letters_m_cyan_champion_white():
+    from champion.tui.widgets import TITLE_M_COLOR, TITLE_REST_COLOR, TitleBanner
+    title = TitleBanner()
+    rows = title.lines(width=80)
+    assert len(rows) == 3 and title.art_width == 43
+    for row in rows:
+        m_span, rest_span = row.spans[0], row.spans[1]
+        assert TITLE_M_COLOR in str(m_span.style) and "bold" in str(m_span.style)
+        assert TITLE_REST_COLOR in str(rest_span.style) and "bold" in str(rest_span.style)
+    title.set_text("mChampion · thinking")
+    rows = title.lines(width=80)
+    assert rows[1].plain.endswith("  · thinking") and title.plain == "mChampion · thinking"
+    [line] = title.lines(width=30)  # too narrow for the art: one bold line
+    assert line.plain == "mChampion  · thinking"
+    assert TITLE_M_COLOR in str(line.spans[0].style) and TITLE_REST_COLOR in str(line.spans[1].style)
+
+
+def test_tui_layout_title_arrow_and_resize(tmp_path):
+    app = make_app(tmp_path, FakeModel([]))
+
+    async def check(app, pilot):
+        for size in ((140, 40), (110, 30), (90, 24), (140, 40)):  # resizing back and forth
+            await pilot.resize_terminal(*size)
+            await pilot.pause()
+            await pilot.pause()
+            title, header = app.query_one("#title"), app.query_one("#header")
+            assert title.region.height == 3 and title.uses_art(), size
+            base = app.query_one("#base-row").region
+            assert base.y + base.height <= header.region.y + 5, size  # title + Working + Base fit the 5 logo rows
+            row, arrow, box = (app.query_one("#input-row").region, app.query_one("#send").region,
+                               app.query_one(ChatInput).region)
+            assert str(app.query_one("#send").label) == "➤" and arrow.width == 3 and arrow.height == 1, size
+            assert arrow.x + arrow.width == row.x + row.width - 1, size  # right edge, inside the border
+            assert arrow.y == row.y + 1 and box.x + box.width == arrow.x, size
+            assert len(app.query("TabPane")) == 6 and app.query_one("#footer").region.height == 1
+
+    run_app(app, check)
+
+
+def test_tui_placeholder_shown_only_when_empty(tmp_path):
+    app = make_app(tmp_path, FakeModel([]))
+
+    async def check(app, pilot):
+        chat = app.query_one(ChatInput)
+        assert chat.render_line(0).text.startswith("Ask Champion...")
+        await pilot.press("h", "i")
+        assert chat.text == "hi" and "Ask Champion" not in chat.render_line(0).text
+
+    run_app(app, check)
+
+
+def test_tui_compact_spacing_no_blank_rows_inside_a_turn(tmp_path):
+    model = FakeModel([tool_call("session_info"), text("Level 1.1."), text("Second.")])
+    app = make_app(tmp_path, model)
+
+    async def check(app, pilot):
+        await send(app, pilot, "Which access level?")
+        await wait_turn(app, pilot)
+        await send(app, pilot, "Again?")
+        await wait_turn(app, pilot)
+        await pilot.pause()
+        widgets = app.query_one(ConversationView).messages()
+        kinds = [type(w).__name__ for w in widgets]
+        assert kinds == ["UserMessage", "ActionBlock", "AnswerMessage", "NoteLine",
+                         "UserMessage", "AnswerMessage", "NoteLine"], kinds
+        rows = [(w.region.y, w.region.height) for w in widgets]
+        for (y, h), (next_y, _), kind in zip(rows, rows[1:], kinds[1:]):
+            gap = next_y - (y + h)
+            assert gap == (1 if kind == "UserMessage" else 0), (kinds, rows)  # one blank row only before a question
+        notes = [w for w in widgets if isinstance(w, NoteLine)]
+        assert all(n.region.height == 1 for n in notes)  # tokens line is one row
+
+    run_app(app, check)
+
+
 # ------------------------------------------------------------ T9.2 logo animation
 def test_tui_gif_frames_skip_empty_frames_and_keep_size():
     pytest.importorskip("PIL")

@@ -41,7 +41,7 @@ from champion.tui.conversation import (BUSY_HINT, HINT, ActionBlock, ApprovalScr
 from champion.tui.logo import LOGO_GIF, LOGO_PNG, LogoState, reduced_motion_from_env
 from champion.tui.state import ChampionUIState, build_state
 from champion.tui.widgets import (AgentSoftware, AgentUsage, ContextSummary, Panel, ResourceUsage, SourceRow,
-                                  StatusFooter)
+                                  StatusFooter, TitleBanner)
 
 TITLE = "mChampion"
 TABS = (("conversation", "Conversation"), ("settings", "Settings"), ("paths", "Paths & Access"),
@@ -106,7 +106,7 @@ class ChampionApp(App):
             with Horizontal(id="header"):
                 yield LogoState(self._logo_path, self._logo_gif, reduced_motion=self.reduced_motion, id="logo")
                 with Vertical(id="header-text"):
-                    yield Panel(TITLE, id="title")
+                    yield TitleBanner(TITLE, id="title")
                     yield SourceRow("working", id="working-row")
                     yield SourceRow("base", id="base-row")
             with Horizontal(id="body"):
@@ -117,7 +117,7 @@ class ChampionApp(App):
                                 yield ConversationView(id="conversation-log")
                                 with Horizontal(id="input-row"):
                                     yield ChatInput(id="chat-input")
-                                    send = Button("Send", id="send", variant="primary")
+                                    send = Button("➤", id="send", tooltip="Send (Ctrl+S)")
                                     send.can_focus = False  # click only; a focusable widget here pulls the tabs back
                                     yield send
                                 yield Panel(HINT, id="input-hint")

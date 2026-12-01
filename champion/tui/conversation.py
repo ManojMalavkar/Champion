@@ -12,8 +12,11 @@ from __future__ import annotations
 import time
 from typing import Any, Callable
 
+from rich.segment import Segment
+from rich.style import Style
 from rich.text import Text
 from textual import events
+from textual.strip import Strip
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
@@ -26,7 +29,7 @@ from champion.tui.state import ORCHESTRATOR
 USER_COLOR = "#12b8f5"
 COMMANDS = ("/help", "/level", "/access", "/audit", "/changes", "/undo", "/new", "/usage")
 EXIT_COMMANDS = ("/exit", "/quit")
-HINT = ("Ctrl+S or Send: send · Enter new line · Up/Down history (empty box) · Ctrl+C cancel · "
+HINT = ("Ctrl+S or ➤ send · Enter new line · Up/Down history (empty box) · Ctrl+C cancel · "
         "F6 right panel · Ctrl+Q quit")
 BUSY_HINT = "working... Ctrl+C cancels this request"
 
@@ -65,6 +68,7 @@ class ChatInput(TextArea):
     new line and Ctrl+S sends."""
 
     NEWLINE_KEYS = ("enter", "shift+enter", "ctrl+j", "alt+enter")
+    PLACEHOLDER = "Ask Champion..."  # textual 1.0 TextArea has no placeholder: drawn in render_line
 
     class Submitted(Message):
         def __init__(self, text: str) -> None:
@@ -75,6 +79,18 @@ class ChatInput(TextArea):
         super().__init__(soft_wrap=True, show_line_numbers=False, tab_behavior="focus", **kwargs)
         self.sent: list[str] = []  # earlier inputs (TextArea.history is the undo history)
         self._index: int | None = None
+
+    def render_line(self, y: int) -> Strip:
+        if self.text or y != 0 or self.disabled:
+            return super().render_line(y)
+        width = max(1, self.content_region.width)
+        hint = Style(color="#5f6b7a", italic=True)
+        text = self.PLACEHOLDER[:width]
+        if self.has_focus:  # keep a visible cursor on the first cell
+            segments = [Segment(text[0], hint + Style(reverse=True)), Segment(text[1:], hint)]
+        else:
+            segments = [Segment(text, hint)]
+        return Strip(segments).adjust_cell_length(width)
 
     def _browsing(self) -> bool:
         if not self.text:
@@ -133,7 +149,9 @@ class AnswerMessage(Markdown):
 class NoteLine(Static):
     def __init__(self, text: str, kind: str = "note") -> None:
         style = {"error": "bold red", "stopped": "yellow"}.get(kind, "grey62")
-        super().__init__(Text(text, style=style), classes=f"turn-note {kind}")
+        # not the bare class "note": that is the tab-note style (padding 1 2) and gave each
+        # tokens line a blank row above and below
+        super().__init__(Text(text, style=style), classes=f"turn-note turn-{kind}")
         self.message = text
         self.kind = kind
 

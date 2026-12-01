@@ -45,6 +45,95 @@ class Panel(Static):
         self.update(text)
 
 
+# Title banner: "mChampion" in a 3-row half-block font (6 pixel rows), m cyan, Champion white, bold.
+# Terminals cannot scale fonts, so a compact block-letter title is drawn instead (user request).
+TITLE_FONT = {
+    "m": (".....", ".....", "####.", "#.#.#", "#.#.#", "#.#.#"),
+    "C": (".###", "#...", "#...", "#...", "#...", ".###"),
+    "h": ("#...", "#...", "###.", "#..#", "#..#", "#..#"),
+    "a": ("....", "....", ".###", "#..#", "#..#", ".###"),
+    "p": ("....", "....", "###.", "#..#", "###.", "#..."),
+    "i": ("#", ".", "#", "#", "#", "#"),
+    "o": ("....", "....", ".##.", "#..#", "#..#", ".##."),
+    "n": ("....", "....", "###.", "#..#", "#..#", "#..#"),
+}
+TITLE_M_COLOR = "#12b8f5"  # the user's cyan (same as the question colour)
+TITLE_REST_COLOR = "#ffffff"
+STATUS_COLORS = {"error": "bold #ff4040", "waiting for approval": "bold #ffb000"}
+STATUS_COLOR = "#7fd8f5"
+
+
+def title_art(word: str) -> list[str]:
+    """Three text rows of ``word`` drawn with half blocks; one blank column between letters."""
+    rows = ["", "", ""]
+    for index, char in enumerate(word):
+        glyph = TITLE_FONT[char]
+        for row in range(3):
+            top, bottom = glyph[2 * row], glyph[2 * row + 1]
+            rows[row] += "".join("█" if t == "#" and b == "#" else "▀" if t == "#" else "▄" if b == "#" else " "
+                                 for t, b in zip(top, bottom))
+            if index < len(word) - 1:
+                rows[row] += " "
+    return rows
+
+
+class TitleBanner(Panel):
+    """The header title: block-letter "mChampion" (3 rows) with the state after it on the middle
+    row, or one bold line when the header is too narrow. ``plain`` stays "mChampion · <state>".
+    The width is read at every render, so resizing the terminal switches between the two forms."""
+
+    DEFAULT_CSS = "TitleBanner { height: auto; }"
+    WORD = "mChampion"
+
+    def __init__(self, text: str = WORD, **kwargs) -> None:
+        super().__init__(text, **kwargs)
+        self._art = title_art(self.WORD)
+        self.art_width = len(self._art[0])
+        self.status = ""
+
+    def set_text(self, text: Text | str) -> None:
+        plain = text.plain if isinstance(text, Text) else str(text)
+        if plain == self.plain:
+            return
+        self.plain = plain
+        self.status = plain.split(" · ", 1)[1] if " · " in plain else ""
+        self.updates += 1
+        self.refresh(layout=True)
+
+    def _status_text(self) -> Text:
+        if not self.status:
+            return Text()
+        return Text(f"  · {self.status}", style=STATUS_COLORS.get(self.status, STATUS_COLOR))
+
+    def uses_art(self, width: int | None = None) -> bool:
+        width = self.size.width if width is None else width
+        return width >= self.art_width + len(self._status_text().plain) or (width == 0)
+
+    def lines(self, width: int | None = None) -> list[Text]:
+        if not self.uses_art(width):
+            line = Text()
+            line.append("m", style=f"bold {TITLE_M_COLOR}")
+            line.append(self.WORD[1:], style=f"bold {TITLE_REST_COLOR}")
+            line.append_text(self._status_text())
+            return [line]
+        lines = []
+        cut = len(title_art("m")[0])  # the art columns that belong to "m"
+        for row, art in enumerate(self._art):
+            line = Text()
+            line.append(art[:cut], style=f"bold {TITLE_M_COLOR}")
+            line.append(art[cut:], style=f"bold {TITLE_REST_COLOR}")
+            if row == 1:
+                line.append_text(self._status_text())
+            lines.append(line)
+        return lines
+
+    def on_resize(self) -> None:
+        self.refresh(layout=True)  # 3 rows <-> 1 row when the width crosses the art width
+
+    def render(self) -> Text:
+        return Text("\n").join(self.lines())
+
+
 def heading(title: str) -> Text:
     return Text(title, style=ACCENT)
 
