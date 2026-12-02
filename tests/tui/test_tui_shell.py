@@ -17,8 +17,10 @@ from champion.tui import resources  # noqa: E402
 from champion.tui.__main__ import build_parser  # noqa: E402
 from champion.tui.app import MIN_HEIGHT, MIN_WIDTH, TABS, ChampionApp  # noqa: E402
 from champion.tui.logo import LOGO_CELLS, LOGO_GIF, LOGO_PNG, LogoState, image_lines, text_lines  # noqa: E402
-from champion.tui.state import build_state, files_affected, path_counts  # noqa: E402
-from champion.tui.widgets import AgentUsage, ContextSummary, Panel  # noqa: E402
+from champion.core.hooks import ToolEvent  # noqa: E402
+from champion.tui.state import (AgentRow, agent_rows, apply_event, approval_done, build_state,  # noqa: E402
+                                files_affected, finish_turn, mark_waiting, path_counts, start_turn)
+from champion.tui.widgets import AgentUsage, ContextSummary, Panel, ResourceUsage  # noqa: E402
 
 FIXED = datetime(2026, 11, 21, 22, 40, 12)
 
@@ -149,6 +151,121 @@ def test_tui_context_panel_follows_core_changes(tmp_path):
         runtime.audit.record_change(tool="file_edit", action="modified", path=str(tmp_path / "x.k"))
         app.refresh_state()
         assert "Files affected     1" in text_of(app, "#context")
+
+    run_app(app, (140, 40), check)
+
+
+# ------------------------------------------------------------ T9.5 right panel
+def event(phase, agent, tool, preview=""):
+    return ToolEvent(phase=phase, agent=agent, tool=tool, arguments="{}", result_preview=preview,
+                     result_chars=len(preview), seconds=0.1)
+
+
+def states(rows):
+    return {row.name: (row.state, row.activity) for row in rows}
+
+
+def test_tui_agent_states_follow_tool_events(tmp_path):
+    rows = agent_rows(make_runtime(tmp_path)) + [AgentRow("Linux/Shell", "shell_agent", 2)]
+    start_turn(rows)
+    assert states(rows)["Champion"] == ("thinking", "thinking") and states(rows)["Linux"] == ("idle", "")
+    apply_event(rows, event("start", "Champion", "linux_coder_agent"))
+    assert states(rows)["Champion"] == ("running", "running linux_coder_agent")
+    assert states(rows)["Linux"] == ("running", "running") and states(rows)["Coder"] == ("idle", "")
+    apply_event(rows, event("start", "Linux", "run_command"))
+    assert states(rows)["Linux"] == ("running", "running run_command")
+    mark_waiting(rows, "Linux")
+    assert states(rows)["Linux"] == ("waiting", "waiting for approval")
+    approval_done(rows, "Linux")
+    assert states(rows)["Linux"][0] == "running"
+    apply_event(rows, event("end", "Linux", "run_command", "ok"))
+    apply_event(rows, event("start", "Linux", "shell_agent"))  # a group member: (parent, tool)
+    assert states(rows)["Linux/Shell"] == ("running", "running")
+    apply_event(rows, event("end", "Linux", "shell_agent", "ERROR: no such file"))
+    assert states(rows)["Linux/Shell"] == ("error", "error") and states(rows)["Linux"][0] == "running"
+    apply_event(rows, event("end", "Champion", "linux_coder_agent", "done"))
+    assert states(rows)["Linux"] == ("completed", "completed") and states(rows)["Champion"][0] == "thinking"
+    finish_turn(rows, "ok")
+    assert states(rows)["Champion"] == ("completed", "completed") and states(rows)["Coder"] == ("idle", "")
+    assert states(rows)["Linux/Shell"][0] == "error"  # an ended row keeps its end
+    start_turn(rows)
+    apply_event(rows, event("start", "Champion", "coder_agent"))
+    finish_turn(rows, "stopped")  # Ctrl+C: what was running goes back to idle
+    assert states(rows)["Coder"] == ("idle", "") and states(rows)["Champion"] == ("idle", "")
+    start_turn(rows)
+    apply_event(rows, event("start", "Champion", "coder_agent"))
+    finish_turn(rows, "error")
+    assert states(rows)["Coder"][0] == "error" and states(rows)["Champion"][0] == "error"
+
+
+def test_tui_agent_panel_shows_live_states(tmp_path):
+    runtime = make_runtime(tmp_path)
+    app = ChampionApp(runtime, clock=lambda: FIXED, logo_path=None)
+
+    async def check(app, pilot):
+        assert "Linux\n  idle" in text_of(app, "#agents")
+        start_turn(app.ui_state.agents)
+        app.tool_event(event("start", "Champion", "linux_coder_agent"))
+        await pilot.pause()
+        text = text_of(app, "#agents")
+        assert "Champion\n  running linux_coder_agent" in text and "Linux\n  running" in text
+        assert "Coder\n  idle" in text
+        app.tool_event(event("end", "Champion", "linux_coder_agent", "done"))
+        await pilot.pause()
+        assert "Linux\n  completed" in text_of(app, "#agents")
+        mark_waiting(app.ui_state.agents, "Champion")
+        app.refresh_state()
+        assert "Champion\n  waiting for approval" in text_of(app, "#agents")
+        marks = {span.style for span in app.query_one("#agents", Panel).text.spans}
+        assert "yellow" in {str(style) for style in marks}  # waiting is yellow
+
+    run_app(app, (140, 40), check)
+
+
+def test_tui_context_panel_counts_files_and_paths(tmp_path):
+    runtime = make_runtime(tmp_path)
+    app = ChampionApp(runtime, clock=lambda: FIXED, logo_path=None)
+
+    async def check(app, pilot):
+        context = runtime.context
+        read0, edit0 = path_counts(context.level)
+        path = str(tmp_path / "model.k")
+        runtime.audit.record_change(tool="file_edit", action="modified", path=path)
+        runtime.audit.record_change(tool="file_edit", action="modified", path=path)
+        app.refresh_state()
+        text = text_of(app, "#context")
+        assert "Files affected     1" in text  # two edits of one file
+        assert f"Read paths      {read0:>4}" in text and f"Edit paths      {edit0:>4}" in text
+        models = tmp_path / "models"
+        models.mkdir()
+        context.set_access(context.level.with_folder(models.resolve(), "edit"), "test")
+        app.refresh_state()
+        text = text_of(app, "#context")
+        assert f"Read paths      {read0 + 1:>4}" in text and f"Edit paths      {edit0 + 1:>4}" in text
+
+    run_app(app, (140, 40), check)
+
+
+def test_tui_resource_colours_follow_thresholds(tmp_path):
+    runtime = make_runtime(tmp_path)
+    app = ChampionApp(runtime, clock=lambda: FIXED, logo_path=None)
+    meminfo = tmp_path / "meminfo"
+
+    def ram_style(app, used_percent):
+        total = 1000000
+        meminfo.write_text(f"MemTotal: {total} kB\nMemAvailable: {total - used_percent * total // 100} kB\n")
+        widget = app.query_one(ResourceUsage)
+        widget._meminfo = meminfo
+        widget.refresh_usage()
+        span = widget.text.spans[0]
+        assert widget.text.plain[span.start:span.end].startswith("RAM")
+        return str(span.style)
+
+    async def check(app, pilot):
+        assert ram_style(app, 50) == "green"
+        assert ram_style(app, 90) == "yellow"  # above 85%
+        assert ram_style(app, 97) == "red"  # above 95%
+        assert "Champion working folder" in text_of(app, "#resources")  # no Working path yet
 
     run_app(app, (140, 40), check)
 

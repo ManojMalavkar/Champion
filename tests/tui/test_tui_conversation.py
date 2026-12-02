@@ -304,7 +304,8 @@ def test_tui_title_block_letters_champion_white_no_m():
     title = TitleBanner()
     assert title.WORD == "Champion" and title_art("Champion") == [row[6:] for row in title_art("mChampion")]
     rows = title.lines(width=80)
-    assert len(rows) == 3 and title.art_width == 37  # no m (the user's request, 2 Dec 2026)
+    # no m and about 75% of the 3-row size (the user's requests, 2 Dec 2026): 2 rows, 31 columns
+    assert len(rows) == 2 and title.art_width == 31
     for row in rows:
         [span] = row.spans
         assert TITLE_COLOR in str(span.style) and "bold" in str(span.style)
@@ -325,7 +326,7 @@ def test_tui_layout_title_arrow_and_resize(tmp_path):
             await pilot.pause()
             await pilot.pause()
             title, header = app.query_one("#title"), app.query_one("#header")
-            assert title.region.height == 3 and title.uses_art(), size
+            assert title.region.height == 2 and title.uses_art(), size
             base = app.query_one("#base-row").region
             assert base.y + base.height <= header.region.y + 5, size  # title + Working + Base fit the 5 logo rows
             row, arrow, box = (app.query_one("#input-row").region, app.query_one("#send").region,

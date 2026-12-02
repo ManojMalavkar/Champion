@@ -39,7 +39,8 @@ from champion.agents.orchestrator import DECLINED_ANSWER
 from champion.tui.conversation import (BUSY_HINT, HINT, ActionBlock, ApprovalScreen, ChatInput, ConversationView,
                                        HintBar, TeeRuntime, command_word)
 from champion.tui.logo import LOGO_GIF, LOGO_PNG, LogoState, reduced_motion_from_env
-from champion.tui.state import ChampionUIState, build_state
+from champion.tui.state import (ORCHESTRATOR, ChampionUIState, apply_event, approval_done, build_state,
+                                finish_turn, mark_waiting, start_turn)
 from champion.tui.widgets import (AgentSoftware, AgentUsage, ContextSummary, Panel, ResourceUsage, SourceRow,
                                   StatusFooter, TitleBanner)
 
@@ -234,6 +235,7 @@ class ChampionApp(App):
         self.base_query("#input-hint", HintBar).set_text(BUSY_HINT)
         self._actions = view.start_actions()
         self._open_tools = 0
+        start_turn(self.ui_state.agents)  # T9.5: every agent idle, Champion thinking
         self.set_status("thinking")
         self.run_turn(text, time.monotonic())
 
@@ -316,6 +318,7 @@ class ChampionApp(App):
         self._approval = (done, box, screen)
         if self._actions is not None:
             self._actions.note(f"? approval needed ({request.command_class}): {' '.join(request.argv)[:160]}")
+        mark_waiting(self.ui_state.agents, self._approval_agent())
         self.set_status("waiting for approval")
         self.push_screen(screen, callback=self.approval_answered)
 
@@ -323,9 +326,15 @@ class ChampionApp(App):
         if self._actions is not None:
             self._actions.note("approved" if approved else "not approved; nothing was run",
                                "green" if approved else "yellow")
+        approval_done(self.ui_state.agents, self._approval_agent())
         if self.busy:
             self.set_status("working")
         self._release_approval(bool(approved))
+
+    def _approval_agent(self) -> str:
+        """The agent whose tool asked for approval: the caller of the last tool that started."""
+        event = self._last_event
+        return (event.agent or ORCHESTRATOR) if event is not None else ORCHESTRATOR
 
     def _release_approval(self, approved: bool) -> None:
         if self._approval is not None:
@@ -336,6 +345,7 @@ class ChampionApp(App):
     def tool_event(self, event: ToolEvent) -> None:
         self._open_tools = max(0, self._open_tools + (1 if event.phase == "start" else -1))
         self._last_event = event
+        apply_event(self.ui_state.agents, event)  # T9.5: Live Agent Usage
         self.set_status("working" if self._open_tools else "thinking")
 
     def tool_line(self, line: str) -> None:
@@ -365,6 +375,7 @@ class ChampionApp(App):
         self.base_query("#send", Button).disabled = False
         chat_input.focus()
         self.base_query("#input-hint", HintBar).set_text(HINT)
+        finish_turn(self.ui_state.agents, outcome)
         self.set_status("error" if outcome == "error" else "idle")
 
     def action_cancel_turn(self) -> None:

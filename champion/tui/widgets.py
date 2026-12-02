@@ -33,6 +33,7 @@ class Panel(Static):
         super().__init__(text, **kwargs)
         self.updates = 0
         self.plain = text.plain if isinstance(text, Text) else str(text)
+        self.text = text if isinstance(text, Text) else Text(str(text))  # last text with its colours
         self._key: Any = (self.plain, ()) if isinstance(text, str) else None
 
     def set_text(self, text: Text | str) -> None:
@@ -40,35 +41,38 @@ class Panel(Static):
         key = (text.plain, tuple((s.start, s.end, str(s.style)) for s in text.spans))
         if key == self._key:
             return
-        self._key, self.plain = key, text.plain
+        self._key, self.plain, self.text = key, text.plain, text
         self.updates += 1
         self.update(text)
 
 
-# Title banner: "Champion" in a 3-row half-block font (6 pixel rows), white, bold. The "m" was
+# Title banner: "Champion" in a 2-row half-block font (4 pixel rows), white, bold. The "m" was
 # dropped from the header at the user's request (2 Dec 2026): the animated M logo sits beside it.
 # Terminals cannot scale fonts, so a compact block-letter title is drawn instead (user request).
+# Size (user: 75%, 2 Dec 2026): rows are whole cells, so the 3-row font became 2 rows (67% high,
+# 31 instead of 37 columns = 84% wide).
 TITLE_FONT = {
-    "m": (".....", ".....", "####.", "#.#.#", "#.#.#", "#.#.#"),
-    "C": (".###", "#...", "#...", "#...", "#...", ".###"),
-    "h": ("#...", "#...", "###.", "#..#", "#..#", "#..#"),
-    "a": ("....", "....", ".###", "#..#", "#..#", ".###"),
-    "p": ("....", "....", "###.", "#..#", "###.", "#..."),
-    "i": ("#", ".", "#", "#", "#", "#"),
-    "o": ("....", "....", ".##.", "#..#", "#..#", ".##."),
-    "n": ("....", "....", "###.", "#..#", "#..#", "#..#"),
+    "m": (".....", "####.", "#.#.#", "#.#.#"),
+    "C": (".##", "#..", "#..", ".##"),
+    "h": ("#..", "###", "#.#", "#.#"),
+    "a": ("...", ".##", "#.#", ".##"),
+    "p": ("...", "##.", "###", "#.."),
+    "i": ("#", ".", "#", "#"),
+    "o": ("...", ".#.", "#.#", ".#."),
+    "n": ("...", "##.", "#.#", "#.#"),
 }
+TITLE_ROWS = 2
 TITLE_COLOR = "#ffffff"
 STATUS_COLORS = {"error": "bold #ff4040", "waiting for approval": "bold #ffb000"}
 STATUS_COLOR = "#7fd8f5"
 
 
 def title_art(word: str) -> list[str]:
-    """Three text rows of ``word`` drawn with half blocks; one blank column between letters."""
-    rows = ["", "", ""]
+    """TITLE_ROWS text rows of ``word`` drawn with half blocks; one blank column between letters."""
+    rows = [""] * TITLE_ROWS
     for index, char in enumerate(word):
         glyph = TITLE_FONT[char]
-        for row in range(3):
+        for row in range(TITLE_ROWS):
             top, bottom = glyph[2 * row], glyph[2 * row + 1]
             rows[row] += "".join("█" if t == "#" and b == "#" else "▀" if t == "#" else "▄" if b == "#" else " "
                                  for t, b in zip(top, bottom))
@@ -78,7 +82,7 @@ def title_art(word: str) -> list[str]:
 
 
 class TitleBanner(Panel):
-    """The header title: block-letter "Champion" (3 rows) with the state after it on the middle
+    """The header title: block-letter "Champion" (2 rows) with the state after it on the last
     row, or one bold line when the header is too narrow. ``plain`` stays "Champion · <state>".
     The width is read at every render, so resizing the terminal switches between the two forms."""
 
@@ -119,13 +123,13 @@ class TitleBanner(Panel):
         for row, art in enumerate(self._art):
             line = Text()
             line.append(art, style=f"bold {TITLE_COLOR}")
-            if row == 1:
+            if row == TITLE_ROWS - 1:
                 line.append_text(self._status_text())
             lines.append(line)
         return lines
 
     def on_resize(self) -> None:
-        self.refresh(layout=True)  # 3 rows <-> 1 row when the width crosses the art width
+        self.refresh(layout=True)  # 2 rows <-> 1 row when the width crosses the art width
 
     def render(self) -> Text:
         return Text("\n").join(self.lines())

@@ -1704,7 +1704,7 @@ M0 is one step. M1 and M2 can be built at the same time by two threads on `main`
 * T8.6 Integration through M6 (core request).
 * T8.7 SOPs as skills (needs T5; P.8 decision 11, may change).
 
-**T9 TUI (`track/tui`)** - package `champion/tui/`, tests `tests/tui/` (Textual pilot, headless, fake model); details in `docs/tracks/tui.md`. Started with `python -m champion.tui` until the `champion tui` command lands (core request).
+**T9 TUI (`track/tui`)** - package `champion/tui/`, tests `tests/tui/` (Textual pilot, headless, fake model); details in `docs/tracks/tui.md`. Status 2 Dec 2026: the user's TUI plan in `docs/tracks/tui.md` replaced the list below (21 Nov 2026); done there: T9.1-T9.5 (shell, logo animation, conversation, actions and approval, right panel with live agent states); next T9.6. Started with `python -m champion.tui` until the `champion tui` command lands (core request).
 * T9.1 App: chat panel with Markdown answers, input line, status bar (model, access level, tokens) on `ChampionRuntime`.
 * T9.2 Tool-line panel: live tool calls of every agent, indented for sub-agents (`Group/Member`).
 * T9.3 Approval dialog through `ChampionContext.approver`; a "no" ends the turn as in the chat.

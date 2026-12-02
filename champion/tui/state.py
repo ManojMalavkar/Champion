@@ -74,6 +74,74 @@ def files_affected(audit: Any) -> int:
     return len(paths)
 
 
+# ------------------------------------------------------------ live agent states (T9.5)
+# A tool event names the caller (``event.agent``) and the tool. A specialist or group member is a
+# tool of its parent, so its row is found by (parent, tool); the caller's row is found by name.
+FAILED_MARKERS = ("ERROR:", "BLOCKED:")
+
+
+def parent_name(row: AgentRow) -> str:
+    return ORCHESTRATOR if row.depth <= 1 else row.name.rsplit("/", 1)[0]
+
+
+def find_row(agents: list[AgentRow], name: str) -> AgentRow | None:
+    name = name or ORCHESTRATOR
+    return next((row for row in agents if row.name == name), None)
+
+
+def callee_row(agents: list[AgentRow], caller: str, tool: str) -> AgentRow | None:
+    caller = caller or ORCHESTRATOR
+    return next((row for row in agents if row.depth and row.tool == tool and parent_name(row) == caller), None)
+
+
+def _set(row: AgentRow | None, state: str, activity: str = "") -> None:
+    if row is not None:
+        row.state, row.activity = state, activity
+
+
+def start_turn(agents: list[AgentRow]) -> None:
+    """A new request: every agent idle, Champion thinking."""
+    for row in agents:
+        _set(row, "idle")
+    _set(find_row(agents, ORCHESTRATOR), "thinking", "thinking")
+
+
+def apply_event(agents: list[AgentRow], event: Any) -> None:
+    """Start: the caller runs the tool, a called specialist runs. End: the specialist is completed
+    (error when its result starts with ERROR: or BLOCKED:), the caller goes back to thinking."""
+    caller, callee = find_row(agents, event.agent), callee_row(agents, event.agent, event.tool)
+    if event.phase == "start":
+        _set(caller, "running", f"running {event.tool}")
+        _set(callee, "running", "running")
+        return
+    failed = str(getattr(event, "result_preview", "")).startswith(FAILED_MARKERS)
+    _set(callee, "error" if failed else "completed", "error" if failed else "completed")
+    if caller is not None and caller.depth == 0:
+        _set(caller, "thinking", "thinking")
+    elif caller is not None:
+        _set(caller, "running", "running")
+
+
+def mark_waiting(agents: list[AgentRow], agent: str) -> None:
+    """An approval dialog is open for a command of ``agent``."""
+    _set(find_row(agents, agent), "waiting", "waiting for approval")
+
+
+def approval_done(agents: list[AgentRow], agent: str) -> None:
+    row = find_row(agents, agent)
+    if row is not None and row.state == "waiting":
+        _set(row, "running", "running")
+
+
+def finish_turn(agents: list[AgentRow], outcome: str) -> None:
+    """The request ended: Champion completed (or error); a row left running or waiting gets the
+    same end (error, or stopped back to idle on Ctrl+C)."""
+    end = {"error": "error", "stopped": "idle"}.get(outcome, "completed")
+    for row in agents:
+        if row.depth == 0 or row.state in ("thinking", "running", "waiting"):
+            _set(row, end, "" if end == "idle" else end)
+
+
 def build_state(runtime: Any, status: str = "idle", previous: ChampionUIState | None = None) -> ChampionUIState:
     context = runtime.context
     read, edit = path_counts(context.level)
