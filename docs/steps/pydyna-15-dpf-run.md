@@ -176,3 +176,9 @@ server, Ans.Dpf.Grpc.exe pid 1534632, listened on 10.106.20.128:43659. The run f
 
 Tests 43 (real layout: start script, helper listening first, quiet server program; a helper record not
 reused; two leases); mutations F1-F4. Serverless 933 passed, 5 skipped.
+
+Linux 2 Dec on `b7ea7e8`: 43 tests passed. "Run energies.py": approval "started now with
+.../Ans.Dpf.Grpc.sh; starting can take several minutes"; Champion started the server in 157.6 s (more
+than the old 120 s limit; T1.4c's 600 s default needed); recorded 10.106.20.128:34903, pid 1661108
+(the server program), pgid 1661105, `leases` {} after the run; exit 0, PASSED, energies.csv 1002
+lines. Pending on Linux: reuse by a second chat, two chats at once, `dpfctl stop`, the idle stop.
