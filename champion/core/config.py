@@ -123,7 +123,8 @@ DEFAULTS: dict[str, Any] = {
             "python": None,  # host Python for script runs; None = Champion's Python
             "env": ["LD_LIBRARY_PATH"],  # copied from Champion's environment into a run (shared-library Python)
             "runs_folder": "champion_runs",  # inside the working folder
-            "review": False,  # M3b: a reviewer agent checks policy and intent before the prompt
+            "review": True,  # M3b: a reviewer agent checks policy and intent before the prompt (fail closed)
+            "reviews_folder": "~/.champion/reviews",  # M3b: one record per script hash and request
         },
     },
     "edit": {
@@ -636,6 +637,9 @@ def validate(data: dict) -> list[str]:
             errors.append(f"execution.scripts.runs_folder must be a folder name inside the working folder (got {folder!r})")
         if not isinstance(scripts.get("review"), bool):
             errors.append("execution.scripts.review must be true or false")
+        reviews = scripts.get("reviews_folder")
+        if not (isinstance(reviews, str) and (reviews.startswith("/") or reviews.startswith("~/"))):
+            errors.append(f"execution.scripts.reviews_folder must be an absolute or ~/ path (got {reviews!r})")
     fraction = get("edit.approval_max_changed_fraction")
     if isinstance(fraction, bool) or not isinstance(fraction, (int, float)) or not 0 < fraction <= 1:
         errors.append(f"edit.approval_max_changed_fraction must be a number above 0 and at most 1 (got {fraction!r})")

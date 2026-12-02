@@ -149,6 +149,7 @@ def check_agent_model_names(config: Config) -> None:
     from champion.specialists.registry import registered_specialists
 
     known = {item.name for spec in registered_specialists() for item in (spec, *spec.members)}
+    known.add("script_reviewer")  # M3b: the script reviewer may have its own model
     unknown = sorted(set(agent_model_ids(config)) - known)
     if unknown:
         raise RuntimeSetupError(f"agents.{unknown[0]}.model_id: there is no agent {unknown[0]!r} "

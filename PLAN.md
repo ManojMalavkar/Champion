@@ -1895,7 +1895,7 @@ of 4a/4d (`ask`, fingerprint). Tracks get a tool from a factory; `main` gives it
   * Verify: tests with a fake interpreter and real Python: denied call not run and no prompt; approved
     run writes only in its run folder; a write outside is stopped by the guard; a changed file after
     approval not run; declined: nothing run; outputs listed.
-* M3b Reviewer (policy and intent): before the prompt, a reviewer agent (`agents.script_reviewer`
+* M3b Reviewer (policy and intent) - BUILT 2 Dec 2026 (`champion/execution/review.py`, docs/steps/m3b-script-review.md; 9 tests; plain-text JSON verdict parsed by Champion instead of a typed model output, so every gateway works; Linux check pending): before the prompt, a reviewer agent (`agents.script_reviewer`
   model, default the orchestrator's) gets the user's request, the script and the findings and returns a
   typed verdict (`allow` / `deny`, intent matches, reasons). `deny`: not run, reasons returned;
   `allow`: the reasons are shown in the approval. Review records keyed by the script hash and the

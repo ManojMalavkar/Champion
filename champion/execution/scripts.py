@@ -292,7 +292,8 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
     warnings = [f for f in findings if f.level == "warning"]
     summary = f"static check: {len(warnings)} warning(s)" if warnings else "static check: clean"
     if review is not None:
-        summary += f"; reviewer: allow ({'; '.join(review.reasons)[:300]})"
+        summary += (f"; reviewer{' (earlier review of this code and request)' if review.reused else ''}: "
+                    f"allow ({'; '.join(review.reasons)[:300]})")
     argv = (backend.interpreter, "-c", "<Champion guard, then the script>", str(run / file.name))
     ask(context, ApprovalRequest(spec.tool, backend.interpreter, argv, "check", str(run), context.level.name,
                                  (str(file), str(run)),
@@ -382,7 +383,8 @@ def make_script_tool(name: str, backend: Callable[[ChampionContext], ExecutionBa
     return function_tool(tool, name_override=name, is_enabled=requires("edit"))
 
 
-def _default_reviewer(context: ChampionContext):
+def default_reviewer(context: ChampionContext):
+    """M3b: the reviewer when execution.scripts.review is true (tracks pass this to make_script_tool)."""
     if not context.config.get("execution.scripts.review"):
         return None
     from champion.execution.review import model_reviewer  # M3b
@@ -394,4 +396,4 @@ run_python_script = make_script_tool(
     "Run a saved Python script (M3): Champion checks it, the user approves every run, and it runs in a new "
     "run folder in the working folder, where it may write; the result lists the files it wrote. Use it when "
     "the user asks to run a script that is saved in the working folder.",
-    reviewer=lambda context: _default_reviewer(context))
+    reviewer=default_reviewer)

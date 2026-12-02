@@ -100,7 +100,8 @@ execution:
     python: null                 # host Python for script runs; null = Champion's Python
     env: [LD_LIBRARY_PATH]       # copied into a run (a shared-library Python needs it)
     runs_folder: champion_runs   # inside the working folder
-    review: false                # M3b: a reviewer agent checks policy and intent first
+    review: true                 # M3b: a reviewer agent checks policy and intent first (fail closed)
+    reviews_folder: ~/.champion/reviews  # M3b: one record per script hash and request
 
 edit:
   full_backup: false                # true = full copy before editing a large deck
