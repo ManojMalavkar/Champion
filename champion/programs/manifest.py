@@ -42,6 +42,8 @@ from typing import Any
 
 import yaml
 
+from champion.core import yaml_unique  # CR-19
+
 from champion.execution.commands import SYSTEM_BIN
 from champion.policy.access import is_within
 from champion.policy.scope import find_symlink
@@ -191,21 +193,8 @@ def resolve_start(path: str, spec: ProgramSpec, working_directory: Path | None) 
 
 # ------------------------------------------------------------------ manifest
 
-class _UniqueKeyLoader(yaml.SafeLoader):
-    """Safe YAML loader that refuses a key given twice in one mapping."""
-
-
-def _unique_mapping(loader: yaml.SafeLoader, node: yaml.MappingNode, deep: bool = False) -> dict:
-    seen = set()
-    for key_node, _ in node.value:
-        key = loader.construct_object(key_node, deep=deep)
-        if key in seen:
-            raise yaml.constructor.ConstructorError(None, None, f"duplicate key {key!r}", key_node.start_mark)
-        seen.add(key)
-    return yaml.SafeLoader.construct_mapping(loader, node, deep)
-
-
-_UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _unique_mapping)
+# CR-19: the shared loader (champion/core/yaml_unique.py) refuses a key given twice, at any level
+_UniqueKeyLoader = yaml_unique.UniqueKeyLoader
 
 def load_manifest(config: Any, working_directory: Path | None) -> tuple[list[ProgramSpec], list[ProgramState]]:
     """Entries of the user's manifest and the entries/problems that cannot be used."""

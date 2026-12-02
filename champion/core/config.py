@@ -44,6 +44,8 @@ from typing import Any, Callable, Mapping
 
 import yaml
 
+from champion.core import yaml_unique  # CR-19
+
 MiB = 1024 * 1024
 GiB = 1024 * MiB
 
@@ -271,7 +273,11 @@ def example_fragment_problems(folder: Path | None = None) -> list[str]:
         if not file.is_file():
             problems.append(f"{section.name}: example file {file.name} is missing")
             continue
-        raw = yaml.safe_load(file.read_text(encoding="utf-8")) or {}
+        try:
+            raw = yaml_unique.load(file.read_text(encoding="utf-8")) or {}
+        except yaml_unique.DuplicateKeyError as exc:  # CR-19
+            problems.append(f"{section.name}: {file.name}: {exc.short()}")
+            continue
         if raw != {section.name: section.defaults}:
             problems.append(f"{section.name}: {file.name} must contain exactly the section's defaults")
     known = {section.name for section in config_sections()}
@@ -337,7 +343,9 @@ def load_config(path: str | os.PathLike | None = None, *,
     warnings: list[str] = []
     if file is not None:
         try:
-            raw = yaml.safe_load(file.read_text(encoding="utf-8")) or {}
+            raw = yaml_unique.load(file.read_text(encoding="utf-8")) or {}
+        except yaml_unique.DuplicateKeyError as exc:  # CR-19
+            raise ConfigError(f"{file}: {exc.short()}") from None
         except yaml.YAMLError as exc:
             raise ConfigError(f"Invalid YAML in {file}: {exc}") from exc
         if not isinstance(raw, dict):
