@@ -2036,7 +2036,8 @@ Pushed, all serverless suites green (`main` 589 passed; `track/pydyna` 838 passe
 | T1.1.4 / T1.2.6 / T1.3.2 | track `fc72c4e` | 30 Nov: Keyword explains without keyword_fields; Code reads files (no invented SHA); DPF agents write checked .py scripts |
 | T1.4a | track `9cbbb7d` | 1 Dec: run_dpf_script: Champion starts the DPF server (ip/port from its output), re-checks, asks every run, runs with its venv (insecure gRPC from config) |
 | T1.4b | track `8d2f49f` (+ `2464669`) | 1 Dec: DPF server kept after the chat, reused, stopped after idle time (watchdog, lease); status/stop by hand |
-| T1.4c | track (this commit) | 1 Dec: start timeout 600 s, port from the listening socket, the user's own DPF server adopted (never stopped) |
+| T1.4c | track `4155df8` (+ T1.4d `b190962`) | 1 Dec: start timeout 600 s, port from the listening socket, the user's own DPF server adopted (never stopped) |
+| T1.4 Linux | 2 Dec, `b190962` | PASSED: own DPF server adopted, energies.py run, energies.csv 1001 steps. Open T1.4e: un-routed "Run energies.py" (PyDyna claimed a pending approval), summary added units not in the data |
 
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).

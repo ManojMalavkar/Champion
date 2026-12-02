@@ -122,3 +122,14 @@ approval said "started now" although the user's own server was running, and the 
   several minutes".
 * Open: why the 4155df8 chat did not adopt the user's server (own_servers found it from the shell);
   `server.json` after that run will tell.
+
+## Linux live run PASSED (2 Dec 2026, `b190962`)
+
+* `dpfctl status`: the user's own server 10.106.20.128:42203 (pid 1365750) adopted; no server started.
+* "Run energies.py" (second turn): DPF-Core `check_dpf_script` -> `run_dpf_script`; approval named
+  "running at 10.106.20.128:42203 (your own server; Champion never stops it)"; run 201 s; PASSED;
+  `energies.csv` 1002 lines (header + 1001 steps), first row `0.0,295250.125,2.517...,295252.65625`.
+* Open (T1.4e): (1) "Run energies.py" matched no route; the orchestrator rewrote the task; PyDyna
+  answered 0 chars, then claimed "waiting for your approval" without calling DPF-Core (no prompt was
+  shown). (2) Champion's summary added facts not in the CSV ("295 kJ", "over the first second",
+  "kinetic drifts down"; internal energy rose from 2.5 to 1151 in the shown rows).
