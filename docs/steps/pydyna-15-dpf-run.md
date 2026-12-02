@@ -154,3 +154,8 @@ Champion's summary added "295 kJ", "over the first second" and "kinetic drifts d
 Tests 41 (routing table, "Run energies.py." reaches DPF-Core word for word with no other model call,
 non-DPF script refused with no approval, preview, rule texts); mutations E1-E6 caught. Serverless
 931 passed, 5 skipped.
+
+Linux 2 Dec on `1464a77`: "Run energies.py." -> pydyna_agent and pydyna_dpf_core_agent with the exact
+words; approval named "running at 10.106.20.128:42203 (your own server; Champion never stops it)";
+run 42.5 s; exit 0, PASSED; answer relayed unchanged with "energies.csv (1002 lines)" and its first 5
+lines as written, no units. Minor: DPF-Core read energies.py twice before check_dpf_script.

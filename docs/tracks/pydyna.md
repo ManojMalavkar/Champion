@@ -86,7 +86,7 @@ The working agent is the local copy on the Linux machine: `/nobackup/people/t001
   - [x] T1.4a DPF scripts run by Champion (Linux PASSED 2 Dec 2026 on `b190962`: own server adopted, energies.csv 1001 steps) (1 Dec 2026, user asked, before M3): `run_dpf_script` starts the configured DPF server once per chat (ip and port from its output), checks the script again, asks the user every run, runs it with Champion's Python (gRPC mode from config, insecure for the user's server). Pushed; Linux run pending (docs/steps/pydyna-15-dpf-run.md).
   - [ ] T1.4b Keep the DPF server (1 Dec 2026, user asked): detached, reused by later chats (server.json: alive, port answers, same command), watchdog stops it after `dpf_server_idle_minutes` (120) without a run, lease during runs; `python -m champion.specialists.pydyna.dpfctl status|stop`. Linux run pending.
   - [ ] T1.4c (1 Dec 2026, Linux start failed after 120 s): start timeout 600 s; port also from the server's listening socket; the user's own running server of the same install is used and never stopped (`dpf_server_adopt`). Linux run pending.
-  - [ ] T1.4e (2 Dec 2026): "run <name>.py" routes word for word to DPF-Core; non-DPF scripts refused; no invented approvals; written files previewed, no added units. Linux run pending.
+  - [x] T1.4e (2 Dec 2026): "run <name>.py" routes word for word to DPF-Core; non-DPF scripts refused; no invented approvals; written files previewed, no added units. Linux PASSED 2 Dec on `1464a77`.
 - [ ] T1.5 Model questions (needs T6).
 - [ ] T1.6 Skills (needs T5). Code templates moved here from T1.2 (user, 28 Nov 2026): contact, boundary condition, initial velocity, load curve, prescribed motion (offline Deck/keywords API, checked like the T1.2 templates).
 
