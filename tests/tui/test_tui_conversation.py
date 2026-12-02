@@ -299,22 +299,19 @@ def test_tui_slash_commands_not_sent_to_model(tmp_path):
 
 
 # ------------------------------------------------------------ title, send arrow, spacing (1 Dec 2026)
-def test_tui_title_block_letters_champion_white_no_m():
-    from champion.tui.widgets import TITLE_COLOR, TitleBanner, title_art
+def test_tui_title_one_bold_row_champion_no_m():
+    # one bold row, no m (the user's choices, 2 Dec 2026)
+    from champion.tui.widgets import STATUS_COLORS, TITLE_COLOR, TitleBanner
     title = TitleBanner()
-    assert title.WORD == "Champion" and title_art("Champion") == [row[6:] for row in title_art("mChampion")]
-    rows = title.lines(width=80)
-    # no m and about 75% of the 3-row size (the user's requests, 2 Dec 2026): 2 rows, 31 columns
-    assert len(rows) == 2 and title.art_width == 31
-    for row in rows:
-        [span] = row.spans
-        assert TITLE_COLOR in str(span.style) and "bold" in str(span.style)
+    line = title.render()
+    assert line.plain == "Champion"
+    assert TITLE_COLOR in str(line.spans[0].style) and "bold" in str(line.spans[0].style)
     title.set_text("Champion · thinking")
-    rows = title.lines(width=80)
-    assert rows[1].plain.endswith("  · thinking") and title.plain == "Champion · thinking"
-    [line] = title.lines(width=30)  # too narrow for the art: one bold line
-    assert line.plain == "Champion  · thinking"
-    assert TITLE_COLOR in str(line.spans[0].style)
+    line = title.render()
+    assert line.plain == "Champion  · thinking" and title.plain == "Champion · thinking"
+    title.set_text("Champion · error")
+    word, state = title.render().spans
+    assert (word.start, word.end) == (0, len("Champion")) and str(state.style) == STATUS_COLORS["error"]
 
 
 def test_tui_layout_title_arrow_and_resize(tmp_path):
@@ -326,7 +323,7 @@ def test_tui_layout_title_arrow_and_resize(tmp_path):
             await pilot.pause()
             await pilot.pause()
             title, header = app.query_one("#title"), app.query_one("#header")
-            assert title.region.height == 2 and title.uses_art(), size
+            assert title.region.height == 1 and title.region.width >= len("Champion"), size
             base = app.query_one("#base-row").region
             assert base.y + base.height <= header.region.y + 5, size  # title + Working + Base fit the 5 logo rows
             row, arrow, box = (app.query_one("#input-row").region, app.query_one("#send").region,

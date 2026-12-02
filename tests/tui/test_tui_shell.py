@@ -281,7 +281,7 @@ def test_tui_logo_text_fallback_and_error_colour(tmp_path):
     assert all("#ff4040" in str(span.style) for line in logo.lines() for span in line.spans)
 
 
-def test_tui_logo_png_drawn_with_half_blocks(tmp_path):
+def test_tui_logo_png_drawn_with_braille_dots(tmp_path):
     image_module = pytest.importorskip("PIL.Image")
     image = image_module.new("RGB", (60, 60), (255, 255, 255))
     for x in range(10, 50):
@@ -292,7 +292,10 @@ def test_tui_logo_png_drawn_with_half_blocks(tmp_path):
     lines = image_lines(path, 10, 4)
     assert lines is not None and len(lines) == 4
     assert all(len(line.plain) == 10 for line in lines)
-    assert "▀" in "".join(line.plain for line in lines)  # white margin cropped, blue drawn
+    drawn = "".join(line.plain for line in lines)
+    assert "⣿" in drawn  # white margin cropped, the blue block fills whole braille cells (2 x 4 dots)
+    assert all(ch == " " or 0x2800 < ord(ch) <= 0x28FF for ch in drawn)  # braille only, no half blocks
+    assert all("#0b3dff" in str(span.style) for line in lines for span in line.spans)  # the blue kept
     assert LogoState(path).uses_image
 
 
