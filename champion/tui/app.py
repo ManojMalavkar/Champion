@@ -43,7 +43,7 @@ from champion.tui.state import ChampionUIState, build_state
 from champion.tui.widgets import (AgentSoftware, AgentUsage, ContextSummary, Panel, ResourceUsage, SourceRow,
                                   StatusFooter, TitleBanner)
 
-TITLE = "mChampion"
+TITLE = "Champion"  # header title; the "m" was dropped at the user's request (2 Dec 2026)
 TABS = (("conversation", "Conversation"), ("settings", "Settings"), ("paths", "Paths & Access"),
         ("files", "Modified Files"), ("history", "Session History"), ("hpc", "HPC Jobs"))
 MIN_WIDTH, MIN_HEIGHT = 90, 24  # below this: the minimum-size message instead of the layout

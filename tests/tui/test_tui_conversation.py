@@ -74,6 +74,13 @@ def run_app(app, check, size=(140, 40)):
     async def go():
         async with app.run_test(size=size) as pilot:
             await pilot.pause()
+            # wait until the main screen is built: one pause was sometimes too short on a busy machine
+            # (flaky NoMatches for LogoState in 1 of ~20 runs, 2 Dec 2026)
+            for _ in range(100):
+                if app.screen.query(LogoState) and app.screen.query(ChatInput):
+                    break
+                await asyncio.sleep(0.05)
+            await pilot.pause()
             await check(app, pilot)
     asyncio.run(go())
 
@@ -292,21 +299,21 @@ def test_tui_slash_commands_not_sent_to_model(tmp_path):
 
 
 # ------------------------------------------------------------ title, send arrow, spacing (1 Dec 2026)
-def test_tui_title_block_letters_m_cyan_champion_white():
-    from champion.tui.widgets import TITLE_M_COLOR, TITLE_REST_COLOR, TitleBanner
+def test_tui_title_block_letters_champion_white_no_m():
+    from champion.tui.widgets import TITLE_COLOR, TitleBanner, title_art
     title = TitleBanner()
+    assert title.WORD == "Champion" and title_art("Champion") == [row[6:] for row in title_art("mChampion")]
     rows = title.lines(width=80)
-    assert len(rows) == 3 and title.art_width == 43
+    assert len(rows) == 3 and title.art_width == 37  # no m (the user's request, 2 Dec 2026)
     for row in rows:
-        m_span, rest_span = row.spans[0], row.spans[1]
-        assert TITLE_M_COLOR in str(m_span.style) and "bold" in str(m_span.style)
-        assert TITLE_REST_COLOR in str(rest_span.style) and "bold" in str(rest_span.style)
-    title.set_text("mChampion · thinking")
+        [span] = row.spans
+        assert TITLE_COLOR in str(span.style) and "bold" in str(span.style)
+    title.set_text("Champion · thinking")
     rows = title.lines(width=80)
-    assert rows[1].plain.endswith("  · thinking") and title.plain == "mChampion · thinking"
+    assert rows[1].plain.endswith("  · thinking") and title.plain == "Champion · thinking"
     [line] = title.lines(width=30)  # too narrow for the art: one bold line
-    assert line.plain == "mChampion  · thinking"
-    assert TITLE_M_COLOR in str(line.spans[0].style) and TITLE_REST_COLOR in str(line.spans[1].style)
+    assert line.plain == "Champion  · thinking"
+    assert TITLE_COLOR in str(line.spans[0].style)
 
 
 def test_tui_layout_title_arrow_and_resize(tmp_path):

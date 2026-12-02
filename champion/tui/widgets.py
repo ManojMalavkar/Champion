@@ -45,7 +45,8 @@ class Panel(Static):
         self.update(text)
 
 
-# Title banner: "mChampion" in a 3-row half-block font (6 pixel rows), m cyan, Champion white, bold.
+# Title banner: "Champion" in a 3-row half-block font (6 pixel rows), white, bold. The "m" was
+# dropped from the header at the user's request (2 Dec 2026): the animated M logo sits beside it.
 # Terminals cannot scale fonts, so a compact block-letter title is drawn instead (user request).
 TITLE_FONT = {
     "m": (".....", ".....", "####.", "#.#.#", "#.#.#", "#.#.#"),
@@ -57,8 +58,7 @@ TITLE_FONT = {
     "o": ("....", "....", ".##.", "#..#", "#..#", ".##."),
     "n": ("....", "....", "###.", "#..#", "#..#", "#..#"),
 }
-TITLE_M_COLOR = "#12b8f5"  # the user's cyan (same as the question colour)
-TITLE_REST_COLOR = "#ffffff"
+TITLE_COLOR = "#ffffff"
 STATUS_COLORS = {"error": "bold #ff4040", "waiting for approval": "bold #ffb000"}
 STATUS_COLOR = "#7fd8f5"
 
@@ -78,12 +78,12 @@ def title_art(word: str) -> list[str]:
 
 
 class TitleBanner(Panel):
-    """The header title: block-letter "mChampion" (3 rows) with the state after it on the middle
-    row, or one bold line when the header is too narrow. ``plain`` stays "mChampion · <state>".
+    """The header title: block-letter "Champion" (3 rows) with the state after it on the middle
+    row, or one bold line when the header is too narrow. ``plain`` stays "Champion · <state>".
     The width is read at every render, so resizing the terminal switches between the two forms."""
 
     DEFAULT_CSS = "TitleBanner { height: auto; }"
-    WORD = "mChampion"
+    WORD = "Champion"
 
     def __init__(self, text: str = WORD, **kwargs) -> None:
         super().__init__(text, **kwargs)
@@ -112,16 +112,13 @@ class TitleBanner(Panel):
     def lines(self, width: int | None = None) -> list[Text]:
         if not self.uses_art(width):
             line = Text()
-            line.append("m", style=f"bold {TITLE_M_COLOR}")
-            line.append(self.WORD[1:], style=f"bold {TITLE_REST_COLOR}")
+            line.append(self.WORD, style=f"bold {TITLE_COLOR}")
             line.append_text(self._status_text())
             return [line]
         lines = []
-        cut = len(title_art("m")[0])  # the art columns that belong to "m"
         for row, art in enumerate(self._art):
             line = Text()
-            line.append(art[:cut], style=f"bold {TITLE_M_COLOR}")
-            line.append(art[cut:], style=f"bold {TITLE_REST_COLOR}")
+            line.append(art, style=f"bold {TITLE_COLOR}")
             if row == 1:
                 line.append_text(self._status_text())
             lines.append(line)
