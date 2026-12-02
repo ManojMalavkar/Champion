@@ -5,6 +5,7 @@ No test reaches the real gateway: the token server, boto3's HTTP layer and Conve
 
 import asyncio
 import json
+import os
 import shutil
 import subprocess
 
@@ -331,9 +332,14 @@ def test_bearer_auth_adds_token():
 def real_cert(tmp_path):
     if shutil.which("openssl") is None:
         pytest.skip("openssl not found")
-    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=champion-test",
-                    "-days", "1", "-keyout", str(tmp_path / "key.pem"), "-out", str(tmp_path / "cert.pem")],
-                   check=True, capture_output=True)
+    # The system openssl with the system libraries: an inherited LD_LIBRARY_PATH (ANSA/Ansys lib64 on Linux)
+    # can load another libssl, and openssl then stops with "undefined symbol" (exit 127).
+    env = {k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "LD_PRELOAD")}
+    made = subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=champion-test",
+                           "-days", "1", "-keyout", str(tmp_path / "key.pem"), "-out", str(tmp_path / "cert.pem")],
+                          capture_output=True, text=True, env=env)
+    if made.returncode != 0:
+        pytest.skip(f"openssl could not make a test certificate (exit {made.returncode}): {made.stderr.strip()[:300]}")
     return tmp_path
 
 
