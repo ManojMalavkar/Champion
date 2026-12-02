@@ -24,7 +24,10 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Markdown, Static, TextArea
 
 from champion.core.hooks import ToolEvent
+from champion.tui.commands import REGISTRY, SlashCommand, suggestions
+from champion.tui.logo import LOGO_GIF, LOGO_PNG, LogoState
 from champion.tui.state import ORCHESTRATOR
+from champion.tui.widgets import SourceRow, TitleBanner
 
 USER_COLOR = "#12b8f5"
 COMMANDS = ("/help", "/level", "/access", "/audit", "/changes", "/undo", "/new", "/usage")
@@ -85,6 +88,8 @@ class ChatInput(TextArea):
         super().__init__(soft_wrap=True, show_line_numbers=False, tab_behavior="focus", **kwargs)
         self.sent: list[str] = []  # earlier inputs (TextArea.history is the undo history)
         self._index: int | None = None
+        # the app's slash-suggestion keys (Up/Down/Tab/Enter/Esc while the box is open); True = used
+        self.suggestion_key: Callable[[str], bool] | None = None
 
     def render_line(self, y: int) -> Strip:
         if self.text or y != 0 or self.disabled:
@@ -127,6 +132,10 @@ class ChatInput(TextArea):
         return True
 
     async def _on_key(self, event: events.Key) -> None:
+        if self.suggestion_key is not None and self.suggestion_key(event.key):
+            event.prevent_default()
+            event.stop()
+            return
         if event.key in self.NEWLINE_KEYS:
             event.prevent_default()
             event.stop()
@@ -138,6 +147,106 @@ class ChatInput(TextArea):
             self._recall(-1 if event.key == "up" else 1)
             return
         await super()._on_key(event)
+
+
+class WelcomeCard(Vertical):
+    """The first conversation item (2 Dec 2026; replaces the fixed header): the animated M, the title,
+    Working and Base as they are when the card is drawn, and the key slash commands. It scrolls away
+    with the conversation and is not updated later; a later change is a new conversation event."""
+
+    def __init__(self, working: Any = None, base: Any = None, *, logo_path: Any = LOGO_PNG,
+                 logo_gif: Any = LOGO_GIF, reduced_motion: bool = False, **kwargs) -> None:
+        super().__init__(classes="welcome", **kwargs)
+        self._working, self._base = working, base
+        self._logo = (logo_path, logo_gif, reduced_motion)
+        self.commands_text = command_list([c for c in REGISTRY if c.in_card])
+
+    def compose(self):
+        path, gif, reduced = self._logo
+        with Horizontal(classes="welcome-top"):
+            yield LogoState(path, gif, reduced_motion=reduced, id="logo")
+            with Vertical(classes="welcome-text"):
+                yield TitleBanner(id="title")
+                yield SourceRow("working", self._working, id="working-row")
+                yield SourceRow("base", self._base, id="base-row")
+        yield Static(self.commands_text, classes="welcome-commands")
+
+
+def command_list(commands: list[SlashCommand], selected: int | None = None) -> Text:
+    """One line per command: name in cyan, description in gray; ``selected`` highlighted."""
+    width = max((len(c.name) for c in commands), default=0) + 2
+    text = Text(no_wrap=True)
+    for index, command in enumerate(commands):
+        if index:
+            text.append("\n")
+        if index == selected:
+            text.append(f"{command.name:<{width}}{command.description}", style="bold #000000 on #12b8f5")
+        else:
+            text.append(f"{command.name:<{width}}", style=USER_COLOR)
+            text.append(command.description, style="#8a93a3")
+    return text
+
+
+class SlashSuggestions(Static):
+    """The command suggestions just above the input while it holds a bare command word ("/", "/j").
+    Not focusable: the input keeps the focus and passes Up/Down/Tab/Enter/Esc here."""
+
+    can_focus = False
+
+    class Picked(Message):
+        def __init__(self, command: SlashCommand) -> None:
+            super().__init__()
+            self.command = command
+
+    def __init__(self, **kwargs) -> None:
+        super().__init__("", **kwargs)
+        self.items: list[SlashCommand] = []
+        self.index = 0
+
+    @property
+    def visible(self) -> bool:
+        return bool(self.display and self.items)
+
+    @property
+    def selected(self) -> SlashCommand | None:
+        return self.items[self.index] if self.items else None
+
+    def show_for(self, text: str) -> None:
+        items = suggestions(text)
+        if [c.name for c in items] != [c.name for c in self.items]:
+            self.index = 0
+        self.items = items
+        self.display = bool(items)
+        self.refresh(layout=True)
+
+    def hide(self) -> None:
+        self.items, self.index = [], 0
+        self.display = False
+
+    def move(self, step: int) -> None:
+        if self.items:
+            self.index = (self.index + step) % len(self.items)
+            self.refresh()
+
+    def render(self) -> Text:
+        return command_list(self.items, self.index)
+
+    def on_click(self, event: events.Click) -> None:
+        offset = event.get_content_offset(self)
+        if offset is not None and 0 <= offset.y < len(self.items):
+            self.index = offset.y
+            self.post_message(self.Picked(self.items[offset.y]))
+
+
+class ContextEvent(Static):
+    """A small conversation event for a context change ("✓ Working model changed" + detail lines)."""
+
+    def __init__(self, title: str, lines: list[str]) -> None:
+        text = Text(f"✓ {title}", style="bold green")
+        for line in lines:
+            text.append(f"\n  {line}", style="grey62")
+        super().__init__(text, classes="context-event")
+        self.title, self.lines, self.text = title, list(lines), text
 
 
 class HintBar(Static):
@@ -194,7 +303,7 @@ class AnswerMessage(Markdown):
 
 class NoteLine(Static):
     def __init__(self, text: str, kind: str = "note") -> None:
-        style = {"error": "bold red", "stopped": "yellow"}.get(kind, "grey62")
+        style = {"error": "bold red", "stopped": "yellow", "unavailable": "#ffb000"}.get(kind, "grey62")
         # not the bare class "note": that is the tab-note style (padding 1 2) and gave each
         # tokens line a blank row above and below
         super().__init__(Text(text, style=style), classes=f"turn-note turn-{kind}")
@@ -340,5 +449,9 @@ class ConversationView(VerticalScroll):
     def start_actions(self) -> ActionBlock:
         return self._add(ActionBlock())
 
+    def add_context_event(self, title: str, lines: list[str]) -> ContextEvent:
+        return self._add(ContextEvent(title, lines))
+
     def messages(self) -> list[Any]:
-        return [w for w in self.children if isinstance(w, (UserMessage, AnswerMessage, NoteLine, ActionBlock))]
+        kinds = (UserMessage, AnswerMessage, NoteLine, ActionBlock, ContextEvent)
+        return [w for w in self.children if isinstance(w, kinds)]

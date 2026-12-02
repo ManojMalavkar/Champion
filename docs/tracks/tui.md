@@ -1,6 +1,6 @@
 # Track T9 - TUI
 
-Branch `track/tui`, package `champion/tui/`, tests `tests/tui/`. Status: on 21 Nov 2026 the user's "mChampion TUI Development Plan" replaced the first T9 plan. It is adopted below and fitted to the existing Champion code (what exists, what is missing, where each missing piece is built). Milestone 1 started 21 Nov 2026: T9.1 built (not committed), 11 TUI tests, full suite 280 passed on serverless; logo files pushed by the user (4004ad8); walkthrough `docs/steps/t9-1-tui-shell.md`. T9.1 pushed as e571749 and opened on Linux by the user (22 Nov 2026). T9.3 built next because the user missed the input line (22 Nov 2026, not committed): 19 TUI tests, suite 288 passed; walkthrough `docs/steps/t9-3-conversation.md`. T9.3 pushed (06b5ddc), Linux fix pushed (b051f5f: one request loop, Alt+Enter). 1 Dec 2026: origin/main (CR-4 to CR-17, 40 commits) merged into track/tui without conflicts (user OK; track/pydyna not merged, its work comes through main); TUI tests now expect the CR-14 no-tool note; full suite 644 passed. Keys (user's choice): Enter new line, Ctrl+S or Send button sends (97b3008). T9.4 built 1 Dec 2026: collapsible action blocks, Yes/No approval dialog; 24 TUI tests, suite 648 passed; walkthrough `docs/steps/t9-4-actions-approval.md` (dialog seen working on Linux). T9.2 built 1 Dec 2026: GIF animation (Thinking half speed, Working own speed), reduced motion; 30 TUI tests, suite 654 passed; walkthrough `docs/steps/t9-2-logo-animation.md`. Look update (user request, 1 Dec 2026, layout unchanged): block-letter title (3 rows, m cyan, Champion white, bold; one bold line when too narrow), compact ➤ send arrow inside the input box with an "Ask Champion..." placeholder, no blank rows inside a turn (the tokens line had the tab-note class `note` with padding 1 2); 34 TUI tests incl. resizing 140/110/90/140, suite 658 passed. 2 Dec 2026: header title is "Champion" (user: remove the m beside the M logo), bold white block letters; TUI test start-up wait fixes a rare flaky NoMatches; 37 TUI x6, suite 661 passed. T9.5 built 2 Dec 2026: Live Agent Usage follows the tool events (idle / thinking / running <tool> / waiting for approval / completed / error; Ctrl+C back to idle), Context and RAM/Disk (from T9.1) now pilot-tested; title made smaller (user: 75%; 2-row font, 31 columns); 41 TUI x3, suite 665 passed. A braille logo and a one-row title were tried and reverted at the user's request (2 Dec 2026): half-block M logo and 2-row block-letter title kept. Next: T9.6.
+Branch `track/tui`, package `champion/tui/`, tests `tests/tui/`. Status: on 21 Nov 2026 the user's "mChampion TUI Development Plan" replaced the first T9 plan. It is adopted below and fitted to the existing Champion code (what exists, what is missing, where each missing piece is built). Milestone 1 started 21 Nov 2026: T9.1 built (not committed), 11 TUI tests, full suite 280 passed on serverless; logo files pushed by the user (4004ad8); walkthrough `docs/steps/t9-1-tui-shell.md`. T9.1 pushed as e571749 and opened on Linux by the user (22 Nov 2026). T9.3 built next because the user missed the input line (22 Nov 2026, not committed): 19 TUI tests, suite 288 passed; walkthrough `docs/steps/t9-3-conversation.md`. T9.3 pushed (06b5ddc), Linux fix pushed (b051f5f: one request loop, Alt+Enter). 1 Dec 2026: origin/main (CR-4 to CR-17, 40 commits) merged into track/tui without conflicts (user OK; track/pydyna not merged, its work comes through main); TUI tests now expect the CR-14 no-tool note; full suite 644 passed. Keys (user's choice): Enter new line, Ctrl+S or Send button sends (97b3008). T9.4 built 1 Dec 2026: collapsible action blocks, Yes/No approval dialog; 24 TUI tests, suite 648 passed; walkthrough `docs/steps/t9-4-actions-approval.md` (dialog seen working on Linux). T9.2 built 1 Dec 2026: GIF animation (Thinking half speed, Working own speed), reduced motion; 30 TUI tests, suite 654 passed; walkthrough `docs/steps/t9-2-logo-animation.md`. Look update (user request, 1 Dec 2026, layout unchanged): block-letter title (3 rows, m cyan, Champion white, bold; one bold line when too narrow), compact ➤ send arrow inside the input box with an "Ask Champion..." placeholder, no blank rows inside a turn (the tokens line had the tab-note class `note` with padding 1 2); 34 TUI tests incl. resizing 140/110/90/140, suite 658 passed. 2 Dec 2026: header title is "Champion" (user: remove the m beside the M logo), bold white block letters; TUI test start-up wait fixes a rare flaky NoMatches; 37 TUI x6, suite 661 passed. T9.5 built 2 Dec 2026: Live Agent Usage follows the tool events (idle / thinking / running <tool> / waiting for approval / completed / error; Ctrl+C back to idle), Context and RAM/Disk (from T9.1) now pilot-tested; title made smaller (user: 75%; 2-row font, 31 columns); 41 TUI x3, suite 665 passed. A braille logo and a one-row title were tried and reverted at the user's request (2 Dec 2026): half-block M logo and 2-row block-letter title kept. Then (user request, 2 Dec 2026) T9.W: fixed header removed, welcome card + slash command registry + suggestions, two layouts; 46 TUI tests. Next: T9.6 (or CR-T9-4 on `main` so /model and /base_model can work).
 
 ## Goal (user's plan, sections 1-2)
 A safe, observable, engineering-focused Textual TUI: one workspace for conversation, settings, path access, file-change audit, past sessions, HPC jobs, agent-owned engineering software and, later, working-vs-base model comparison. The plain chat (`champion chat`) stays.
@@ -18,26 +18,67 @@ Principles:
 10. Small steps: a stable base first, then the specialist features.
 
 ## Layout (user's plan, section 3)
+Updated 2 Dec 2026 (user's "Conversation Welcome Card + Slash Commands" request): no fixed header, no permanent Working or Base row, no left context panel. The tabs are the top row.
+
+Normal layout (medium and large terminals, no difference between them):
 ```text
-+----------------------------------------------------------------------------------------------+
-| [M] mChampion                                                                                |
-| Working | [JobID v] 458721 | /CAE/M250/FFB/run_042      | [x Read] [x Edit]                  |
-| Base    | [Path  v]        | /CAE/M250/reference/v22    | [x Read] [  Edit]                  |
-+----------------------------------------------------------------------------------------------+
-| Conversation | Settings | Paths & Access | Modified Files | Session History | HPC Jobs       |
-+----------------------------------------------------------------------+-----------------------+
-|                                                                      | LIVE AGENT USAGE      |
-|                         ACTIVE TAB                                   | AGENT SOFTWARE        |
-|                                                                      |   RAM / Disk          |
-|                                                                      | CONTEXT               |
-|                                                                      |   Files affected      |
-|                                                                      |   Read / Edit paths   |
-+----------------------------------------------------------------------+-----------------------+
-| LLM: <model> | Total Tokens: 42,810 | Current Time: 22:40:12                                 |
-+----------------------------------------------------------------------------------------------+
++--------------------------------------------------------------+---------------------+
+| Conversation | Settings | Paths & Access | Modified Files |...| LIVE AGENT USAGE    |
++--------------------------------------------------------------+                     |
+| +----------------------------------------------------------+ | AGENT SOFTWARE      |
+| | [M]  Champion                                            | |                     |
+| |      Working | Not selected                              | | RAM / Disk          |
+| |      Base    | Not selected                              | |                     |
+| | /model  /base_model  /jobid                              | | CONTEXT             |
+| +----------------------------------------------------------+ |                     |
+|   ...conversation (the card scrolls away with it)...         |                     |
+| +----------------------------------------------------------+ |                     |
+| | /jobid   Select Working HPC JobID   (while typing "/j")  | |                     |
+| | /jobs    Open HPC Jobs                                   | |                     |
+| +----------------------------------------------------------+ |                     |
+| > /j                                                    ->   |                     |
++--------------------------------------------------------------+---------------------+
+| LLM: <model> | Total Tokens: 42,810 | Current Time: 22:40:12                         |
++------------------------------------------------------------------------------------+
 ```
-* The conversation keeps the largest area. The right panel has a minimum width (setting, about 24-30 columns) and can be hidden or opened as a drawer on narrow terminals.
-* If the terminal is too small, a minimum-size message is shown instead of a broken layout.
+
+```text
+Conversation Welcome/Context Card       (first conversation item, square border, not pinned)
+|
++- animated M (LogoState: idle / thinking / working / error)
++- Champion (2-row block letters; the user dropped the "m" beside the M on 2 Dec 2026)
++- Working context  (as it is when the card is drawn)
++- Base context
++- key slash commands (/model, /base_model, /jobid)
+
+Slash Command Registry                  (champion/tui/commands.py, SlashCommand(name, description, handler))
+|
++- /model        Set Working model or location    (direct: /model <location>)
++- /base_model   Set Base model or location       (direct: /base_model <location>)
++- /jobid        Select Working HPC JobID         (direct: /jobid <JobID>)
++- /paths, /jobs, /changes   open the tabs
+   later as more entries: /compare, /agents, /memory, /logs, /session
+
+Slash Suggestion Widget                 (just above the input; not a modal, not a sidebar)
+|
++- input detection (one line that is a bare command word: "/", "/j")
++- filtering ("/" all, "/m" /model, "/b" /base_model, "/j" /jobid + /jobs)
++- keyboard navigation (Up/Down select, Tab completes, Enter runs, Esc closes; mouse click runs)
++- command execution (the registry handler; shown in the conversation like a sent message)
+```
+* The card is conversation content: it moves up and scrolls out of view. It is not rewritten later; a change made with /model, /base_model or /jobid adds a small event to the conversation (`ContextEvent`: "✓ Working model changed" + JobID and Location lines), an audit trail of context changes.
+* The suggestion box hides when a command is run, when the input no longer is a bare command word, on Esc, and while a request runs.
+* Responsive behaviour, two layouts only: Medium/Large (from 90x24) = Tabs + Conversation + Right Runtime Panel (F6 hides or shows the panel). Small (below 90 columns or 24 rows, for small SSH terminals) = Conversation only: conversation history, slash suggestions, input, hint line and footer; no tab bar, no right panel. Growing past the breakpoint restores tabs and panel. /paths, /jobs, /changes say "not shown in the small layout" there. Below 40x10 a minimum-size message is shown.
+* Architecture rule (user): the welcome card and the slash commands are only alternate views/controls for existing state. The TUI does not hold its own Working/Base state, JobID resolution, path authorization, HPC state or model context. Welcome Card, Slash Commands, Paths & Access and HPC Jobs all work on the same runtime state:
+```text
+Champion Core State (ChampionRuntime / ChampionContext)
+|
++---- Welcome Card
++---- Slash Commands
++---- Paths & Access
++---- HPC Jobs
+```
+* Gap (2 Dec 2026): the core has no Working/Base source yet (CR-T9-4, `ModelContext`) and no JobID -> location lookup (track T2; no branch has it). So /model, /base_model and /jobid are registered and selectable but say what is missing and change nothing; the card shows "Not selected". When CR-T9-4 and T2 land, only the handlers in `commands.py` change: /model and /base_model offer JobID / Location / Recent (Base also None), /jobid lists jobs (JobID, status, path); each change adds a `ContextEvent`.
 * Logo `M` states: Idle (static), Thinking (slow pulse: planning, routing, waiting for the model), Working (fast pulse: an agent or tool runs), Error (red: the request ended with an unresolved failure). There is a reduced-motion setting. If the terminal cannot show it, a styled text `M` is used.
 
 ## Fit with the existing code (read 21 Nov 2026)
@@ -55,7 +96,7 @@ Principles:
 | RAM / Disk | nothing | host RAM; free disk of the filesystem holding the Working path | TUI widget (the TUI reads host data itself; this is not an agent tool, so the `/proc` block for agents does not apply) |
 | Footer tokens | `runtime.total_usage` (requests, input, output, total) | cache-read and cache-write tokens when the provider returns them | CR-T9-3 |
 | Settings | config is read only for agents; no temperature, max output tokens or streaming keys | session overrides (never written to `config.yaml`), new keys | CR-T9-8 on `main` |
-| Slash commands | dispatch written inline in `chat_loop` | reusable `run_command` | CR-T9-1 (later: the plan makes them optional) |
+| Slash commands | dispatch written inline in `chat_loop` | TUI: one registry `champion/tui/commands.py` (2 Dec 2026); chat commands (`/access`, `/undo`, ...) through a reusable `run_command` | CR-T9-1 for the chat commands |
 | `champion tui` | nothing | subcommand | CR-T9-2 on `main` |
 | Working vs Base comparison | nothing | comparison tools | T1 PyDyna (not this track); the TUI only shows both contexts |
 
@@ -94,7 +135,8 @@ Milestone 1 (user's section 17 = phases 1 and 2): T9.1-T9.5. It uses only what e
 - [x] **T9.5 Right panel, real data available today (phase 5 part)** (2 Dec 2026; agent states in `state.py`: `start_turn`, `apply_event`, `mark_waiting`, `approval_done`, `finish_turn`): Live Agent Usage (orchestrator and specialists from `context.specialists` / `sub_agents`, state from the events: idle / running / waiting for approval / completed / error), Context (Files affected = unique paths in this session's changes; Read paths and Edit paths from `context.level`, Edit counted in Read), RAM (host) and Disk (filesystem of the Working path, else the working directory, labelled) with warning above 85% RAM or below 10% free disk and critical above 95% or below 5% (settings). Agent Software shows "no agent-started software" until CR-T9-7. Verify: pilot tests: two edits of one file give Files affected 1; adding an edit folder changes both counts; thresholds change the colour.
 - [ ] **T9.6 Paths & Access tab (phase 3 part)**: `Path | None | Read | Edit` table with rows for the working folder, every folder in `context.level.folders` and "everything else". Rules: None clears Read and Edit; Read clears None; Edit also ticks Read; clearing Read clears Edit; widening asks for confirmation (and `is_wide` folders get the same wide-edit confirmation as `/access`). Changes go through `check_folder` / `with_folder` / `with_rights` / `context.set_access`, so there is one audit row per change. "Keep for next start" = `/access save`. Add and remove path. Colours: gray, green, orange. Verify: unit tests of the checkbox rules; a pilot test sets a folder to None and a fake read tool is then BLOCKED; set to Read, then an edit is BLOCKED.
 - [ ] **T9.7 Modified Files tab (phase 4 part)**: `Time | Agent | Status | File`, newest first, from the audit `changes` rows of this session; rename/move shows `old -> new`; date shown when it is not today; an Undo action through `undo_command`. Filters, diff and opening the folder come later. Verify: a pilot test after fake create, edit and rename shows three rows in order, and the rename shows both paths.
-- [ ] **T9.8 Working/Base selection (phase 3)**: needs CR-T9-4. Location first (folder browser, typed path, recent paths, normalised and checked to exist, no access given); JobID after T2 (search, recent, running, completed, typed JobID, status and resolved path shown before choosing). Base can also be None. After a source is chosen, access is asked with the T9.6 rules, with Read suggested for Base. Header shows source, path and access colours. Verify: pilot test: picking a location gives no access until the user ticks; the agents receive a `ModelContext` with the resolved path.
+- [x] **T9.W Welcome card + slash commands** (user request 2 Dec 2026, built the same day): fixed header removed, tabs on top; welcome card as the first conversation item (animated M, 2-row Champion, Working/Base snapshot, key commands, square border, scrolls away); slash command registry (`commands.py`) and the suggestion box above the input (filter, Up/Down, Tab, Enter, Esc, click); `ContextEvent` for later context changes; two layouts (normal from 90x24, small = conversation only). /model, /base_model, /jobid wait for CR-T9-4 and T2 (they say so, nothing changes). Verify: 46 TUI tests (registry filter and parse; card first, not rewritten, scrolled out; suggestion keys and click; /jobid with argument; small layout at 89x40, 140x23, 60x20 and back).
+- [ ] **T9.8 Working/Base selection (phase 3)**: needs CR-T9-4. Entry points are the /model, /base_model and /jobid handlers in `commands.py` (no header rows any more). Location first (folder browser, typed path, recent paths, normalised and checked to exist, no access given); JobID after T2 (search, recent, running, completed, typed JobID, status and resolved path shown before choosing). Base can also be None. After a source is chosen, access is asked with the T9.6 rules, with Read suggested for Base. Each change adds a `ContextEvent` (source, path, access colours); a card drawn later shows the new context. Verify: pilot test: picking a location gives no access until the user ticks; the agents receive a `ModelContext` with the resolved path.
 - [ ] **T9.9 HPC Jobs tab (phase 6)**: needs the T2 API. Table `Job ID | Model | Loadcase | Status | Runtime`, refresh, search, select as Working or as Base, details. Kill, delete and resubmit are never row shortcuts; they go through policy and confirmation. Verify: a fake job source fills the table; select as Working resolves the path.
 - [ ] **T9.10 Session History tab (phase 7)**: needs CR-T9-6. Closed sessions only, newest first, `Date | Time | Working Path` (source type and JobID kept). Reopening a session comes later. Verify: two closed fake sessions shown in order, the current session not shown.
 - [ ] **T9.11 Agent Software (phase 5 rest)**: needs CR-T9-7. Only registered processes, numbered instances (`ANSA #1 PID 8421`); a dead PID is marked stopped or unknown. Verify: a registered fake process is shown; a process not registered is never shown.
@@ -118,6 +160,7 @@ Milestone 1 (user's section 17 = phases 1 and 2): T9.1-T9.5. It uses only what e
 * The plain chat (`champion chat`) stays; the TUI is an extra front end.
 * No logic is copied from `chat.py`: if a function is missing or not reusable, write a core request instead of a second version.
 * 21 Nov 2026 (user): the "mChampion TUI Development Plan" is the TUI plan; the first milestone is phases 1 and 2; slash commands are optional and come later.
+* 2 Dec 2026 (user): "Conversation Welcome Card + Slash Commands": no fixed header (tabs on top), the welcome card in the conversation, a slash command registry with suggestions above the input, two layouts (normal, small = conversation only), and the architecture rule that the TUI keeps no copy of core state. The card keeps the 2-row "Champion" title without the "m" (user's choice earlier the same day) and the half-block M.
 * Access words in the UI are None / Read / Edit (never "write").
 
 ## Core requests (CR) on `main`

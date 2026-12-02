@@ -1,4 +1,9 @@
-"""Champion TUI shell (T9.1): header, six tabs, right panel and footer.
+"""Champion TUI shell (T9.1): six tabs, right panel and footer.
+
+2 Dec 2026 (user): no fixed header. The tabs are the top row; the animated M, title and Working/Base
+are a welcome card, the first item of the conversation, which scrolls away. Slash commands come from
+one registry (``commands.py``) with suggestions just above the input. Two layouts: normal (tabs,
+conversation, right panel) and small (conversation only, for small SSH terminals).
 
 Layout follows docs/tracks/tui.md. The shell shows what the core already has
 (model, tokens, access counts, changes, agents from the registry) and says
@@ -31,24 +36,26 @@ from textual import events, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Button, TabbedContent, TabPane
+from textual.widgets import Button, TabbedContent, TabPane, Tabs
 
 from champion.chat import answer, describe_error, format_event
 from champion.core.hooks import ToolEvent
 from champion.agents.orchestrator import DECLINED_ANSWER
+from champion.tui.commands import SlashCommand, parse as parse_command
 from champion.tui.conversation import (BUSY_HINT, HINT, ActionBlock, ApprovalScreen, ChatInput, ConversationView,
-                                       HintBar, TeeRuntime, command_word)
+                                       HintBar, SlashSuggestions, TeeRuntime, WelcomeCard, command_word)
 from champion.tui.logo import LOGO_GIF, LOGO_PNG, LogoState, reduced_motion_from_env
 from champion.tui.state import (ORCHESTRATOR, ChampionUIState, apply_event, approval_done, build_state,
                                 finish_turn, mark_waiting, start_turn)
-from champion.tui.widgets import (AgentSoftware, AgentUsage, ContextSummary, Panel, ResourceUsage, SourceRow,
-                                  StatusFooter, TitleBanner)
+from champion.tui.widgets import AgentSoftware, AgentUsage, ContextSummary, Panel, ResourceUsage, StatusFooter
 
-TITLE = "Champion"  # header title; the "m" was dropped at the user's request (2 Dec 2026)
+TITLE = "Champion"  # card title; the "m" was dropped at the user's request (2 Dec 2026)
 TABS = (("conversation", "Conversation"), ("settings", "Settings"), ("paths", "Paths & Access"),
         ("files", "Modified Files"), ("history", "Session History"), ("hpc", "HPC Jobs"))
-MIN_WIDTH, MIN_HEIGHT = 90, 24  # below this: the minimum-size message instead of the layout
-NARROW_WIDTH = 110  # below this the right panel starts hidden (F6 shows it)
+# Two layouts (user, 2 Dec 2026): normal from SMALL_WIDTH x SMALL_HEIGHT up (tabs, conversation, right
+# panel; F6 hides the panel), small below it (conversation only). Below MIN_* only a message.
+SMALL_WIDTH, SMALL_HEIGHT = 90, 24
+MIN_WIDTH, MIN_HEIGHT = 40, 10
 REFRESH_SECONDS = 2.0
 
 
@@ -82,7 +89,8 @@ class ChampionApp(App):
         self._logo_gif = logo_gif
         # T9.2: --reduced-motion, else CHAMPION_TUI_REDUCED_MOTION (Settings tab later, T9.12)
         self.reduced_motion = reduced_motion_from_env() if reduced_motion is None else reduced_motion
-        self._right_choice: bool | None = None  # set by F6; None = follow the terminal width
+        self._right_choice: bool | None = None  # set by F6; None = shown in the normal layout
+        self.small_layout = False
         self.busy = False
         # one loop for all requests (not ``_loop``: Textual's App uses that name for its own loop)
         self._requests_loop: asyncio.AbstractEventLoop | None = None
@@ -104,18 +112,18 @@ class ChampionApp(App):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="main"):
-            with Horizontal(id="header"):
-                yield LogoState(self._logo_path, self._logo_gif, reduced_motion=self.reduced_motion, id="logo")
-                with Vertical(id="header-text"):
-                    yield TitleBanner(TITLE, id="title")
-                    yield SourceRow("working", id="working-row")
-                    yield SourceRow("base", id="base-row")
             with Horizontal(id="body"):
                 with TabbedContent(id="tabs", initial="conversation"):
                     for tab, label in TABS:
                         with TabPane(label, id=tab):
                             if tab == "conversation":
-                                yield ConversationView(id="conversation-log")
+                                with ConversationView(id="conversation-log"):
+                                    # Working/Base read once from the state the core gives (None until
+                                    # CR-T9-4); the TUI keeps no copy of them
+                                    yield WelcomeCard(self.ui_state.working_context, self.ui_state.base_context,
+                                                      logo_path=self._logo_path, logo_gif=self._logo_gif,
+                                                      reduced_motion=self.reduced_motion, id="welcome")
+                                yield SlashSuggestions(id="suggestions")
                                 with Horizontal(id="input-row"):
                                     yield ChatInput(id="chat-input")
                                     send = Button("➤", id="send", tooltip="Send (Ctrl+S)")
@@ -136,7 +144,9 @@ class ChampionApp(App):
         self.refresh_state()
         self.apply_size(self.size.width, self.size.height)
         self.set_interval(REFRESH_SECONDS, self.refresh_state)
-        self.base_query(ChatInput).focus()
+        chat_input = self.base_query(ChatInput)
+        chat_input.suggestion_key = self.suggestion_key
+        chat_input.focus()
         self.runtime.context.approver = self.approve_from_worker  # T9.4: Yes/No dialog
 
     def on_resize(self, event: events.Resize) -> None:
@@ -153,11 +163,7 @@ class ChampionApp(App):
         """Read the core again; widgets whose text did not change are not redrawn."""
         self.ui_state = build_state(self.runtime, status=self.ui_state.runtime_status, previous=self.ui_state)
         state = self.ui_state
-        self.base_query(LogoState).state = state.runtime_status
-        title = TITLE if state.runtime_status == "idle" else f"{TITLE} · {state.runtime_status}"
-        self.base_query("#title", Panel).set_text(title)
-        self.base_query("#working-row", SourceRow).show(state.working_context)
-        self.base_query("#base-row", SourceRow).show(state.base_context)
+        self.base_query(LogoState).state = state.runtime_status  # the M on the welcome card
         self.base_query(AgentUsage).show(state)
         self.base_query(AgentSoftware).show(state)
         self.base_query(ContextSummary).show(state)
@@ -166,20 +172,40 @@ class ChampionApp(App):
 
     # ------------------------------------------------------------ layout
     def apply_size(self, width: int, height: int) -> None:
-        small = width < MIN_WIDTH or height < MIN_HEIGHT
-        self.base_query("#main").display = not small
+        tiny = width < MIN_WIDTH or height < MIN_HEIGHT
+        self.base_query("#main").display = not tiny
         message = self.base_query("#too-small", Panel)
-        message.display = small
-        if small:
+        message.display = tiny
+        if tiny:
             message.set_text(Text(f"Terminal too small: {width}x{height}. "
-                                  f"mChampion needs at least {MIN_WIDTH}x{MIN_HEIGHT}."))
+                                  f"Champion needs at least {MIN_WIDTH}x{MIN_HEIGHT}."))
+        small = width < SMALL_WIDTH or height < SMALL_HEIGHT
+        self.small_layout = small
+        tabs = self.base_query("#tabs", TabbedContent)
+        tabs.query_one(Tabs).display = not small  # small: conversation only, no tab bar
+        if small and tabs.active != "conversation":
+            tabs.active = "conversation"
         right = self.base_query("#right")
-        right.display = self._right_choice if self._right_choice is not None else width >= NARROW_WIDTH
+        right.display = False if small else (self._right_choice if self._right_choice is not None else True)
 
     def action_toggle_right(self) -> None:
+        if self.small_layout:
+            return  # the small layout shows the conversation only
         right = self.base_query("#right")
         self._right_choice = not right.display
         right.display = self._right_choice
+
+    def show_tab(self, tab: str) -> None:
+        """Open a tab (slash commands); the small layout has no tabs, so it says so instead."""
+        if self.small_layout:
+            label = dict(TABS)[tab]
+            self.command_note(f"{label} is not shown in the small layout: make the terminal at least "
+                              f"{SMALL_WIDTH}x{SMALL_HEIGHT}.")
+            return
+        self.base_query("#tabs", TabbedContent).active = tab
+
+    def command_note(self, text: str) -> None:
+        self.base_query(ConversationView).add_note(text, "unavailable")
 
     def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated) -> None:
         """Back on Conversation the input gets the focus; on other tabs the hidden input lets it go."""
@@ -198,6 +224,51 @@ class ChampionApp(App):
     def on_text_area_changed(self, event: ChatInput.Changed) -> None:
         if event.text_area.id == "chat-input":
             self.update_send_arrow()
+            self.update_suggestions()
+
+    # ------------------------------------------------------------ slash suggestions (2 Dec 2026)
+    def update_suggestions(self) -> None:
+        chat_input, box = self.base_query(ChatInput), self.base_query(SlashSuggestions)
+        if chat_input.disabled:
+            box.hide()
+        else:
+            box.show_for(chat_input.text)
+
+    def suggestion_key(self, key: str) -> bool:
+        """Keys of the input while suggestions are shown: Up/Down select, Tab completes, Enter runs,
+        Esc closes. Returns True when the key was used."""
+        box = self.base_query(SlashSuggestions)
+        if not box.visible or box.selected is None:
+            return False
+        if key in ("up", "down"):
+            box.move(-1 if key == "up" else 1)
+        elif key == "tab":
+            chat_input = self.base_query(ChatInput)
+            chat_input.text = box.selected.name
+            chat_input.move_cursor(chat_input.document.end)
+        elif key == "enter":
+            self.run_command(box.selected)
+        elif key == "escape":
+            box.hide()
+        else:
+            return False
+        return True
+
+    def on_slash_suggestions_picked(self, message: SlashSuggestions.Picked) -> None:
+        self.run_command(message.command)
+
+    def run_command(self, command: SlashCommand, argument: str = "") -> None:
+        """Run a command chosen in the suggestions: shown like a sent message, then its handler."""
+        if self.busy:
+            return
+        chat_input = self.base_query(ChatInput)
+        text = f"{command.name} {argument}".strip()
+        chat_input.sent.append(text)
+        chat_input.clear()
+        self.base_query(SlashSuggestions).hide()
+        self.base_query(ConversationView).add_user(text)
+        command.handler(self, argument)
+        chat_input.focus()
 
     def update_send_arrow(self) -> None:
         """The arrow is dim while the input is empty and highlighted when there is text to send."""
@@ -219,20 +290,27 @@ class ChampionApp(App):
             return
         view = self.base_query(ConversationView)
         text = message.text
+        parsed = parse_command(text)
+        if parsed is not None:  # a registered slash command, sent with Ctrl+S (with an argument)
+            command, argument = parsed
+            view.add_user(text)
+            command.handler(self, argument)
+            return
         word = command_word(text)
         if word in ("/exit", "/quit"):
             self.exit()
             return
         view.add_user(text)
         if word is not None:
-            view.add_note(f"{word}: slash commands come later (T9.5). Use the tabs: Paths & Access, "
-                          "Modified Files. Nothing was sent to the model.")
+            view.add_note(f"{word}: not a TUI command yet. Type / to see the commands. "
+                          "Nothing was sent to the model.")
             return
         self.busy = True
         chat_input = self.base_query(ChatInput)
         chat_input.disabled = True
         self.base_query("#send", Button).disabled = True
         self.base_query("#input-hint", HintBar).set_text(BUSY_HINT)
+        self.base_query(SlashSuggestions).hide()
         self._actions = view.start_actions()
         self._open_tools = 0
         start_turn(self.ui_state.agents)  # T9.5: every agent idle, Champion thinking

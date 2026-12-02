@@ -9,13 +9,13 @@ import pytest
 pytest.importorskip("textual")
 
 from fake_model import FakeModel  # noqa: E402
-from textual.widgets import TabbedContent, TabPane  # noqa: E402
+from textual.widgets import TabbedContent, TabPane, Tabs  # noqa: E402
 
 from champion.core.config import load_config  # noqa: E402
 from champion.core.runtime import ChampionRuntime  # noqa: E402
 from champion.tui import resources  # noqa: E402
 from champion.tui.__main__ import build_parser  # noqa: E402
-from champion.tui.app import MIN_HEIGHT, MIN_WIDTH, TABS, ChampionApp  # noqa: E402
+from champion.tui.app import MIN_HEIGHT, MIN_WIDTH, SMALL_HEIGHT, SMALL_WIDTH, TABS, ChampionApp  # noqa: E402
 from champion.tui.logo import LOGO_CELLS, LOGO_GIF, LOGO_PNG, LogoState, image_lines, text_lines  # noqa: E402
 from champion.core.hooks import ToolEvent  # noqa: E402
 from champion.tui.state import (AgentRow, agent_rows, apply_event, approval_done, build_state,  # noqa: E402
@@ -89,8 +89,9 @@ def test_tui_shell_layout_tabs_footer_and_right_panel(tmp_path):
         assert "Files affected" in text_of(app, "#context")
         assert "RAM" in text_of(app, "#resources") and "Champion working folder" in text_of(app, "#resources")
         assert "Not selected  (JobID or Location)" in text_of(app, "#working-row")
-        assert "Not selected  (JobID or Location)" in text_of(app, "#base-row")
+        assert "Not selected  (JobID or Location)" in text_of(app, "#base-row")  # on the welcome card
         assert not app.query_one("#too-small").display
+        assert not app.query("#header") and tabs.region.y == 0  # no fixed header: the tabs are the top row
 
     run_app(app, (140, 40), check)
 
@@ -101,23 +102,49 @@ def test_tui_too_small_terminal_shows_message(tmp_path):
     async def check(app, pilot):
         assert not app.query_one("#main").display
         assert app.query_one("#too-small").display
-        assert f"60x20" in text_of(app, "#too-small") and f"{MIN_WIDTH}x{MIN_HEIGHT}" in text_of(app, "#too-small")
+        assert f"30x8" in text_of(app, "#too-small") and f"{MIN_WIDTH}x{MIN_HEIGHT}" in text_of(app, "#too-small")
 
-    run_app(app, (60, 20), check)
+    run_app(app, (30, 8), check)
 
 
-def test_tui_narrow_terminal_hides_right_panel_f6_toggles(tmp_path):
+def test_tui_normal_layout_shows_right_panel_f6_toggles(tmp_path):
+    # one normal layout for medium and large terminals (user, 2 Dec 2026): the panel is shown at 100 wide
     app = ChampionApp(make_runtime(tmp_path), clock=lambda: FIXED, logo_path=None)
 
     async def check(app, pilot):
         right = app.query_one("#right")
+        assert right.display and not app.small_layout
+        await pilot.press("f6")
         assert not right.display
         await pilot.press("f6")
         assert right.display
-        await pilot.press("f6")
-        assert not right.display
 
     run_app(app, (100, 40), check)
+
+
+def test_tui_small_layout_conversation_only_and_back(tmp_path):
+    app = ChampionApp(make_runtime(tmp_path), clock=lambda: FIXED, logo_path=None)
+
+    async def check(app, pilot):
+        tabs, right = app.query_one(TabbedContent), app.query_one("#right")
+        tabs.active = "files"
+        await pilot.pause()
+        for size in ((SMALL_WIDTH - 1, 40), (140, SMALL_HEIGHT - 1), (60, 20)):
+            await pilot.resize_terminal(*size)
+            await pilot.pause()
+            await pilot.pause()
+            assert app.small_layout and app.query_one("#main").display, size
+            assert not tabs.query_one(Tabs).display and not right.display, size  # no tab bar, no panel
+            assert tabs.active == "conversation" and app.query_one("#chat-input").region.height > 0, size
+            assert app.query_one("#footer").region.height == 1, size
+            await pilot.press("f6")  # nothing to toggle in the small layout
+            assert not right.display, size
+        await pilot.resize_terminal(SMALL_WIDTH, SMALL_HEIGHT)  # grows back: tabs and panel again
+        await pilot.pause()
+        await pilot.pause()
+        assert not app.small_layout and tabs.query_one(Tabs).display and right.display
+
+    run_app(app, (140, 40), check)
 
 
 def test_tui_clock_tick_redraws_only_the_clock(tmp_path):

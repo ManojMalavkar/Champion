@@ -17,8 +17,12 @@ from champion.tui.app import ChampionApp  # noqa: E402
 from champion.agents.orchestrator import DECLINED_ANSWER  # noqa: E402
 from champion.chat import format_event  # noqa: E402
 from champion.core.hooks import ToolEvent  # noqa: E402
+from textual.widgets import TabbedContent, Tabs  # noqa: E402
+
+from champion.tui import commands  # noqa: E402
 from champion.tui.conversation import (ARM_SECONDS, HINT, ActionBlock, AnswerMessage, ApprovalScreen,  # noqa: E402
-                                       ChatInput, ConversationView, HintBar, NoteLine, UserMessage, command_word)
+                                       ChatInput, ContextEvent, ConversationView, HintBar, NoteLine,
+                                       SlashSuggestions, UserMessage, WelcomeCard, command_word)
 from champion.tui.logo import (LOGO_CELLS, LOGO_GIF, LOGO_PNG, LogoState, gif_frames,  # noqa: E402
                                image_lines, reduced_motion_from_env)
 from champion.tui.widgets import Panel  # noqa: E402
@@ -191,7 +195,7 @@ def test_tui_error_keeps_app_usable_and_logo_red(tmp_path):
         errors = [n for n in items(app, NoteLine) if n.kind == "error"]
         assert errors and errors[0].message.startswith("Error: AssertionError")
         assert app.query_one(LogoState).state == "error"
-        assert "error" in app.query_one("#title", Panel).plain
+        assert app.ui_state.runtime_status == "error"
         model.outputs.append(text("ok now"))
         await send(app, pilot, "again")
         await wait_turn(app, pilot)
@@ -290,12 +294,129 @@ def test_tui_slash_commands_not_sent_to_model(tmp_path):
     async def check(app, pilot):
         await send(app, pilot, "/access")
         assert model.calls == [] and not app.busy
-        assert any("slash commands come later" in n.message for n in items(app, NoteLine))
+        assert any("not a TUI command yet" in n.message for n in items(app, NoteLine))
 
     run_app(app, check)
     assert command_word("/access") == "/access"
     assert command_word("/CAE/M250/model what is in it?") is None  # a path is a question
     assert command_word("/access\nmore") is None
+
+
+# ------------------------------------------------------------ welcome card + slash commands (2 Dec 2026)
+def names(found) -> list[str]:
+    return [command.name for command in found]
+
+
+def test_tui_slash_registry_filters_and_parses():
+    assert names(commands.suggestions("/")) == ["/model", "/base_model", "/jobid", "/paths", "/jobs", "/changes"]
+    assert names(commands.suggestions("/m")) == ["/model"]
+    assert names(commands.suggestions("/b")) == ["/base_model"]
+    assert names(commands.suggestions("/j")) == ["/jobid", "/jobs"]
+    assert names(commands.suggestions("/J")) == ["/jobid", "/jobs"]
+    assert commands.suggestions("/model x") == [] and commands.suggestions("hi /") == []
+    assert commands.suggestions("/x") == [] and commands.suggestions("") == []
+    command, argument = commands.parse("/model /CAE/M250/FFB/current")
+    assert command.name == "/model" and argument == "/CAE/M250/FFB/current"
+    assert commands.parse("/jobid 458721")[1] == "458721" and commands.parse("/jobid")[1] == ""
+    assert commands.parse("/CAE/M250 what is in it?") is None  # a path is a question
+    assert commands.parse("/model\nmore") is None
+    assert [c.name for c in commands.REGISTRY if c.in_card] == ["/model", "/base_model", "/jobid"]
+
+
+def test_tui_welcome_card_first_item_snapshot_scrolls_away(tmp_path):
+    app = make_app(tmp_path, FakeModel([]))
+
+    async def check(app, pilot):
+        view = app.query_one(ConversationView)
+        card = view.children[0]
+        assert isinstance(card, WelcomeCard) and card.query_one(LogoState) is app.query_one(LogoState)
+        rows = card.commands_text.plain.splitlines()
+        assert [row.split()[0] for row in rows] == ["/model", "/base_model", "/jobid"]
+        assert "Not selected" in app.query_one("#working-row", Panel).plain
+        assert card.styles.border_top[0] == "solid"  # square corners
+        # a later state change does not rewrite the old card (a change is a new conversation event)
+        app.ui_state.working_context = object()
+        app.refresh_state()
+        await pilot.pause()
+        assert "Not selected" in app.query_one("#working-row", Panel).plain
+        for number in range(40):
+            view.add_note(f"note {number}")
+        await pilot.pause()
+        await pilot.pause()
+        assert view.scroll_offset.y >= card.outer_size.height  # not pinned: scrolled out of view
+        event = view.add_context_event("Working model changed", ["JobID 458721", "Location /CAE/M250/run_042"])
+        assert isinstance(event, ContextEvent) and event in view.messages()
+        assert event.text.plain.startswith("✓ Working model changed\n  JobID 458721")
+
+    run_app(app, check)
+
+
+def test_tui_slash_suggestions_filter_keys_and_run(tmp_path):
+    model = FakeModel([])
+    app = make_app(tmp_path, model)
+
+    async def check(app, pilot):
+        box, chat = app.query_one(SlashSuggestions), app.query_one(ChatInput)
+        assert not box.display
+        await pilot.press("/")
+        assert box.display and len(box.items) == 6
+        row, panel = box.region, app.query_one("#input-row").region
+        assert row.y + row.height == panel.y  # just above the input
+        await pilot.press("j")
+        assert names(box.items) == ["/jobid", "/jobs"] and box.selected.name == "/jobid"
+        await pilot.press("down")
+        assert box.selected.name == "/jobs"
+        await pilot.press("up")
+        assert box.selected.name == "/jobid" and chat.text == "/j"  # Up/Down do not recall history here
+        await pilot.press("tab")
+        assert chat.text == "/jobid" and names(box.items) == ["/jobid"] and chat.has_focus
+        await pilot.press("escape")
+        assert not box.display and chat.text == "/jobid"
+        await pilot.press("backspace")
+        assert box.display and names(box.items) == ["/jobid"]  # typing again shows them ("/jobi")
+        await pilot.press("space")
+        assert not box.display  # "/jobi " is no longer a bare command word
+        chat.text = ""
+        await pilot.press("/", "m", "enter")  # Enter runs the selected command
+        await pilot.pause()
+        assert not box.display and chat.text == "" and model.calls == [] and not app.busy
+        assert items(app, UserMessage)[-1].message == "/model"
+        note = items(app, NoteLine)[-1]
+        assert note.message.startswith("Set Working: not available yet") and "CR-T9-4" in note.message
+        assert "Nothing was changed" in note.message and "turn-unavailable" in note.classes
+        await pilot.press("/", "backspace")
+        assert not box.display
+
+    run_app(app, check)
+
+
+def test_tui_slash_click_argument_tabs_and_small_layout(tmp_path):
+    model = FakeModel([])
+    app = make_app(tmp_path, model)
+
+    async def check(app, pilot):
+        tabs = app.query_one(TabbedContent)
+        await pilot.press("/")
+        await pilot.click("#suggestions", offset=(3, 1 + 3))  # 4th row (/paths), below the top border
+        await pilot.pause()
+        assert tabs.active == "paths" and items(app, UserMessage)[-1].message == "/paths"
+        tabs.active = "conversation"
+        await pilot.pause()
+        await send(app, pilot, "/jobid 458721")  # with an argument: sent with Ctrl+S
+        note = items(app, NoteLine)[-1].message
+        assert "track T2" in note and '"458721" was not used' in note and model.calls == []
+        await send(app, pilot, "/changes")
+        assert tabs.active == "files"
+        await pilot.resize_terminal(80, 22)  # small layout: conversation only
+        await pilot.pause()
+        await pilot.pause()
+        assert tabs.active == "conversation" and not tabs.query_one(Tabs).display
+        assert not app.query_one("#right").display and app.query_one("#footer").display
+        await send(app, pilot, "/jobs")
+        assert tabs.active == "conversation"
+        assert "not shown in the small layout" in items(app, NoteLine)[-1].message
+
+    run_app(app, check)
 
 
 # ------------------------------------------------------------ title, send arrow, spacing (1 Dec 2026)
@@ -325,10 +446,11 @@ def test_tui_layout_title_arrow_and_resize(tmp_path):
             await pilot.resize_terminal(*size)
             await pilot.pause()
             await pilot.pause()
-            title, header = app.query_one("#title"), app.query_one("#header")
-            assert title.region.height == 2 and title.uses_art(), size
-            base = app.query_one("#base-row").region
-            assert base.y + base.height <= header.region.y + 5, size  # title + Working + Base fit the 5 logo rows
+            assert not app.query("#header") and app.query_one("#tabs").region.y == 0, size  # tabs on top
+            title = app.query_one("#title")
+            assert title.region.height == 2 and title.uses_art(), size  # the 2-row title, on the card
+            base, logo = app.query_one("#base-row").region, app.query_one("#logo").region
+            assert base.y + base.height <= logo.y + 5, size  # title + Working + Base fit the 5 logo rows
             row, arrow, box = (app.query_one("#input-row").region, app.query_one("#send").region,
                                app.query_one(ChatInput).region)
             assert str(app.query_one("#send").label) == "➤" and arrow.width == 3 and arrow.height == 1, size
@@ -350,7 +472,7 @@ def test_tui_shortcuts_one_line_hide_low_priority_first():
     assert [k for k, _, _ in bar.shown_items(12)] == ["Ctrl+S"]  # never less than Send
 
 
-def test_tui_shortcut_line_and_header_at_sizes(tmp_path):
+def test_tui_shortcut_line_and_card_at_sizes(tmp_path):
     app = make_app(tmp_path, FakeModel([]))
 
     async def check(app, pilot):
@@ -366,13 +488,13 @@ def test_tui_shortcut_line_and_header_at_sizes(tmp_path):
             line = bar.render()
             assert bar.region.height == 1 and line.cell_len <= bar.content_region.width, (size, right)
             assert line.plain.startswith("Ctrl+S Send"), (size, line.plain)
-            # header: title rows, then Working, then Base, all inside the 5 logo rows, nothing overlapping
-            header = app.query_one("#header").region
+            # welcome card: title rows, then Working, then Base, inside the 5 logo rows, nothing overlapping
+            card, logo = app.query_one("#welcome").region, app.query_one("#logo").region
             title, working, base = (app.query_one("#title").region, app.query_one("#working-row").region,
                                     app.query_one("#base-row").region)
-            assert title.y == header.y and working.y == title.y + title.height and base.y == working.y + 1, size
-            assert base.y + base.height <= header.y + 5 and title.x == working.x == base.x, size
-            logo = app.query_one("#logo").region
+            assert logo.y == card.y + 1 and logo.x >= card.x + 1, size  # inside the square border
+            assert title.y == logo.y and working.y == title.y + title.height and base.y == working.y + 1, size
+            assert base.y + base.height <= logo.y + 5 and title.x == working.x == base.x, size
             assert title.x >= logo.x + logo.width, size  # branding beside the logo, not over it
 
     run_app(app, check)
@@ -517,7 +639,7 @@ def test_tui_reduced_motion_keeps_still_logo(tmp_path):
         await asyncio.sleep(0.5)
         assert logo.state == "thinking" and not logo.animating and logo.frames_shown == 0
         assert [line.plain for line in logo.lines()] == still
-        assert "thinking" in app.query_one("#title", Panel).plain  # the title still names the state
+        assert app.ui_state.runtime_status == "thinking"  # the state is still followed
         await pilot.press("ctrl+c")
         await wait_turn(app, pilot, timeout=5)
 
@@ -596,7 +718,7 @@ def test_tui_approval_yes_runs_the_command(tmp_path):
         screen = await wait_dialog(app, pilot)
         assert "rm old.k" in screen.request.describe()  # the core's own approval text is shown
         assert screen.focused is screen.query_one("#no")  # focus starts on No
-        assert "waiting for approval" in app.base_query("#title", Panel).plain
+        assert app.ui_state.runtime_status == "waiting for approval"
         app.refresh_state()  # the refresh timer works while the dialog is open
         await answer_dialog(pilot, screen, "y")
         await wait_turn(app, pilot)

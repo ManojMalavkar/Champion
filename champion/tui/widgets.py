@@ -142,15 +142,16 @@ def heading(title: str) -> Text:
 class SourceRow(Panel):
     """Working or Base row in the header. Choosing a JobID or location comes in T9.8 (CR-T9-4)."""
 
-    def __init__(self, role: str, **kwargs) -> None:
+    def __init__(self, role: str, context: Any = None, **kwargs) -> None:
         super().__init__(**kwargs)
         self.role = role
+        self.context = context  # shown once when mounted (welcome card: not updated later)
 
     def on_mount(self) -> None:
-        self.show(None)
+        self.show(self.context)
 
     def show(self, context: Any) -> None:
-        text = Text()
+        text = Text(no_wrap=True, overflow="ellipsis")  # one row; a narrow welcome card cuts it with …
         text.append(f"{self.role.capitalize():<8}", style="bold #ffffff")
         text.append("│ ", style="#3a4656")
         if context is None:
