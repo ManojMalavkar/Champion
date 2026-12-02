@@ -193,6 +193,35 @@ while True:
 """
 _AT_EXIT: list[Path] = []  # state folders of servers to stop when Champion exits (idle 0)
 _CHILDREN: list[subprocess.Popen] = []  # keeps the Popen objects (no "still running" warning)
+REAP_SECONDS = 5.0  # T1.4h: how often the reaper collects start scripts that exited
+_REAPER: list[threading.Thread] = []
+
+
+def reap_children() -> int:
+    """T1.4h (Linux 2 Dec 2026: stopped start scripts stayed <defunct> while the chat ran): collect every
+    start script of ours that has exited (a stop by the watchdog, dpfctl or the user); returns how many."""
+    done = 0
+    for child in list(_CHILDREN):
+        if child.poll() is not None:  # poll() waits for an exited child: no zombie is left
+            _CHILDREN.remove(child)
+            done += 1
+    return done
+
+
+def _reap_forever() -> None:
+    while True:
+        time.sleep(REAP_SECONDS)
+        try:
+            reap_children()
+        except Exception:  # noqa: BLE001 - never stop the reaper
+            pass
+
+
+def _start_reaper() -> None:
+    if not _REAPER or not _REAPER[0].is_alive():
+        thread = threading.Thread(target=_reap_forever, name="champion-dpf-reaper", daemon=True)
+        thread.start()
+        _REAPER[:] = [thread]
 
 
 def server_env(items: list[str]) -> dict[str, str]:
@@ -312,6 +341,7 @@ def _group_alive(pgid: int) -> bool:
 
 def stop_server(folder: Path) -> str:
     """Stop the server recorded in ``folder`` and forget it."""
+    reap_children()  # T1.4h
     state = read_state(folder)
     if state is None:
         return "no DPF server started by Champion is recorded"
@@ -452,6 +482,7 @@ def start_server(command: str, env: Mapping[str, str], timeout: float, folder: P
         process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                    env={**os.environ, **dict(env)}, start_new_session=True, close_fds=True)
     _CHILDREN.append(process)
+    _start_reaper()  # T1.4h
     deadline = time.monotonic() + timeout
     began = time.monotonic()
     while True:
@@ -494,6 +525,7 @@ def start_server(command: str, env: Mapping[str, str], timeout: float, folder: P
 
 def obtain_server(context: ChampionContext, command: str, busy_seconds: float) -> tuple[dict, bool]:
     """The running server (reused: True) or a new one, leased for one run; one decision at a time (file lock)."""
+    reap_children()  # T1.4h
     folder = state_dir(context.config)
     idle = float(context.config.get("pydyna.dpf_server_idle_minutes")) * 60
     with open(folder / LOCK_FILE, "a") as lock:

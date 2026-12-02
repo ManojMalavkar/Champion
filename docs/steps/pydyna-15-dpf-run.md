@@ -182,3 +182,15 @@ Linux 2 Dec on `b7ea7e8`: 43 tests passed. "Run energies.py": approval "started 
 than the old 120 s limit; T1.4c's 600 s default needed); recorded 10.106.20.128:34903, pid 1661108
 (the server program), pgid 1661105, `leases` {} after the run; exit 0, PASSED, energies.csv 1002
 lines. Pending on Linux: reuse by a second chat, two chats at once, `dpfctl stop`, the idle stop.
+
+## T1.4h: no <defunct> start scripts (2 Dec 2026)
+
+Linux 2 Dec 2026: start scripts of servers stopped by the idle watchdog or by `dpfctl stop` (other processes)
+stayed `<defunct>` while the chat that started them ran, because only a stop inside the chat collected them.
+Now `reap_children()` collects every exited start script of ours; a daemon thread (`champion-dpf-reaper`,
+every 5 s, started with the first server) calls it, and so do `obtain_server` and `stop_server`. A running
+server is never touched. Tests `tests/pydyna/test_pydyna_t14h_reap.py` (2): a script killed from outside is
+reaped by the thread; exited scripts are collected and running ones kept. Mutation H1 (no reaping) caught.
+
+Linux check (pending): start a server with a run, stop it with `dpfctl stop` in another terminal, wait 10 s,
+`ps -u $USER -o pid,stat,args | grep -i '[A]ns.Dpf'` shows no `Z` line for it while the chat is still open.
