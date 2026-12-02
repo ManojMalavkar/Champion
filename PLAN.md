@@ -1903,7 +1903,7 @@ of 4a/4d (`ask`, fingerprint). Tracks get a tool from a factory; `main` gives it
   request in `<state>/reviews/<sha>.json` (the same code and request are not reviewed twice).
   A failed reviewer call: not run (fail closed). `execution.scripts.review: true`.
   Verify: fake reviewer allow / deny / failure; record reused; the verdict is in the approval note.
-* M3c Undo of a run: a run folder is one change-list entry (`/changes`); `/undo` removes the run
+* M3c Undo of a run - BUILT 2 Dec 2026 (docs/steps/m3c-run-undo.md; 4 tests; recorded as action `created` with undo kind `run_folder`; Linux pending): a run folder is one change-list entry (`/changes`); `/undo` removes the run
   folder. Program tools (M2) keep their "cannot be undone" note until they use run folders.
 * M3d Other backends (T3, T4): ANSA batch, META batch, PRIMER batch (JavaScript rules) on the same
   interface; built with those tracks.

@@ -176,3 +176,34 @@ def test_tool_policy_and_config_validation(tmp_path):
         section = {"python": None, "env": ["LD_LIBRARY_PATH"], "runs_folder": "champion_runs", "review": False, **bad}
         with pytest.raises(ConfigError):
             make(tmp_path / str(abs(hash(str(bad)))), section)
+
+
+# ------------------------------------------------------------------ M3c: undo of a run
+
+def test_a_run_is_one_change_and_undo_removes_its_folder(setup):
+    from champion.tools.changes import changes_text, undo
+    ctx, work, asked, spec = setup
+    (work / "make_csv.py").write_text(GOOD)
+    out = run_script(ctx, "make_csv.py", spec)
+    [run] = runs(work)
+    assert "Change #1: the run folder; /undo removes it while its files are unchanged" in out
+    assert str(run) in changes_text(ctx)
+    report = undo(ctx)
+    assert f"run folder {run} removed" in report and not run.exists() and (work / "make_csv.py").exists()
+
+
+@pytest.mark.parametrize("change", ["edit", "add", "remove"])
+def test_undo_refuses_a_run_folder_changed_after_the_run(setup, change):
+    from champion.tools.changes import undo
+    ctx, work, asked, spec = setup
+    (work / "make_csv.py").write_text(GOOD)
+    run_script(ctx, "make_csv.py", spec)
+    [run] = runs(work)
+    if change == "edit":
+        (run / "out.csv").write_text("my own edit\n")
+    elif change == "add":
+        (run / "notes.md").write_text("mine\n")
+    else:
+        (run / "sub" / "note.txt").unlink()
+    report = undo(ctx)
+    assert "NOT undone" in report and "changed after the run" in report and run.exists()

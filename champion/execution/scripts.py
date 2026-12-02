@@ -328,6 +328,7 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
               "review": review.as_dict() if review is not None else None,
               "files": [str(p.relative_to(run)) for p in written]}
     (run / "run.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
+    number = _record_change(context, spec.tool, run, result.exit_code, len(written))  # M3c
     audit.update({"exit_code": result.exit_code, "timed_out": result.timed_out, "files": record["files"][:20]})
     lines = [f"Ran {file.name} (SHA-256 {digest[:16]}...) with {backend.describe()} in {run}",
              f"exit code {result.exit_code}, {result.seconds:.1f} s"]
@@ -348,7 +349,19 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
                  (f" ... and {len(written) - MAX_LISTED} more" if len(written) > MAX_LISTED else ""))
     lines += [shown for shown in (preview(p) for p in written[:MAX_LISTED]) if shown]
     lines.append(f"Run: {'PASSED' if passed else 'FAILED'} (run.log and run.json in the run folder)")
+    if number:
+        lines.append(f"Change #{number}: the run folder; /undo removes it while its files are unchanged")
     return "\n".join(lines)
+
+
+def _record_change(context: ChampionContext, tool: str, run: Path, exit_code: int, count: int) -> int:
+    """M3c: the run folder is one change-list entry; /undo removes it while its files are unchanged."""
+    from champion.tools import changes
+
+    files = {str(p.relative_to(run)): _sha(p.read_bytes()) for p in sorted(run.rglob("*")) if p.is_file()}
+    return changes.record(context, tool=tool, action="created", path=run,
+                          detail=f"run folder, {count} file(s) written by the script, exit code {exit_code}",
+                          undo={"kind": "run_folder", "path": str(run), "files": files})
 
 
 # ------------------------------------------------------------------ tools
