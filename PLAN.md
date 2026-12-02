@@ -1868,7 +1868,7 @@ approval of that exact code, in its own run folder, with its output and files li
 4a executor (`run_steps`: no shell, clean environment, limits, process-group kill) and the approval
 of 4a/4d (`ask`, fingerprint). Tracks get a tool from a factory; `main` gives it to no agent by default.
 
-* M3a Script runs on the host Python (`champion/execution/scripts.py`) - BUILT 2 Dec 2026 (docs/steps/m3a-script-runs.md; 19 tests; Linux check pending):
+* M3a Script runs on the host Python (`champion/execution/scripts.py`) - BUILT 2 Dec 2026 (docs/steps/m3a-script-runs.md; 19 tests; Linux 2 Dec 2026: 19 passed, full main suite 643 passed after the CR-17 openssl fixture fix ff5298e):
   * `ExecutionBackend` (name, file suffixes, interpreter, environment names); `HostPythonBackend`
     (`execution.scripts.python`, empty: Champion's Python; `execution.scripts.env`, default
     `[LD_LIBRARY_PATH]`, the fixed names of the clean environment refused).

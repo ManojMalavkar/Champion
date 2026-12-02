@@ -30,3 +30,7 @@ check refusals (11 cases) with no prompt; allowed code clean; guard stops a writ
 `os.system` and a rename out; a change after approval not run; declined and level 1.1 run nothing;
 extra checks; only configured environment names; policy and config validation. Mutations A1-A6
 caught. Serverless main suite 643 passed.
+
+Linux (2 Dec 2026, venv): `tests/test_m3_scripts.py` 19 passed; full main suite 643 passed
+(after `ff5298e`: the CR-17 test certificate is made by the system openssl without the inherited
+`LD_LIBRARY_PATH`, whose ANSA libssl made openssl exit 127).
