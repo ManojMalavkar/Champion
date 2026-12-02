@@ -249,22 +249,34 @@ def usable(state: dict | None, command: str | None = None) -> bool:
     """The recorded server is alive, answers on its port and (when given) was started with ``command``."""
     if not state or (command is not None and state.get("command") != command):
         return False
-    return _alive(state.get("pid", 0)) and port_open(state.get("ip", ""), state.get("port", 0))
+    return (_alive(state.get("pid", 0)) and is_server(int(state.get("pid", 0)))  # T1.4f: not a helper
+            and port_open(state.get("ip", ""), state.get("port", 0)))
 
 
-def _touch(folder: Path, busy_seconds: float = 0.0) -> None:
+def _touch(folder: Path, busy_seconds: float = 0.0, end: str | None = None) -> str | None:
+    """Record a use; ``busy_seconds`` adds a lease (returned), ``end`` removes one. T1.4f: one lease per
+    run, so a run that ends never clears another run's lease (two chats at once)."""
+    import uuid
+
     state = read_state(folder)
-    if state is not None:
-        state["last_used"] = time.time()
-        state["busy_until"] = time.time() + busy_seconds if busy_seconds else 0
-        _write_state(folder, state)
+    if state is None:
+        return None
+    now = time.time()
+    leases = {key: until for key, until in (state.get("leases") or {}).items() if until > now and key != end}
+    lease = None
+    if busy_seconds:
+        lease = uuid.uuid4().hex
+        leases[lease] = now + busy_seconds
+    state.update(last_used=now, leases=leases, busy_until=max(leases.values(), default=0))
+    _write_state(folder, state)
+    return lease
 
 
-def touch(folder: Path, busy_seconds: float = 0.0) -> None:
+def touch(folder: Path, busy_seconds: float = 0.0, end: str | None = None) -> str | None:
     """Record a use now; ``busy_seconds``: a lease for a run (the watchdog never stops a server in use)."""
     with open(folder / LOCK_FILE, "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        _touch(folder, busy_seconds)
+        return _touch(folder, busy_seconds, end)
 
 
 def _kill_group(pgid: int, pid: int) -> None:
@@ -327,6 +339,7 @@ atexit.register(_stop_at_exit)
 # ---------------------------------------------------------------- T1.4c: listening sockets (/proc, Linux)
 
 SERVER_NAME = re.compile(r"^Ans\.Dpf\.Grpc(\.exe)?$")
+SERVER_FILE = re.compile(r"^Ans\.Dpf\.Grpc(\.exe|\.sh)?$")  # T1.4f: the program or its start script
 
 
 def _listening() -> dict[int, tuple[str, int]]:
@@ -391,7 +404,18 @@ def _processes() -> list[tuple[int, int, int, list[str]]]:
 
 
 def group_sockets(pgid: int) -> list[tuple[int, str, int]]:
-    return sockets_of([pid for pid, _, group, _ in _processes() if group == pgid])
+    """Listening sockets of the DPF server program in the group, never of a helper (T1.4f, Linux 2 Dec
+    2026: a localhost port of another process of the group was taken; "service is currently unavailable")."""
+    return sockets_of([pid for pid, _, group, args in _processes() if group == pgid and _server_program(args)])
+
+
+def is_server(pid: int) -> bool:
+    """The process runs the DPF server program or its start script (T1.4f)."""
+    try:
+        argv = [a.decode(errors="replace") for a in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0") if a]
+    except (OSError, ValueError):
+        return False
+    return any(SERVER_FILE.match(os.path.basename(arg)) for arg in argv[:2])
 
 
 def _server_program(argv: list[str]) -> str | None:
@@ -476,8 +500,8 @@ def obtain_server(context: ChampionContext, command: str, busy_seconds: float) -
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = read_state(folder)
         if usable(state, command if command.strip() else None):
-            _touch(folder, busy_seconds)
-            return read_state(folder) or state, True
+            lease = _touch(folder, busy_seconds)
+            return {**(read_state(folder) or state), "lease": lease}, True
         if not command.strip():
             raise ToolError("not run: pydyna.dpf_server_command is not set in config.yaml (the DPF server start "
                             "script, for example .../aisol/bin/linx64/Ans.Dpf.Grpc.sh); tell the user")
@@ -489,13 +513,13 @@ def obtain_server(context: ChampionContext, command: str, busy_seconds: float) -
                 now = time.time()
                 state = {**own[0], "started": now, "last_used": now, "idle_seconds": 0}
                 _write_state(folder, state)
-                _touch(folder, busy_seconds)
-                return read_state(folder) or state, True
+                lease = _touch(folder, busy_seconds)
+                return {**(read_state(folder) or state), "lease": lease}, True
         env = server_env(context.config.get("pydyna.dpf_server_env") or [])
         state = start_server(command, env, float(context.config.get("pydyna.dpf_start_timeout_seconds")),
                              folder, idle)
-        _touch(folder, busy_seconds)
-        return state, False
+        lease = _touch(folder, busy_seconds)
+        return {**(read_state(folder) or state), "lease": lease}, False
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -651,7 +675,7 @@ async def run_script(ctx: Any, path: str, audit: dict) -> str:
     result = await asyncio.to_thread(run_steps, [[python, "-c", WRAPPER, server["ip"], str(server["port"]), str(file)]],
                                      str(folder), limits, run_env(context, mode), executables=[python])
     after = _snapshot(folder)
-    touch(folder_state)  # the lease ends; the idle time starts after the run
+    touch(folder_state, end=server.get("lease"))  # this run's lease ends; the idle time starts now
     written = sorted(name for name, stamp in after.items() if before.get(name) != stamp)
     audit.update({"exit_code": result.exit_code, "timed_out": result.timed_out})
     lines = [f"run_dpf_script: {file.name} (SHA-256 {digest[:16]}...) on the DPF server {address} "

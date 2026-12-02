@@ -159,3 +159,20 @@ Linux 2 Dec on `1464a77`: "Run energies.py." -> pydyna_agent and pydyna_dpf_core
 words; approval named "running at 10.106.20.128:42203 (your own server; Champion never stops it)";
 run 42.5 s; exit 0, PASSED; answer relayed unchanged with "energies.csv (1002 lines)" and its first 5
 lines as written, no units. Minor: DPF-Core read energies.py twice before check_dpf_script.
+
+## T1.4f: the server's own port, never a helper's; one lease per run (2 Dec 2026)
+
+Linux 2 Dec: Champion started the server (start 15.5 s) and recorded 127.0.0.1:59257, pid 1534737,
+a localhost port of another process in the server's group (likely the licence client); the real
+server, Ans.Dpf.Grpc.exe pid 1534632, listened on 10.106.20.128:43659. The run failed:
+"service is currently unavailable".
+
+* The socket lookup takes only sockets of processes running `Ans.Dpf.Grpc` / `Ans.Dpf.Grpc.exe`.
+* `usable()` also requires the recorded pid to run the DPF server program or its start script, so
+  the bad Linux record is not reused: its group (Champion started it) is stopped and a clean server
+  is started.
+* Leases: one per run (`leases` in server.json, `busy_until` = the latest); a run ending removes only
+  its own, so two chats running at once keep the server leased.
+
+Tests 43 (real layout: start script, helper listening first, quiet server program; a helper record not
+reused; two leases); mutations F1-F4. Serverless 933 passed, 5 skipped.

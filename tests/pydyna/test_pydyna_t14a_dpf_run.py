@@ -190,10 +190,10 @@ def test_a_server_in_use_is_never_stopped_by_the_watchdog(setup):
     make, work, tmp = setup
     run(make(idle=0.02, run_timeout=1))  # 1.2 s idle
     folder = tmp / "state"
-    dpf_run.touch(folder, busy_seconds=4)  # a run holds the lease
+    lease = dpf_run.touch(folder, busy_seconds=4)  # a run holds the lease
     time.sleep(3)
     assert dpf_run.usable(recorded(tmp)), "stopped during the run"
-    dpf_run.touch(folder)  # run over
+    dpf_run.touch(folder, end=lease)  # run over
     assert wait_until(lambda: recorded(tmp) is None, 10)
 
 
@@ -264,14 +264,81 @@ while time.time() < end:
 """
 
 
+HELPER = """#!/usr/bin/env python3
+import os, socket, time
+s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(5); s.settimeout(1)
+open(os.path.join(os.environ["MARK_DIR"], "helper_port"), "w").write(str(s.getsockname()[1]))
+end = time.time() + 300
+while time.time() < end:
+    try:
+        s.accept()[0].close()
+    except OSError:
+        pass
+"""
+
+
+def real_layout(folder):
+    """As on Linux (2 Dec 2026): Ans.Dpf.Grpc.sh starts a helper that listens on localhost first (the
+    licence client), then Ans.Dpf.Grpc.exe, which prints no address line here."""
+    folder.mkdir(exist_ok=True)
+    executable(folder / "licence_client", HELPER)
+    executable(folder / "Ans.Dpf.Grpc.exe", QUIET)
+    return executable(folder / "Ans.Dpf.Grpc.sh", '#!/bin/sh\nd=$(dirname "$0")\n"$d/licence_client" &\n'
+                      'sleep 1.5\nexec "$d/Ans.Dpf.Grpc.exe"\n')
+
+
 def test_the_port_is_found_from_the_listening_socket_without_the_address_line(setup):
     make, work, tmp = setup
-    quiet = executable(tmp / "quiet_server.sh", QUIET)
-    rt, dpf, asked = run(make(command=str(quiet)))
+    command = real_layout(tmp / "install")
+    rt, dpf, asked = run(make(command=str(command)))
     state = recorded(tmp)
     assert state["port"] == int((tmp / "quiet_port").read_text()) and state["ip"] == "127.0.0.1"
+    assert state["port"] != int((tmp / "helper_port").read_text())  # T1.4f: never the helper's port
+    assert "Ans.Dpf.Grpc.exe" in open(f"/proc/{state['pid']}/cmdline").read()
     assert "Run: PASSED" in outputs(dpf, "run_dpf_script")[0]
     assert (work / "ran.txt").read_text().splitlines()[1] == str(state["port"])
+
+
+def test_a_record_of_a_helper_is_not_reused_and_a_clean_server_is_started(setup):
+    """T1.4f: the Linux server.json of 2 Dec 2026 recorded a helper's localhost port (alive, answering)."""
+    import json
+    import subprocess
+
+    make, work, tmp = setup
+    config = make()
+    helper = executable(tmp / "licence_client", HELPER)
+    process = subprocess.Popen([str(helper)], env={**os.environ, "MARK_DIR": str(tmp)}, start_new_session=True)
+    try:
+        assert wait_until(lambda: (tmp / "helper_port").exists() and
+                          dpf_run.port_open("127.0.0.1", int((tmp / "helper_port").read_text())), 10)
+        port = int((tmp / "helper_port").read_text())
+        command = (tmp / "Ans.Dpf.Grpc.sh").as_posix()
+        state = {"ip": "127.0.0.1", "port": port, "pid": process.pid, "pgid": process.pid, "command": command,
+                 "started": time.time(), "last_used": time.time(), "idle_seconds": 7200, "busy_until": 0}
+        (tmp / "state").mkdir(exist_ok=True)
+        (tmp / "state" / "server.json").write_text(json.dumps(state))
+        assert not dpf_run.usable(state, command)
+        rt, dpf, asked = run(config)
+        assert "Run: PASSED" in outputs(dpf, "run_dpf_script")[0]
+        assert recorded(tmp)["port"] != port and (tmp / "starts").exists()
+        assert wait_until(lambda: process.poll() is not None, 10)  # the bad record's group was stopped
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGTERM)
+        process.wait(timeout=10)
+
+
+def test_two_runs_at_once_keep_their_own_leases(tmp_path):
+    folder = tmp_path
+    (folder / "server.json").write_text('{"ip": "127.0.0.1", "port": 1, "pid": 1, "last_used": 0}')
+    first = dpf_run.touch(folder, busy_seconds=600)
+    second = dpf_run.touch(folder, busy_seconds=900)
+    until = dpf_run.read_state(folder)["busy_until"]
+    dpf_run.touch(folder, end=first)  # the first run ends; the second is still running
+    state = dpf_run.read_state(folder)
+    assert state["busy_until"] == until and list(state["leases"]) == [second]
+    dpf_run.touch(folder, end=second)
+    assert dpf_run.read_state(folder)["busy_until"] == 0 and dpf_run.read_state(folder)["leases"] == {}
 
 
 def own_server(folder):
