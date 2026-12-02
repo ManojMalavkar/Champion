@@ -135,6 +135,7 @@ def test_the_script_runs_on_the_server_champion_started_with_ip_and_port_from_it
     assert f"on the DPF server {address} (started by Champion now; kept running; stops after 120 min" in out
     assert "exit code 0" in out and "wrote energies.csv" in out and out.endswith("Run: PASSED")
     assert "Files written or changed in the working folder: energies.csv, ran.txt" in out
+    assert "energies.csv: 1 lines; first 1:\ntime,kinetic,internal,total" in out  # T1.4e: the file as it is
     ip, port, script, mode, libs = (work / "ran.txt").read_text().splitlines()
     assert (ip, int(port), script, mode) == ("127.0.0.1", state["port"], str(work / "energies.py"), "insecure")
     assert libs == "/opt/ansa/python/linux64/lib64"  # T1.4d: dpf_run_env passes LD_LIBRARY_PATH (not LD_PRELOAD)
@@ -479,6 +480,66 @@ def test_dpfctl_runs_without_the_runpy_warning(tmp_path):
                           "status", "--state-dir", str(tmp_path)], capture_output=True, text=True, timeout=120)
     assert out.returncode == 1 and "no DPF server started by Champion is running" in out.stdout
     assert "RuntimeWarning" not in out.stderr
+
+
+ROUTES = {  # T1.4e: words -> (PyDyna at the top, the one sub-agent that gets them word for word)
+    "Run energies.py.": "pydyna_dpf_core", "run energies.py": "pydyna_dpf_core",
+    "Please run the script energies.py": "pydyna_dpf_core", "execute ./energies.py": "pydyna_dpf_core",
+    "Re-run my energies.py": "pydyna_dpf_core", "Run the PyDPF-Post script post.py": "pydyna_dpf_post",
+    "Write a PyDyna script shell_part.py": "pydyna_code", "check my PyDyna script build_deck.py": "pydyna_code",
+    "Write a PyDPF script energies.py that writes the energies to a CSV, then run it.": "pydyna_dpf_core",
+    "Explain *MAT_024.": "pydyna_keyword",
+}
+
+
+@pytest.mark.parametrize("words", sorted(ROUTES))
+def test_run_requests_go_word_for_word_to_the_dpf_agent(words):
+    import re
+
+    from champion.specialists.pydyna import CODE, KEYWORD
+
+    assert any(re.search(p, words) for p in PYDYNA.route_patterns)
+    members = [s.name for s in (KEYWORD, CODE, DPF_POST, DPF_CORE) if any(re.search(p, words) for p in s.route_patterns)]
+    assert members == [ROUTES[words]]
+
+
+def test_run_energies_py_reaches_dpf_core_with_the_users_words_and_runs(setup):
+    make, work, tmp = setup
+    words = "Run energies.py."
+    dpf = FakeModel([tool_call("run_dpf_script", {"path": "energies.py"}, "r1"), text("done")])
+    rt, asked = runtime(make(), dpf)  # Champion's and PyDyna's models have no answers: they must not be asked
+    asyncio.run(rt.ask(words))
+    first = [i for i in dpf.calls[0]["input"] if isinstance(i, dict) and i.get("role") == "user"]
+    assert first[-1]["content"] == words
+    assert "Run: PASSED" in outputs(dpf, "run_dpf_script")[0] and len(asked) == 1
+
+
+def test_a_script_without_ansys_dpf_is_not_run(setup):
+    make, work, tmp = setup
+    (work / "plain.py").write_text("print('hello')\n")
+    dpf = FakeModel([tool_call("run_dpf_script", {"path": "plain.py"}, "r1"), text("done")])
+    rt, asked = runtime(make(), dpf)
+    asyncio.run(rt.ask("Run plain.py."))
+    out = outputs(dpf, "run_dpf_script")[0]
+    assert "plain.py is not a PyDPF script (it does not import ansys.dpf)" in out
+    assert asked == [] and not (tmp / "starts").exists()
+
+
+def test_rules_forbid_invented_approvals_and_added_units():
+    group = " ".join(PYDYNA.instructions.split())
+    assert ("Only their run_dpf_script result can say that a run waits for approval, was approved or declined, "
+            "passed or failed: the approval prompt appears only while that tool runs. Never say so otherwise") in group
+    for spec in (DPF_CORE, DPF_POST):
+        rules = " ".join(spec.instructions.split())
+        assert "Never add units, time units, physical meaning or trends the output does not state" in rules
+        assert "Never say a run waits for approval unless run_dpf_script said so" in rules
+
+
+def test_the_preview_counts_lines_and_skips_other_files(tmp_path):
+    (tmp_path / "a.csv").write_text("h\n" + "".join(f"{i}\n" for i in range(9)))
+    (tmp_path / "b.bin").write_bytes(b"\0" * 10)
+    assert dpf_run.preview(tmp_path / "a.csv") == "a.csv: 10 lines; first 5:\nh\n0\n1\n2\n3"
+    assert dpf_run.preview(tmp_path / "b.bin") == ""
 
 
 def test_config_values_are_checked():

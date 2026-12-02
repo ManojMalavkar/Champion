@@ -48,9 +48,15 @@ SHARED_RULES = """Rules:
 DPF_WORDS = r"pydpf|dpf|binout\w*|d3plot\w*"
 SCRIPT_WORDS = r"scripts?|code|python|\w+\.py|write|create|build|generate|deck"
 KEYWORD_ROUTES = (rf"(?is)^(?!.*\b(?:{SCRIPT_WORDS}|{DPF_WORDS})\b).*\*[A-Za-z][A-Za-z0-9_]{{2,}}",)
-CODE_ROUTES = (rf"(?is)^(?!.*\b(?:{DPF_WORDS})\b).*\b(?:scripts?|python|\w+\.py)\b",)
-DPF_POST_ROUTES = (r"(?i)\b(?:pydpf-post|dpf-post|dpf post)\b",)
-DPF_CORE_ROUTES = (rf"(?is)^(?!.*\b(?:pydpf-post|dpf-post|dpf post)\b).*\b(?:{DPF_WORDS})\b",)
+# T1.4e (Linux 2 Dec 2026: "Run energies.py" matched no route; Champion rewrote it, PyDyna claimed a
+# pending approval): "run <name>.py" goes to DPF-Core (only DPF scripts can run; run_dpf_script refuses others).
+RUN_ROUTE = (r"(?is)\b(?:run|re-?run|execute|launch)\b(?:\s+(?:the|my|this|that))?(?:\s+(?:pydpf|dpf|python))?"
+             r"(?:\s+script)?\s+\S*?\w+\.py\b")
+POST_WORDS = r"pydpf-post|dpf-post|dpf post"
+CODE_ROUTES = (rf"(?is)^(?!.*\b(?:{DPF_WORDS})\b)(?!.*{RUN_ROUTE[5:]}).*\b(?:scripts?|python|\w+\.py)\b",)
+DPF_POST_ROUTES = (rf"(?i)\b(?:{POST_WORDS})\b",)
+DPF_CORE_ROUTES = (rf"(?is)^(?!.*\b(?:{POST_WORDS})\b).*\b(?:{DPF_WORDS})\b",
+                   rf"(?is)^(?!.*\b(?:{POST_WORDS})\b).*{RUN_ROUTE[5:]}")
 
 
 KEYWORD = SpecialistSpec(
@@ -209,9 +215,13 @@ DPF_POST = SpecialistSpec(
   asks for its results (a CSV, values, a plot file). Champion checks the file again, asks the
   user, starts the DPF server if the chat has none (ip and port are found automatically) and
   returns the exit code, the output and the files written. Never ask the user for an ip or port
-  and never add connect_to_server to a script. Report only what the run output shows; after a
-  failed run, give the error, fix the script with file_edit and run it again only if the user
-  asks (every run needs the user's approval) (T1.4a).
+  and never add connect_to_server to a script. After a failed run, give the error, fix the
+  script with file_edit and run it again only if the user asks (every run needs the user's
+  approval) (T1.4a).
+- Report a run exactly as run_dpf_script returned it: exit code, Run: PASSED or FAILED, the
+  files written and the lines it shows from them, numbers as written. Never add units, time
+  units, physical meaning or trends the output does not state. Never say a run waits for
+  approval unless run_dpf_script said so (T1.4e).
 {SHARED_RULES}""",
     tools=DPF_POST_TOOLS,
     routing_hints=("plot the displacement of a d3plot with PyDPF-Post", "stress data frame of the last step",
@@ -257,9 +267,13 @@ DPF_CORE = SpecialistSpec(
   asks for its results (a CSV, values, a plot file). Champion checks the file again, asks the
   user, starts the DPF server if the chat has none (ip and port are found automatically) and
   returns the exit code, the output and the files written. Never ask the user for an ip or port
-  and never add connect_to_server to a script. Report only what the run output shows; after a
-  failed run, give the error, fix the script with file_edit and run it again only if the user
-  asks (every run needs the user's approval) (T1.4a).
+  and never add connect_to_server to a script. After a failed run, give the error, fix the
+  script with file_edit and run it again only if the user asks (every run needs the user's
+  approval) (T1.4a).
+- Report a run exactly as run_dpf_script returned it: exit code, Run: PASSED or FAILED, the
+  files written and the lines it shows from them, numbers as written. Never add units, time
+  units, physical meaning or trends the output does not state. Never say a run waits for
+  approval unless run_dpf_script said so (T1.4e).
 {SHARED_RULES}""",
     tools=DPF_CORE_TOOLS,
     routing_hints=("read part internal energies from a binout with DPF operators",
@@ -292,11 +306,15 @@ Never add requirements the user did not ask for; for "the same script" send the 
 goal and file. Combine their answers into one concise result for Champion, keep their sources,
 and never add facts they did not report.
 Call a sub-agent once for each part of the task. Never call it again only to show, repeat or
-summarise a file or an answer it already gave (T1.2.4): pass its answer on.""",
+summarise a file or an answer it already gave (T1.2.4): pass its answer on.
+To run a script, call dpf_post or dpf_core (only they can run, and only PyDPF scripts). Only their
+run_dpf_script result can say that a run waits for approval, was approved or declined, passed or
+failed: the approval prompt appears only while that tool runs. Never say so otherwise (T1.4e).""",
     # CR-14 (Linux 29 Nov 2026: "*MAT_024" answered twice from memory): these go to PyDyna first.
     route_patterns=(r"\*[A-Z][A-Z0-9_]{2,}",  # an LS-DYNA keyword such as *MAT_024
                     r"(?i)\b(pydyna|ansys-dyna-core|ls-?dyna|pydpf|dpf|d3plot|binout)\b",  # T1.4a: "DPF run"
-                    r"(?i)\b(keyword )?deck\b"),
+                    r"(?i)\b(keyword )?deck\b",
+                    RUN_ROUTE),  # T1.4e: "Run energies.py" (only PyDyna runs scripts: DPF scripts)
     config_section="pydyna",
     config_defaults={"knowledge_root": "", "database_path": "", "keyword_reference_path": "",
                      "dpf_core_database_path": "", **DPF_RUN_DEFAULTS},  # T1.4a: dpf_* keys

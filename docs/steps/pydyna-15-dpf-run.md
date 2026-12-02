@@ -133,3 +133,24 @@ approval said "started now" although the user's own server was running, and the 
   answered 0 chars, then claimed "waiting for your approval" without calling DPF-Core (no prompt was
   shown). (2) Champion's summary added facts not in the CSV ("295 kJ", "over the first second",
   "kinetic drifts down"; internal energy rose from 2.5 to 1151 in the shown rows).
+
+## T1.4e: "run <name>.py" routing, no invented approvals, results as written (2 Dec 2026)
+
+Linux 2 Dec: "Run energies.py" matched no route (no DPF word); Champion rewrote it, PyDyna answered
+0 chars and then said the run was waiting for approval without calling DPF-Core (no prompt appeared).
+Champion's summary added "295 kJ", "over the first second" and "kinetic drifts down", none in the CSV.
+
+* `RUN_ROUTE` ("run / re-run / execute / launch [the|my] [pydpf|dpf|python] [script] <name>.py"):
+  a PyDyna route and a DPF-Core member route, so Champion and PyDyna pass the words on unchanged
+  (CR-16 / CR-16.1); the Code sub-agent no longer matches run requests; "PyDPF-Post" ones go to DPF-Post.
+  Routing sees only words: `run_dpf_script` refuses a file that does not import `ansys.dpf`
+  ("not a PyDPF script"), before checks and approval.
+* PyDyna rule: only a `run_dpf_script` result can say a run waits for approval, was approved or
+  declined, passed or failed. DPF-Core / DPF-Post rule: report the run as returned; never add units,
+  time units, physical meaning or trends the output does not state.
+* `run_dpf_script` result: for each written text file (.csv .txt .tsv .dat .json .log, up to 200 MB)
+  its line count and first 5 lines as they are, so the answer quotes the file.
+
+Tests 41 (routing table, "Run energies.py." reaches DPF-Core word for word with no other model call,
+non-DPF script refused with no approval, preview, rule texts); mutations E1-E6 caught. Serverless
+931 passed, 5 skipped.

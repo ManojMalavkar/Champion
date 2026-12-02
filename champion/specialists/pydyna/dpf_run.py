@@ -82,6 +82,9 @@ DEFAULTS = {
 }
 GRPC_MODES = ("mtls", "insecure")
 ENV_ITEM = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.DOTALL)
+DPF_IMPORT = re.compile(r"^\s*(?:from\s+ansys\.dpf\b|import\s+ansys\.dpf\b)", re.MULTILINE)
+PREVIEW_SUFFIXES = (".csv", ".txt", ".tsv", ".dat", ".json", ".log")
+PREVIEW_LINES, PREVIEW_MAX_BYTES = 5, 200 * 1024 * 1024
 SERVER_LINE = re.compile(r"server started on ip\s+(\S+)\s+and port\s+(\d+)(?:\s+with pid\s+(\d+))?", re.IGNORECASE)
 WRAPPER = ("import runpy, sys\n"
            "from ansys.dpf import core as dpf\n"
@@ -544,6 +547,19 @@ def run_env(context: ChampionContext, mode: str) -> dict[str, str]:
     return env
 
 
+def preview(file: Path) -> str:
+    """T1.4e: line count and first lines of a written text file, as they are (so the answer quotes the file)."""
+    if file.suffix.lower() not in PREVIEW_SUFFIXES or file.stat().st_size > PREVIEW_MAX_BYTES:
+        return ""
+    first, count = [], 0
+    with open(file, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            count += 1
+            if count <= PREVIEW_LINES:
+                first.append(line.rstrip("\n")[:300])
+    return f"{file.name}: {count} lines; first {len(first)}:\n" + "\n".join(first)
+
+
 def _python(context: ChampionContext) -> str:
     python = context.config.get("pydyna.dpf_python") or sys.executable
     if not os.path.isabs(python) or not os.access(python, os.X_OK):
@@ -585,6 +601,9 @@ async def run_script(ctx: Any, path: str, audit: dict) -> str:
     if not file.is_file():
         raise ToolError(f"{file} does not exist; save the script first (file_create)")
     audit["path"] = str(file)
+    if not DPF_IMPORT.search(file.read_text(errors="replace")):  # T1.4e: routing sends any "run x.py" here
+        raise ToolError(f"not run: {file.name} is not a PyDPF script (it does not import ansys.dpf); "
+                        "run_dpf_script runs only PyDPF scripts")
     digest = _digest(file)
     problems = await _checks(ctx, file)
     if problems:
@@ -647,6 +666,7 @@ async def run_script(ctx: Any, path: str, audit: dict) -> str:
     if result.timed_out:
         lines.append(f"[stopped at the time limit of {limits.timeout_seconds:.0f} s]")
     lines.append("Files written or changed in the working folder: " + (", ".join(written) or "none"))
+    lines += [shown for shown in (preview(folder / name) for name in written) if shown]
     ok = result.exit_code == 0 and not result.timed_out
     lines.append(f"Run: {'PASSED' if ok else 'FAILED'}")
     return "\n".join(lines)
