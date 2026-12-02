@@ -139,14 +139,17 @@ def test_template_tool_lists_and_returns_text_with_right_none(setup):
 def test_code_sub_agent_writes_with_core_tools_and_cannot_run_anything():
     names = CODE.tool_names
     assert {"file_create", "file_write", "file_edit", "code_check", "pydyna_template"} <= set(names)
-    assert {rule_for(n).right for n in names} <= {"none", "read", "edit"}  # nothing that runs
-    assert not {"shell_run", "shell_pipeline", "run_check", "program_run"} & set(names)
+    assert {rule_for(n).right for n in names} <= {"none", "read", "edit"}
+    # T1.4g: the one tool that runs anything is run_pydyna_script (M3: check, review, approval every run)
+    assert [n for n in names if rule_for(n).approval == "always"] == ["run_pydyna_script"]
+    assert not {"shell_run", "shell_pipeline", "run_check", "program_run", "run_dpf_script"} & set(names)
     assert not any(n.startswith("program_") or "write_pydyna" in n for n in names)
     rules = CODE.instructions
     for phrase in ("DynaMech", "check_pydyna_script (code=...) on the complete text before writing",
                    "Champion runs check_pydyna_script (path) and code_check on the file after every write",
                    "file_edit, exact old_text -> new_text", "three unsuccessful correction attempts",
-                   "Never run the script"):
+                   "Only when the user's request asks to run it: run_pydyna_script",
+                   "Never say an approval is pending, given or declined unless", "Never add units"):
         assert phrase in rules
 
 

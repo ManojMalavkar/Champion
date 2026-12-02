@@ -1907,7 +1907,7 @@ of 4a/4d (`ask`, fingerprint). Tracks get a tool from a factory; `main` gives it
   folder. Program tools (M2) keep their "cannot be undone" note until they use run folders.
 * M3d Other backends (T3, T4): ANSA batch, META batch, PRIMER batch (JavaScript rules) on the same
   interface; built with those tracks.
-* After M3 on `track/pydyna`: T1.4g PyDyna deck scripts run (`run_pydyna_script` from the factory, the
+* After M3 on `track/pydyna`: T1.4g - BUILT 2 Dec 2026 on track/pydyna (docs/steps/pydyna-16-deck-run.md; 16 tests; Linux pending) - PyDyna deck scripts run (`run_pydyna_script` from the factory, the
   PyDyna API check as an extra check, decks written into the run folder); DPF runs keep
   `run_dpf_script` (DPF server) and may move onto the factory later.
 

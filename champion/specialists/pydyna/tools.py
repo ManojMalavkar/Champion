@@ -80,6 +80,7 @@ from champion.specialists.pydyna import api_catalog, api_check, dpf_catalog, gua
 from champion.specialists.pydyna.dpf_run import run_dpf_script
 from champion.specialists.pydyna import records as rec
 from champion.specialists.pydyna import templates as tpl
+from champion.execution.scripts import Finding, default_reviewer, host_python, make_script_tool
 from champion.tools.checks import code_check
 from champion.tools.edit import file_create, file_edit, file_write
 from champion.tools.filesystem import filesystem_read
@@ -712,6 +713,34 @@ search_pydpf_core = _search_tool(
     "lookup_dpf_api. Query: what to do with DPF, for example \"read part energies from a binout with operators\".")
 
 KEYWORD_TOOLS = (keyword_fields, lookup_keyword, search_keyword, validate_keyword_params, lookup_api)
+# T1.4g (M3, 2 Dec 2026): a saved PyDyna deck script runs with M3 (static check, this extra check, reviewer,
+# the user's approval every run, its own run folder in the working folder, where the deck is written).
+PYDYNA_IMPORT = re.compile(r"^\s*(?:from\s+ansys\.dyna\.core\b|import\s+ansys\.dyna\.core\b)", re.MULTILINE)
+DPF_IMPORT_TEXT = re.compile(r"^\s*(?:from\s+ansys\.dpf\b|import\s+ansys\.dpf\b)", re.MULTILINE)
+
+
+def pydyna_run_findings(text: str) -> list[Finding]:
+    """Extra check of run_pydyna_script: a PyDyna script, checked against the installed API."""
+    if not PYDYNA_IMPORT.search(text):
+        message = ("not a PyDyna script (it does not import ansys.dyna.core); run_pydyna_script runs only PyDyna "
+                   "deck scripts")
+        if DPF_IMPORT_TEXT.search(text):
+            message += "; it imports ansys.dpf: a PyDPF script runs with run_dpf_script (ask: Run <name>.py)"
+        return [Finding("error", 0, message)]
+    result = api_check.check_source(installed_catalog(), text, "script")
+    return [Finding("error" if issue["severity"] == api_check.ERROR else "warning", issue["line"],
+                    f"check_pydyna_script {issue['code']}: {issue['message']}") for issue in result["issues"]]
+
+
+run_pydyna_script = make_script_tool(
+    "run_pydyna_script", lambda context: host_python(context, name="host Python (PyDyna)"),
+    "Run a saved PyDyna (ansys-dyna-core) deck script: Champion checks it (Python rules and the installed "
+    "PyDyna API), a reviewer checks it against the user's request, the user approves every run, and it runs "
+    "in a new run folder in the working folder, where it writes the deck. The result has the exit code, the "
+    "output and the files written with their first lines. Only when the user asks to run the script.",
+    extra_checks=(pydyna_run_findings,), note="PyDyna deck script; the deck is written in the run folder",
+    reviewer=default_reviewer)
+
 # T1.2: the core write tools and both validators through guard.py (Code sub-agent only);
 # T1.2.2: every write that changes a file runs both validators on it (guard rule 3)
 CODE_CHECKS = (guard.validator_tool(check_pydyna_script), guard.validator_tool(code_check))
@@ -719,7 +748,7 @@ CODE_CHECKS = (guard.validator_tool(check_pydyna_script), guard.validator_tool(c
 # file_write): filesystem_read gives the file text and its SHA-256
 CODE_TOOLS = (pydyna_template, lookup_api, search_pydyna_api, lookup_keyword, CODE_CHECKS[0], filesystem_read,
               *(guard.write_tool(tool, CODE_CHECKS) for tool in (file_create, file_edit, file_write)),
-              CODE_CHECKS[1])
+              CODE_CHECKS[1], run_pydyna_script)
 # T1.3.2 (Linux 30 Nov 2026: "Write a PyDPF script energies.py ..." gave the code but no file): the DPF
 # sub-agents write .py scripts with the same guard as Code; check_dpf_script and code_check run on every write
 DPF_CHECKS = (guard.validator_tool(check_dpf_script), guard.validator_tool(code_check))

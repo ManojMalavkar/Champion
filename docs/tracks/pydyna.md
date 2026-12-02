@@ -223,3 +223,5 @@ finally:
     shutil.rmtree(stage)
 EOF
 ```
+
+* T1.4g (2 Dec 2026, built, Linux pending): PyDyna deck scripts run on M3 (`run_pydyna_script` on Code: M3 check + installed-API check, reviewer, approval every run, deck written in `champion_runs/...`); run requests naming PyDyna or a deck go to Code, other `run x.py` stay with DPF-Core. See docs/steps/pydyna-16-deck-run.md.

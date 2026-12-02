@@ -50,13 +50,17 @@ SCRIPT_WORDS = r"scripts?|code|python|\w+\.py|write|create|build|generate|deck"
 KEYWORD_ROUTES = (rf"(?is)^(?!.*\b(?:{SCRIPT_WORDS}|{DPF_WORDS})\b).*\*[A-Za-z][A-Za-z0-9_]{{2,}}",)
 # T1.4e (Linux 2 Dec 2026: "Run energies.py" matched no route; Champion rewrote it, PyDyna claimed a
 # pending approval): "run <name>.py" goes to DPF-Core (only DPF scripts can run; run_dpf_script refuses others).
-RUN_ROUTE = (r"(?is)\b(?:run|re-?run|execute|launch)\b(?:\s+(?:the|my|this|that))?(?:\s+(?:pydpf|dpf|python))?"
+RUN_ROUTE = (r"(?is)\b(?:run|re-?run|execute|launch)\b(?:\s+(?:the|my|this|that))?"
+             r"(?:\s+(?:pydpf|dpf|python|pydyna|deck))?"
              r"(?:\s+script)?\s+\S*?\w+\.py\b")
 POST_WORDS = r"pydpf-post|dpf-post|dpf post"
-CODE_ROUTES = (rf"(?is)^(?!.*\b(?:{DPF_WORDS})\b)(?!.*{RUN_ROUTE[5:]}).*\b(?:scripts?|python|\w+\.py)\b",)
+# T1.4g: a run request that names PyDyna or a deck goes to Code (run_pydyna_script); other runs stay with DPF-Core.
+PYDYNA_RUN_WORDS = r"pydyna|deck"
+CODE_ROUTES = (rf"(?is)^(?!.*\b(?:{DPF_WORDS})\b)(?!.*{RUN_ROUTE[5:]}).*\b(?:scripts?|python|\w+\.py)\b",
+               rf"(?is)^(?!.*\b(?:{DPF_WORDS})\b)(?=.*\b(?:{PYDYNA_RUN_WORDS})\b).*{RUN_ROUTE[5:]}")
 DPF_POST_ROUTES = (rf"(?i)\b(?:{POST_WORDS})\b",)
 DPF_CORE_ROUTES = (rf"(?is)^(?!.*\b(?:{POST_WORDS})\b).*\b(?:{DPF_WORDS})\b",
-                   rf"(?is)^(?!.*\b(?:{POST_WORDS})\b).*{RUN_ROUTE[5:]}")
+                   rf"(?is)^(?!.*\b(?:{POST_WORDS})\b)(?!.*\b(?:{PYDYNA_RUN_WORDS})\b).*{RUN_ROUTE[5:]}")
 
 
 KEYWORD = SpecialistSpec(
@@ -103,10 +107,12 @@ CODE = SpecialistSpec(
     title="Code",
     description=("PyDyna (ansys-dyna-core) Python expert: writes deck-building scripts (.py) into the working "
                  "folder and checks them against the installed API, explains which PyDyna classes and methods "
-                 "to use, and checks a user's PyDyna script. It never runs scripts. Give it what the script "
+                 "to use, and checks a user's PyDyna script. It runs a saved PyDyna script only when the user asks (run_pydyna_script: "
+                 "check, review, the user's approval, a run folder). Give it what the script "
                  "must build and the file name, or the script to check."),
     instructions=f"""You are PyDyna's Code sub-agent. You write PyDyna (ansys-dyna-core) Python scripts that
-build LS-DYNA decks, save them in the working folder and check them. You never run them.
+build LS-DYNA decks, save them in the working folder and check them. You run a saved script only
+when the user's request asks to run it (T1.4g).
 API
 - Only the offline API: `from ansys.dyna.core import Deck` and `from ansys.dyna.core import
   keywords as kwd`. Never DynaMech or any other ansys.dyna.core.pre or server API, even if a
@@ -162,15 +168,24 @@ Writing a script
   that answer, and do not write the script under a name of your own choice.
 - Code in any answer must be the exact text check_pydyna_script passed (ok: true), never code
   you did not check.
-- Never run the script or ask for it to be run: say that, run by the user, it writes the .k deck
-  next to itself (running with approval comes later).
+Running a script (T1.4g)
+- Only when the user's request asks to run it: run_pydyna_script (path=...) on the saved file, once.
+  Champion checks it, a reviewer checks it against the request, and the user approves it at a prompt
+  that exists only while the tool runs. Never say an approval is pending, given or declined unless
+  the run_pydyna_script result says so.
+- The script runs in a new run folder; the deck it writes is there, not next to the script. Report
+  the run folder, the exit code, PASSED/FAILED, the files written and their lines exactly as the
+  result gives them. Never add units, meaning or conclusions that are not in the result.
+- A result starting "Not run:" or BLOCKED: report its reasons as they are; do not retry the same run.
+- A PyDPF script (it imports ansys.dpf) is not yours to run: say the user can ask "Run <name>.py".
+- Without a request to run: never run it; say the user can ask "Run the PyDyna script <name>.py".
 - To review a user's script, check_pydyna_script (path=...) and report the issues with their
   lines and close names; then propose the fixed lines.
 - Answer with the script path, what the deck contains, the results of code_check and
   check_pydyna_script, and the sources it is based on.
 {SHARED_RULES}""",
     tools=CODE_TOOLS,
-    # T1.2 (user, 28 Nov 2026): the Code sub-agent runs nothing. CR-5 (main): M2 never attaches a
+    # T1.4g: Code runs saved PyDyna scripts only through run_pydyna_script (M3). CR-5 (main): M2 never attaches a
     # trusted program to it, whatever a program manifest or a track declares.
     accepts_program_tools=False,
     routing_hints=("write a PyDyna script that builds a deck with one shell part",

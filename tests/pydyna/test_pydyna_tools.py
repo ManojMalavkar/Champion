@@ -90,7 +90,7 @@ def test_pydyna_group_has_four_sub_agents_and_every_tool_a_policy_entry():
                                             "lookup_api"]
     assert PYDYNA.members[1].tool_names == ["pydyna_template", "lookup_api", "search_pydyna_api", "lookup_keyword",
                                             "check_pydyna_script", "filesystem_read", "file_create", "file_edit",
-                                            "file_write", "code_check"]
+                                            "file_write", "code_check", "run_pydyna_script"]  # T1.4g
     assert PYDYNA.members[2].tool_names == ["search_pydpf_post", "dpf_template", "lookup_dpf_api", "find_dpf_operators",
                                             "check_dpf_script", "filesystem_read", "file_create", "file_edit",
                                             "file_write", "code_check", "run_dpf_script"]
@@ -98,7 +98,9 @@ def test_pydyna_group_has_four_sub_agents_and_every_tool_a_policy_entry():
                                             "check_dpf_script", "filesystem_read", "file_create", "file_edit",
                                             "file_write", "code_check", "run_dpf_script"]
     used = {name for spec in walk_specs(PYDYNA) for name in spec.tool_names}
-    assert used == set(TOOL_NAMES) | set(CORE_TOOL_RIGHTS) | {"run_dpf_script"}
+    assert used == set(TOOL_NAMES) | set(CORE_TOOL_RIGHTS) | {"run_dpf_script", "run_pydyna_script"}
+    deck_run = rule_for("run_pydyna_script")  # T1.4g: M3 script run, edit and approval every time
+    assert deck_run.right == "edit" and deck_run.approval == "always" and not deck_run.sends_data_out
     run = rule_for("run_dpf_script")  # T1.4a: runs code, so edit and the user's approval every time
     assert run.right == "edit" and run.approval == "always" and not run.sends_data_out
     for name in TOOL_NAMES:
@@ -109,7 +111,8 @@ def test_pydyna_group_has_four_sub_agents_and_every_tool_a_policy_entry():
     assert not set(PYDYNA.members[0].tool_names) & set(CORE_TOOL_RIGHTS)  # Keyword never reads or writes files
     for member in PYDYNA.members[1:]:  # T1.3.2: Code and both DPF agents write .py scripts (guarded)
         assert set(CORE_TOOL_RIGHTS) <= set(member.tool_names)
-    assert "run_dpf_script" not in PYDYNA.members[1].tool_names  # T1.4a: only DPF scripts run, not deck scripts
+    assert "run_dpf_script" not in PYDYNA.members[1].tool_names  # T1.4a: DPF scripts run only on the DPF agents
+    assert not any("run_pydyna_script" in m.tool_names for m in PYDYNA.members if m is not PYDYNA.members[1])
     assert "get_material_model" not in used and "get_contact_type" not in used  # user, 21 Nov 2026
 
 

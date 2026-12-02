@@ -626,8 +626,12 @@ async def run_script(ctx: Any, path: str, audit: dict) -> str:
         raise ToolError(f"{file} does not exist; save the script first (file_create)")
     audit["path"] = str(file)
     if not DPF_IMPORT.search(file.read_text(errors="replace")):  # T1.4e: routing sends any "run x.py" here
+        hint = ""
+        if re.search(r"^\s*(?:from|import)\s+ansys\.dyna\.core\b", file.read_text(errors="replace"), re.MULTILINE):
+            hint = (f"; it imports ansys.dyna.core: a PyDyna deck script runs with run_pydyna_script "
+                    f"(ask: Run the PyDyna script {file.name})")  # T1.4g
         raise ToolError(f"not run: {file.name} is not a PyDPF script (it does not import ansys.dpf); "
-                        "run_dpf_script runs only PyDPF scripts")
+                        f"run_dpf_script runs only PyDPF scripts{hint}")
     digest = _digest(file)
     problems = await _checks(ctx, file)
     if problems:
