@@ -126,7 +126,10 @@ def wait_until(check, seconds=10.0):
 
 def test_the_script_runs_on_the_server_champion_started_with_ip_and_port_from_its_output(setup, monkeypatch):
     make, work, tmp = setup
-    monkeypatch.setenv("LD_LIBRARY_PATH", "/opt/ansa/python/linux64/lib64")  # Linux: a shared-library Python
+    # Linux: a shared-library Python. Keep the real value (the fake server runs with the venv's python3,
+    # which needs it on Linux: libpython3.11.so); the test path goes in front.
+    libraries = ":".join(p for p in ("/opt/ansa/python/linux64/lib64", os.environ.get("LD_LIBRARY_PATH", "")) if p)
+    monkeypatch.setenv("LD_LIBRARY_PATH", libraries)
     monkeypatch.setenv("LD_PRELOAD", "/tmp/evil.so")
     rt, dpf, asked = run(make())
     state = recorded(tmp)
@@ -138,7 +141,7 @@ def test_the_script_runs_on_the_server_champion_started_with_ip_and_port_from_it
     assert "energies.csv: 1 lines; first 1:\ntime,kinetic,internal,total" in out  # T1.4e: the file as it is
     ip, port, script, mode, libs = (work / "ran.txt").read_text().splitlines()
     assert (ip, int(port), script, mode) == ("127.0.0.1", state["port"], str(work / "energies.py"), "insecure")
-    assert libs == "/opt/ansa/python/linux64/lib64"  # T1.4d: dpf_run_env passes LD_LIBRARY_PATH (not LD_PRELOAD)
+    assert libs == libraries  # T1.4d: dpf_run_env passes LD_LIBRARY_PATH (not LD_PRELOAD)
     assert (tmp / "server_env").read_text().strip() == "Y"  # dpf_server_env goes to the server
     assert "server started on ip 127.0.0.1" in (tmp / "state" / "server.log").read_text()
     assert len(asked) == 1 and asked[0].tool == "run_dpf_script" and asked[0].command_class == "check"
