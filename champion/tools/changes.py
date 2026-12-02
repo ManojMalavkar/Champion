@@ -210,7 +210,35 @@ def _undo_one(context: ChampionContext, change: dict) -> str:
         record(context, tool="undo", action="undone", path=folder,
                detail=f"undo of #{change['number']} (created folder removed)")
         return f"#{change['number']}: empty folder {folder} removed"
+    if kind == "run_folder":  # M3c
+        folder = _run_folder_unchanged(context, undo)
+        import shutil
+
+        shutil.rmtree(folder)
+        record(context, tool="undo", action="undone", path=folder,
+               detail=f"undo of #{change['number']} (script run folder removed)")
+        return f"#{change['number']}: run folder {folder} removed ({len(undo['files'])} file(s))"
     raise ToolError(f"#{change['number']} cannot be undone")
+
+
+def _run_folder_unchanged(context: ChampionContext, undo: dict) -> Path:
+    """M3c: the run folder, if it holds exactly the files the run left (same SHA-256); else raise."""
+    import hashlib
+
+    folder = check_path(context.level, context.working_directory, undo["path"], "edit")
+    if not folder.is_dir() or os.path.islink(folder):
+        raise ToolError(f"{folder} no longer exists")
+    found = {}
+    for path in folder.rglob("*"):
+        if path.is_symlink() or (not path.is_file() and not path.is_dir()):
+            raise ToolError(f"{folder} now holds {path.name}, which is not a plain file; not removed")
+        if path.is_file():
+            found[str(path.relative_to(folder))] = hashlib.sha256(path.read_bytes()).hexdigest()
+    expected = dict(undo["files"])
+    if found != expected:
+        changed = sorted(k for k in set(found) | set(expected) if found.get(k) != expected.get(k))
+        raise ToolError(f"{folder} changed after the run ({', '.join(changed[:5])}); not removed")
+    return folder
 
 
 def _check_one(context: ChampionContext, change: dict) -> None:
@@ -236,6 +264,8 @@ def _check_one(context: ChampionContext, change: dict) -> None:
         folder = check_path(context.level, context.working_directory, undo["path"], "edit")
         if not os.path.isdir(folder):
             raise ToolError(f"{folder} no longer exists")
+    elif kind == "run_folder":  # M3c
+        _run_folder_unchanged(context, undo)
 
 
 def undo(context: ChampionContext, number: int | None = None) -> str:
@@ -264,7 +294,7 @@ def undo(context: ChampionContext, number: int | None = None) -> str:
     if blocked:
         raise ToolError(f"#{blocked[0]['number']} ({blocked[0]['action']} by {blocked[0]['tool']}) cannot be "
                         "undone; only changes by the file tools (file_edit, file_create, file_write, "
-                        "change_set_apply, files_organize) can")
+                        "change_set_apply, files_organize) and script runs (M3c) can")
     done = [c for c in chosen if c["undone_by"]]
     if done:
         raise ToolError(f"#{done[0]['number']} was already undone by #{done[0]['undone_by']}")
