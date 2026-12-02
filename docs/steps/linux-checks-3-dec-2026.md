@@ -16,7 +16,7 @@ That is the expected CR-19 check. Merge both sections into one `pydyna:` mapping
 
     git pull
     python -m pytest -q -p no:cacheprovider tests/test_m3_scripts.py tests/test_m3b_review.py tests/test_cr19_duplicate_keys.py
-    #   expect 39 passed, 1 skipped (the CR-19 examples test needs agent sections)
+    #   expect 38 passed, 1 skipped (the CR-19 examples test needs agent sections)
     python -m pytest -q -p no:cacheprovider                    # expect 662 passed, 1 skipped
 
 ## 2. PyDyna checkout (`Champion-pydyna`)
