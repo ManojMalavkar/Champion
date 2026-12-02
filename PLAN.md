@@ -1861,6 +1861,55 @@ Decisions (user, 24-25 Nov 2026), replacing the defaults below where they differ
 - [x] Local check (user, Linux machine, 25 Nov 2026, parts 1-4 above): `pytest -q` 456 passed; copy `examples/programs/` to `~/.champion/programs/`, trust both, `champion chat --level 1.2`: "Summarise the run in runs/a", "Clean the result files in runs/a" (approval, `/changes`).
 - [ ] T2 HPC track: declare `mjob` and queue tools with `register_program` (class `remote`), path from the track's config section.
 
+#### M3 plan: code execution framework (planned 2 Dec 2026, user: plan and build overnight, push every step)
+
+Goal: an agent's generated script runs only after a static check, a reviewer verdict and the user's
+approval of that exact code, in its own run folder, with its output and files listed. Built on the
+4a executor (`run_steps`: no shell, clean environment, limits, process-group kill) and the approval
+of 4a/4d (`ask`, fingerprint). Tracks get a tool from a factory; `main` gives it to no agent by default.
+
+* M3a Script runs on the host Python (`champion/execution/scripts.py`):
+  * `ExecutionBackend` (name, file suffixes, interpreter, environment names); `HostPythonBackend`
+    (`execution.scripts.python`, empty: Champion's Python; `execution.scripts.env`, default
+    `[LD_LIBRARY_PATH]`, the fixed names of the clean environment refused).
+  * Static check of Python (AST): syntax error; calls and imports that start programs, signal
+    processes, load native code, evaluate strings, delete files or open sockets
+    (`subprocess`, `os.system`/`popen`/`exec*`/`spawn*`/`fork`/`kill`, `pty`, `ctypes`, `cffi`,
+    `eval`/`exec`/`compile`/`__import__`/`importlib`, `shutil.rmtree`, `os.remove`/`unlink`/`rmdir`,
+    `Path.unlink`/`rmdir`, `socket`, `urllib`/`http.client`/`requests`) are errors: not run.
+    Extra checks per tool (for example `check_pydyna_script`).
+  * Runtime guard in the run (Python audit hook, set before the script starts): no new processes,
+    no sockets, no `os.remove`/`rename`/`rmdir` and no file opened for writing outside the run folder.
+    Limits (documented): reads are not limited by the guard; an audit hook is not a sandbox (native
+    code could pass it, which the static check refuses).
+  * Run folder `<working folder>/<execution.scripts.runs_folder>/<date-time>-<name>-<sha8>/`
+    (default `champion_runs`); the checked script is copied there and runs there (cwd);
+    `run.log` (output) and `run.json` (SHA-256, command, exit code, time, files written, verdicts).
+  * Approval every run (class `check`): the request shows the interpreter, the script and its SHA-256,
+    the run folder and the check findings; the fingerprint covers the hash. The file is hashed again
+    just before the start: a change refuses the run.
+  * Result: exit code, PASSED/FAILED, output (capped, secrets hidden), the files written in the run
+    folder with the line count and first lines of text files.
+  * `make_script_tool(name, backend, description, extra_checks, ...)` for tracks; generic
+    `run_python_script` (right `edit`, approval always) offered to no agent by default.
+  * Verify: tests with a fake interpreter and real Python: denied call not run and no prompt; approved
+    run writes only in its run folder; a write outside is stopped by the guard; a changed file after
+    approval not run; declined: nothing run; outputs listed.
+* M3b Reviewer (policy and intent): before the prompt, a reviewer agent (`agents.script_reviewer`
+  model, default the orchestrator's) gets the user's request, the script and the findings and returns a
+  typed verdict (`allow` / `deny`, intent matches, reasons). `deny`: not run, reasons returned;
+  `allow`: the reasons are shown in the approval. Review records keyed by the script hash and the
+  request in `<state>/reviews/<sha>.json` (the same code and request are not reviewed twice).
+  A failed reviewer call: not run (fail closed). `execution.scripts.review: true`.
+  Verify: fake reviewer allow / deny / failure; record reused; the verdict is in the approval note.
+* M3c Undo of a run: a run folder is one change-list entry (`/changes`); `/undo` removes the run
+  folder. Program tools (M2) keep their "cannot be undone" note until they use run folders.
+* M3d Other backends (T3, T4): ANSA batch, META batch, PRIMER batch (JavaScript rules) on the same
+  interface; built with those tracks.
+* After M3 on `track/pydyna`: T1.4g PyDyna deck scripts run (`run_pydyna_script` from the factory, the
+  PyDyna API check as an extra check, decks written into the run folder); DPF runs keep
+  `run_dpf_script` (DPF server) and may move onto the factory later.
+
 #### M2 plan: program tools (started 24 Nov 2026)
 User, 24 Nov 2026: "start m2"; the HPC agent is built separately on its track (T2), so M2 on `main` is the generic framework only, no `mjob` port. M2 generalises step 4c (scripts) to any trusted program: a script with an interpreter line, a binary (for example `mjob`), or a script for a declared interpreter. Step 4c is done by M2.
 
