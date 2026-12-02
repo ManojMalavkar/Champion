@@ -71,8 +71,10 @@ def test_the_program_manifest_uses_the_same_loader():
         yaml.load("programs: []\nprograms: []\n", Loader=manifest._UniqueKeyLoader)  # noqa: S506
 
 
+@pytest.mark.track_agents  # sees the agents' config sections (tests/conftest.py)
 def test_an_example_file_with_a_repeated_key_is_reported(tmp_path):
-    from champion.core.config import config_sections, example_fragment_problems
+    from champion.core.config import _load_agent_sections, config_sections, example_fragment_problems
+    _load_agent_sections()
     sections = config_sections()
     if not sections:
         pytest.skip("no agent config sections on this branch")
