@@ -1908,6 +1908,8 @@ of 4a/4d (`ask`, fingerprint). Tracks get a tool from a factory; `main` gives it
 * M3d Other backends (T3, T4): ANSA batch, META batch, PRIMER batch (JavaScript rules) on the same
   interface; built with those tracks.
 * After M3 on `track/pydyna`: T1.4g - BUILT 2 Dec 2026 on track/pydyna (docs/steps/pydyna-16-deck-run.md; 16 tests; Linux pending) - PyDyna deck scripts run (`run_pydyna_script` from the factory, the
+* T1.4h - BUILT 2 Dec 2026 on track/pydyna (Linux pending): stopped DPF start scripts are reaped (daemon reaper every 5 s, also in obtain_server and stop_server); no `<defunct>` while the chat runs.
+* T1.4i - BUILT 2 Dec 2026 on track/pydyna (Linux pending): DPF-Core and DPF-Post run a saved script with run_dpf_script directly (it reads and checks the file itself); no filesystem_read or check_dpf_script first unless changing it. Rule text only; whether the model follows it is the Linux check.
   PyDyna API check as an extra check, decks written into the run folder); DPF runs keep
   `run_dpf_script` (DPF server) and may move onto the factory later.
 

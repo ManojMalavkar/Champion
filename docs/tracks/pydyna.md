@@ -225,3 +225,6 @@ EOF
 ```
 
 * T1.4g (2 Dec 2026, built, Linux pending): PyDyna deck scripts run on M3 (`run_pydyna_script` on Code: M3 check + installed-API check, reviewer, approval every run, deck written in `champion_runs/...`); run requests naming PyDyna or a deck go to Code, other `run x.py` stay with DPF-Core. See docs/steps/pydyna-16-deck-run.md.
+* T1.4h (2 Dec 2026, built, Linux pending): stopped DPF start scripts are reaped (no `<defunct>`).
+* T1.4i (2 Dec 2026, built, Linux pending): a saved DPF script is run directly with run_dpf_script (no double read first).
+* Morning checks for everything built on 2 Dec 2026: docs/steps/linux-checks-3-dec-2026.md.
