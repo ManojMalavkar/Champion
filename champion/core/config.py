@@ -119,6 +119,12 @@ DEFAULTS: dict[str, Any] = {
         "max_cpu_seconds": 300,
         "max_output_file_bytes": 100 * MiB,
         "max_command_file_bytes": 8 * GiB,  # largest file a shell command may write (step 4a)
+        "scripts": {  # M3: generated scripts run in run folders after a check and the user's approval
+            "python": None,  # host Python for script runs; None = Champion's Python
+            "env": ["LD_LIBRARY_PATH"],  # copied from Champion's environment into a run (shared-library Python)
+            "runs_folder": "champion_runs",  # inside the working folder
+            "review": False,  # M3b: a reviewer agent checks policy and intent before the prompt
+        },
     },
     "edit": {
         "full_backup": False,
@@ -609,6 +615,27 @@ def validate(data: dict) -> list[str]:
             elif name.upper() in CHECK_ENV_FIXED or re.search(SECRET_NAME, name, re.IGNORECASE):
                 errors.append(f"coder.check_env: {name} cannot be passed to checks (fixed by Champion or "
                               "possibly a secret)")
+    scripts = get("execution.scripts")  # M3
+    if not isinstance(scripts, dict):
+        errors.append("execution.scripts must be a mapping")
+    else:
+        python = scripts.get("python")
+        if python is not None and not (isinstance(python, str) and python.startswith("/")):
+            errors.append(f"execution.scripts.python must be an absolute path or null (got {python!r})")
+        names = scripts.get("env")
+        if not isinstance(names, list) or not all(isinstance(n, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", n)
+                                                  for n in names):
+            errors.append(f"execution.scripts.env must be a list of environment variable names (got {names!r})")
+        else:
+            for name in names:
+                if name.upper() in CHECK_ENV_FIXED or name.upper() == "TMPDIR" or re.search(SECRET_NAME, name, re.IGNORECASE):
+                    errors.append(f"execution.scripts.env: {name} cannot be passed to script runs (fixed by Champion "
+                                  "or possibly a secret)")
+        folder = scripts.get("runs_folder")
+        if not (isinstance(folder, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", folder) and folder not in (".", "..")):
+            errors.append(f"execution.scripts.runs_folder must be a folder name inside the working folder (got {folder!r})")
+        if not isinstance(scripts.get("review"), bool):
+            errors.append("execution.scripts.review must be true or false")
     fraction = get("edit.approval_max_changed_fraction")
     if isinstance(fraction, bool) or not isinstance(fraction, (int, float)) or not 0 < fraction <= 1:
         errors.append(f"edit.approval_max_changed_fraction must be a number above 0 and at most 1 (got {fraction!r})")

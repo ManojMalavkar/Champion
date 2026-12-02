@@ -96,6 +96,11 @@ execution:
   max_cpu_seconds: 300
   max_output_file_bytes: 104857600  # 100 MiB largest file generated code may write
   max_command_file_bytes: 8589934592  # 8 GiB largest file a shell command may write (cp of a model)
+  scripts:                      # M3: generated scripts run in run folders after a check and your approval
+    python: null                 # host Python for script runs; null = Champion's Python
+    env: [LD_LIBRARY_PATH]       # copied into a run (a shared-library Python needs it)
+    runs_folder: champion_runs   # inside the working folder
+    review: false                # M3b: a reviewer agent checks policy and intent first
 
 edit:
   full_backup: false                # true = full copy before editing a large deck
