@@ -2,9 +2,8 @@
 
 Logo files: ``champion/tui/assets/m_logo.png`` (still: Idle) and ``m_logo.gif``
 (animation: Thinking and Working). With Pillow installed both are drawn with
-braille dots (2 x 4 dots per cell, dots half the size of half blocks; user's
-choice 2 Dec 2026); a white or transparent background becomes the terminal
-background, and the image is cropped to the logo first. Without
+half blocks (two pixels per cell); a white or transparent background becomes
+the terminal background, and the image is cropped to the logo first. Without
 Pillow or the files, a text M in the logo's blue-to-cyan gradient is shown
 (its gradient moves while busy). Error is always the text M in red.
 
@@ -29,9 +28,7 @@ from textual.widget import Widget
 ASSETS = Path(__file__).resolve().parent / "assets"
 LOGO_PNG = ASSETS / "m_logo.png"
 LOGO_GIF = ASSETS / "m_logo.gif"
-LOGO_CELLS = (12, 5)  # width, height in cells (24 x 20 braille dots); at 10 x 4 the M's notch and gap were lost
-# braille dot bits by [row][column] inside one cell (U+2800 + bits)
-BRAILLE_BITS = ((0x01, 0x08), (0x02, 0x10), (0x04, 0x20), (0x40, 0x80))
+LOGO_CELLS = (12, 5)  # width, height in cells (12 x 10 pixels); at 10 x 4 the M's notch and gap were lost
 TEXT_M = ("█▙   ▟█", "██▙ ▟██", "█ ▜█▛ █", "█     █")
 GRADIENT = ("#0b3dff", "#0a5cff", "#0a7dff", "#099eff", "#0bbcf7", "#0fd6f5", "#13ecf5")
 ERROR_COLOR = "#ff4040"
@@ -65,7 +62,7 @@ def _ink_box(frame):
 
 
 def image_lines(path: Path | None, width: int = LOGO_CELLS[0], height: int = LOGO_CELLS[1]) -> list[Text] | None:
-    """The first frame of ``path`` as ``height`` lines of braille dots, or None if Pillow or the file is missing."""
+    """The first frame of ``path`` as ``height`` lines of half blocks, or None if Pillow or the file is missing."""
     if path is None:
         return None
     try:
@@ -78,12 +75,12 @@ def image_lines(path: Path | None, width: int = LOGO_CELLS[0], height: int = LOG
             frame = image.convert("RGBA")
     except (OSError, ValueError):
         return None
-    return _braille(frame, _ink_box(frame), width, height)
+    return _half_blocks(frame, _ink_box(frame), width, height)
 
 
 def gif_frames(path: Path | None, width: int = LOGO_CELLS[0],
                height: int = LOGO_CELLS[1]) -> list[tuple[list[Text], float]]:
-    """The non-empty frames of an animated image as (braille lines, seconds), all cropped with one
+    """The non-empty frames of an animated image as (half-block lines, seconds), all cropped with one
     box (the union of the frames' boxes). Empty list if Pillow or the file is missing."""
     if path is None:
         return []
@@ -102,40 +99,32 @@ def gif_frames(path: Path | None, width: int = LOGO_CELLS[0],
         return []
     union = (min(b[0] for _, _, b in shown), min(b[1] for _, _, b in shown),
              max(b[2] for _, _, b in shown), max(b[3] for _, _, b in shown))
-    return [(_braille(frame, union, width, height), ms / 1000) for frame, ms, _ in shown]
+    return [(_half_blocks(frame, union, width, height), ms / 1000) for frame, ms, _ in shown]
 
 
-def _braille(frame, box, width: int, height: int) -> list[Text]:
-    """``frame`` cropped to ``box`` on a canvas of width x 2 by height x 4 dots; each cell is one
-    braille character in the mean colour of its lit dots (a cell has one colour)."""
+def _half_blocks(frame, box, width: int, height: int) -> list[Text]:
     from PIL import Image
-    # an image with a transparent background: only transparency is background, so the logo's
-    # near-white highlights stay dots (with white = background they left holes at braille size)
-    alpha_only = frame.getchannel("A").getextrema()[0] < 128
     if box:
         frame = frame.crop(box)
-    dots_w, dots_h = width * 2, height * 4
-    scale = min(dots_w / frame.width, dots_h / frame.height)
+    scale = min(width / frame.width, height * 2 / frame.height)
     size = (max(1, round(frame.width * scale)), max(1, round(frame.height * scale)))
     small = frame.resize(size, Image.LANCZOS)
-    canvas = Image.new("RGBA", (dots_w, dots_h), (0, 0, 0, 0))
-    canvas.paste(small, ((dots_w - size[0]) // 2, (dots_h - size[1]) // 2))
+    canvas = Image.new("RGBA", (width, height * 2), (0, 0, 0, 0))
+    canvas.paste(small, ((width - size[0]) // 2, (height * 2 - size[1]) // 2))
     lines = []
     for row in range(height):
         line = Text()
         for col in range(width):
-            bits, lit = 0, []
-            for dy, bit_row in enumerate(BRAILLE_BITS):
-                for dx, bit in enumerate(bit_row):
-                    pixel = canvas.getpixel((col * 2 + dx, row * 4 + dy))
-                    if (pixel[3] >= 128) if alpha_only else not _transparent(pixel):
-                        bits |= bit
-                        lit.append(pixel)
-            if not bits:
+            top, bottom = canvas.getpixel((col, 2 * row)), canvas.getpixel((col, 2 * row + 1))
+            clear_top, clear_bottom = _transparent(top), _transparent(bottom)
+            if clear_top and clear_bottom:
                 line.append(" ")
-                continue
-            mean = tuple(sum(p[i] for p in lit) // len(lit) for i in range(3))
-            line.append(chr(0x2800 + bits), Style(color=_hex(mean)))
+            elif clear_top:
+                line.append("▄", Style(color=_hex(bottom)))
+            elif clear_bottom:
+                line.append("▀", Style(color=_hex(top)))
+            else:
+                line.append("▀", Style(color=_hex(top), bgcolor=_hex(bottom)))
         lines.append(line)
     return lines
 

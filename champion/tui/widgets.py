@@ -46,22 +46,53 @@ class Panel(Static):
         self.update(text)
 
 
-# Title: one row of bold white "Champion" (user's choice, 2 Dec 2026: the block letters were too
-# big; braille letters in one row were unreadable). The "m" is not written: the M logo is beside it.
+# Title banner: "Champion" in a 2-row half-block font (4 pixel rows), white, bold. The "m" was
+# dropped from the header at the user's request (2 Dec 2026): the animated M logo sits beside it.
+# Terminals cannot scale fonts, so a compact block-letter title is drawn instead (user request).
+# Size (user: 75%, 2 Dec 2026): rows are whole cells, so the 3-row font became 2 rows (67% high,
+# 31 instead of 37 columns = 84% wide).
+TITLE_FONT = {
+    "m": (".....", "####.", "#.#.#", "#.#.#"),
+    "C": (".##", "#..", "#..", ".##"),
+    "h": ("#..", "###", "#.#", "#.#"),
+    "a": ("...", ".##", "#.#", ".##"),
+    "p": ("...", "##.", "###", "#.."),
+    "i": ("#", ".", "#", "#"),
+    "o": ("...", ".#.", "#.#", ".#."),
+    "n": ("...", "##.", "#.#", "#.#"),
+}
+TITLE_ROWS = 2
 TITLE_COLOR = "#ffffff"
 STATUS_COLORS = {"error": "bold #ff4040", "waiting for approval": "bold #ffb000"}
 STATUS_COLOR = "#7fd8f5"
 
 
-class TitleBanner(Panel):
-    """The header title: one row, bold white "Champion", the state after it in its colour.
-    ``plain`` stays "Champion · <state>"."""
+def title_art(word: str) -> list[str]:
+    """TITLE_ROWS text rows of ``word`` drawn with half blocks; one blank column between letters."""
+    rows = [""] * TITLE_ROWS
+    for index, char in enumerate(word):
+        glyph = TITLE_FONT[char]
+        for row in range(TITLE_ROWS):
+            top, bottom = glyph[2 * row], glyph[2 * row + 1]
+            rows[row] += "".join("█" if t == "#" and b == "#" else "▀" if t == "#" else "▄" if b == "#" else " "
+                                 for t, b in zip(top, bottom))
+            if index < len(word) - 1:
+                rows[row] += " "
+    return rows
 
-    DEFAULT_CSS = "TitleBanner { height: 1; }"
+
+class TitleBanner(Panel):
+    """The header title: block-letter "Champion" (2 rows) with the state after it on the last
+    row, or one bold line when the header is too narrow. ``plain`` stays "Champion · <state>".
+    The width is read at every render, so resizing the terminal switches between the two forms."""
+
+    DEFAULT_CSS = "TitleBanner { height: auto; }"
     WORD = "Champion"
 
     def __init__(self, text: str = WORD, **kwargs) -> None:
         super().__init__(text, **kwargs)
+        self._art = title_art(self.WORD)
+        self.art_width = len(self._art[0])
         self.status = ""
 
     def set_text(self, text: Text | str) -> None:
@@ -71,18 +102,37 @@ class TitleBanner(Panel):
         self.plain = plain
         self.status = plain.split(" · ", 1)[1] if " · " in plain else ""
         self.updates += 1
-        self.refresh()
+        self.refresh(layout=True)
 
     def _status_text(self) -> Text:
         if not self.status:
             return Text()
         return Text(f"  · {self.status}", style=STATUS_COLORS.get(self.status, STATUS_COLOR))
 
+    def uses_art(self, width: int | None = None) -> bool:
+        width = self.size.width if width is None else width
+        return width >= self.art_width + len(self._status_text().plain) or (width == 0)
+
+    def lines(self, width: int | None = None) -> list[Text]:
+        if not self.uses_art(width):
+            line = Text()
+            line.append(self.WORD, style=f"bold {TITLE_COLOR}")
+            line.append_text(self._status_text())
+            return [line]
+        lines = []
+        for row, art in enumerate(self._art):
+            line = Text()
+            line.append(art, style=f"bold {TITLE_COLOR}")
+            if row == TITLE_ROWS - 1:
+                line.append_text(self._status_text())
+            lines.append(line)
+        return lines
+
+    def on_resize(self) -> None:
+        self.refresh(layout=True)  # 2 rows <-> 1 row when the width crosses the art width
+
     def render(self) -> Text:
-        line = Text(no_wrap=True)
-        line.append(self.WORD, style=f"bold {TITLE_COLOR}")
-        line.append_text(self._status_text())
-        return line
+        return Text("\n").join(self.lines())
 
 
 def heading(title: str) -> Text:
