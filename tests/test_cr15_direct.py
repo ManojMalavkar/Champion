@@ -144,3 +144,18 @@ def test_check_spec_refuses_bad_direct_answers():
     listed = SpecialistSpec(name="cr15_list", title="L", description="L.", instructions="L.",
                             tools=(cr15_fields,), direct_answers=[FIELDS])
     assert "direct_answers must be a tuple of DirectAnswer" in check_spec(listed)
+
+
+FINAL = DirectAnswer(tool="cr15_fields", match=fields_request, final=True)
+
+
+@pytest.mark.parametrize("name", ["*BAD", "*CRASH"])
+def test_a_final_direct_answer_shows_its_error_and_no_model_is_called(make, name):
+    rt, top = make(group(FINAL))  # no scripted output: a model call would fail
+    turn = asyncio.run(rt.ask(f"Show the fields of {name}."))
+    assert turn.text.startswith(HEADER + "\n") and turn.usage.requests == 0 and top.calls == []
+    assert ("ERROR: bad" if name == "*BAD" else "An error occurred while running the tool") in turn.text
+
+
+def test_final_is_off_by_default():
+    assert DirectAnswer(tool="t", match=fields_request).final is False
