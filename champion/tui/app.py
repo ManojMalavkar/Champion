@@ -3,7 +3,7 @@
 2 Dec 2026 (user): no fixed header. The tabs are the top row; the animated M, title and Working/Base
 are a welcome card, the first item of the conversation, which scrolls away. Slash commands come from
 one registry (``commands.py``) with suggestions just above the input. Two layouts: normal (tabs,
-conversation, right panel) and small (conversation only, for small SSH terminals).
+conversation, right panel) and small (tabs and conversation, no right panel; small SSH terminals).
 
 Layout follows docs/tracks/tui.md. The shell shows what the core already has
 (model, tokens, access counts, changes, agents from the registry) and says
@@ -36,7 +36,7 @@ from textual import events, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Button, TabbedContent, TabPane, Tabs
+from textual.widgets import Button, TabbedContent, TabPane
 
 from champion.chat import answer, describe_error, format_event
 from champion.core.hooks import ToolEvent
@@ -53,7 +53,8 @@ TITLE = "Champion"  # card title; the "m" was dropped at the user's request (2 D
 TABS = (("conversation", "Conversation"), ("settings", "Settings"), ("paths", "Paths & Access"),
         ("files", "Modified Files"), ("history", "Session History"), ("hpc", "HPC Jobs"))
 # Two layouts (user, 2 Dec 2026): normal from SMALL_WIDTH x SMALL_HEIGHT up (tabs, conversation, right
-# panel; F6 hides the panel), small below it (conversation only). Below MIN_* only a message.
+# panel; F6 hides the panel), small below it (tabs stay, the right panel is hidden; user, 3 Dec 2026).
+# Below MIN_* only a message.
 SMALL_WIDTH, SMALL_HEIGHT = 90, 24
 MIN_WIDTH, MIN_HEIGHT = 40, 10
 REFRESH_SECONDS = 2.0
@@ -180,28 +181,19 @@ class ChampionApp(App):
             message.set_text(Text(f"Terminal too small: {width}x{height}. "
                                   f"Champion needs at least {MIN_WIDTH}x{MIN_HEIGHT}."))
         small = width < SMALL_WIDTH or height < SMALL_HEIGHT
-        self.small_layout = small
-        tabs = self.base_query("#tabs", TabbedContent)
-        tabs.query_one(Tabs).display = not small  # small: conversation only, no tab bar
-        if small and tabs.active != "conversation":
-            tabs.active = "conversation"
+        self.small_layout = small  # small: only the right panel is hidden, the tabs stay
         right = self.base_query("#right")
         right.display = False if small else (self._right_choice if self._right_choice is not None else True)
 
     def action_toggle_right(self) -> None:
         if self.small_layout:
-            return  # the small layout shows the conversation only
+            return  # the small layout has no right panel
         right = self.base_query("#right")
         self._right_choice = not right.display
         right.display = self._right_choice
 
     def show_tab(self, tab: str) -> None:
-        """Open a tab (slash commands); the small layout has no tabs, so it says so instead."""
-        if self.small_layout:
-            label = dict(TABS)[tab]
-            self.command_note(f"{label} is not shown in the small layout: make the terminal at least "
-                              f"{SMALL_WIDTH}x{SMALL_HEIGHT}.")
-            return
+        """Open a tab (slash commands /paths, /jobs, /changes), in both layouts."""
         self.base_query("#tabs", TabbedContent).active = tab
 
     def command_note(self, text: str) -> None:

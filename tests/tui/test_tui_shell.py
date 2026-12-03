@@ -122,7 +122,7 @@ def test_tui_normal_layout_shows_right_panel_f6_toggles(tmp_path):
     run_app(app, (100, 40), check)
 
 
-def test_tui_small_layout_conversation_only_and_back(tmp_path):
+def test_tui_small_layout_hides_right_panel_keeps_tabs(tmp_path):
     app = ChampionApp(make_runtime(tmp_path), clock=lambda: FIXED, logo_path=None)
 
     async def check(app, pilot):
@@ -134,8 +134,14 @@ def test_tui_small_layout_conversation_only_and_back(tmp_path):
             await pilot.pause()
             await pilot.pause()
             assert app.small_layout and app.query_one("#main").display, size
-            assert not tabs.query_one(Tabs).display and not right.display, size  # no tab bar, no panel
-            assert tabs.active == "conversation" and app.query_one("#chat-input").region.height > 0, size
+            assert not right.display, size  # only the right panel is hidden (user, 3 Dec 2026)
+            assert tabs.query_one(Tabs).display and tabs.query_one(Tabs).region.y == 0, size  # tabs stay
+            assert tabs.active == "files", size  # the open tab is kept
+            tabs.active = "conversation"
+            await pilot.pause()
+            assert app.query_one("#chat-input").region.height > 0, size
+            tabs.active = "files"
+            await pilot.pause()
             assert app.query_one("#footer").region.height == 1, size
             await pilot.press("f6")  # nothing to toggle in the small layout
             assert not right.display, size
@@ -143,6 +149,7 @@ def test_tui_small_layout_conversation_only_and_back(tmp_path):
         await pilot.pause()
         await pilot.pause()
         assert not app.small_layout and tabs.query_one(Tabs).display and right.display
+        assert tabs.active == "files"
 
     run_app(app, (140, 40), check)
 

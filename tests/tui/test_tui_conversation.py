@@ -407,14 +407,14 @@ def test_tui_slash_click_argument_tabs_and_small_layout(tmp_path):
         assert "track T2" in note and '"458721" was not used' in note and model.calls == []
         await send(app, pilot, "/changes")
         assert tabs.active == "files"
-        await pilot.resize_terminal(80, 22)  # small layout: conversation only
+        tabs.active = "conversation"
+        await pilot.resize_terminal(80, 22)  # small layout: no right panel, tabs stay
         await pilot.pause()
         await pilot.pause()
-        assert tabs.active == "conversation" and not tabs.query_one(Tabs).display
-        assert not app.query_one("#right").display and app.query_one("#footer").display
+        assert tabs.query_one(Tabs).display and not app.query_one("#right").display
+        assert app.query_one("#footer").display
         await send(app, pilot, "/jobs")
-        assert tabs.active == "conversation"
-        assert "not shown in the small layout" in items(app, NoteLine)[-1].message
+        assert tabs.active == "hpc"  # the commands open tabs in the small layout too
 
     run_app(app, check)
 
