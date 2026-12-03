@@ -25,7 +25,7 @@ from textual.widgets import Button, Markdown, Static, TextArea
 
 from champion.core.hooks import ToolEvent
 from champion.tui.commands import REGISTRY, SlashCommand, suggestions
-from champion.tui.logo import LOGO_GIF, LOGO_PNG, LogoState
+from champion.tui.logo import LOGO_PNG, LogoState
 from champion.tui.state import ORCHESTRATOR
 from champion.tui.widgets import SourceRow, TitleBanner
 
@@ -34,11 +34,14 @@ COMMANDS = ("/help", "/level", "/access", "/audit", "/changes", "/undo", "/new",
 EXIT_COMMANDS = ("/exit", "/quit")
 # One shortcut line (user's look request, 1 Dec 2026): (key, label, priority); on a narrow pane the
 # highest priority numbers are hidden first, so the line never wraps.
-HINT_ITEMS = (("Ctrl+S", "Send", 0), ("Enter", "Newline", 1), ("↑↓", "History", 4),
-              ("Ctrl+C", "Cancel", 2), ("F6", "Panel", 5), ("Ctrl+Q", "Quit", 3))
+# 3 Dec 2026 (user): Ctrl+C copies and Ctrl+V pastes (the input's own Textual keys); Esc or the Stop
+# button (the Send button while a request runs) stops the request.
+HINT_ITEMS = (("Ctrl+S", "Send", 0), ("Enter", "Newline", 1), ("Esc", "Stop", 2),
+              ("Ctrl+C/V", "Copy/Paste", 3), ("↑↓", "History", 5), ("F6", "Panel", 6), ("Ctrl+Q", "Quit", 4))
 HINT_SEP = " │ "
 HINT = HINT_SEP.join(f"{key} {label}" for key, label, _ in HINT_ITEMS)
-BUSY_HINT = "working... Ctrl+C cancels this request"
+BUSY_HINT = "working... Esc or ■ Stop ends this request"
+SEND_LABEL, STOP_LABEL = "Send ➤", "■ Stop"  # one button: Send, and Stop while a request runs
 KEY_COLOR, LABEL_COLOR, SEP_COLOR = "#8a93a3", "#5f6b7a", "#3a4656"  # dim grays
 PLACEHOLDER_COLOR = "#8a93a3"
 
@@ -150,21 +153,19 @@ class ChatInput(TextArea):
 
 
 class WelcomeCard(Vertical):
-    """The first conversation item (2 Dec 2026; replaces the fixed header): the animated M, the title,
+    """The first conversation item (2 Dec 2026; replaces the fixed header): the still M, the title,
     Working and Base as they are when the card is drawn, and the key slash commands. It scrolls away
     with the conversation and is not updated later; a later change is a new conversation event."""
 
-    def __init__(self, working: Any = None, base: Any = None, *, logo_path: Any = LOGO_PNG,
-                 logo_gif: Any = LOGO_GIF, reduced_motion: bool = False, **kwargs) -> None:
+    def __init__(self, working: Any = None, base: Any = None, *, logo_path: Any = LOGO_PNG, **kwargs) -> None:
         super().__init__(classes="welcome", **kwargs)
         self._working, self._base = working, base
-        self._logo = (logo_path, logo_gif, reduced_motion)
+        self._logo_path = logo_path
         self.commands_text = command_list([c for c in REGISTRY if c.in_card])
 
     def compose(self):
-        path, gif, reduced = self._logo
         with Horizontal(classes="welcome-top"):
-            yield LogoState(path, gif, reduced_motion=reduced, id="logo")
+            yield LogoState(self._logo_path, id="logo")  # still M (no animation, user 3 Dec 2026)
             with Vertical(classes="welcome-text"):
                 yield TitleBanner(id="title")
                 yield SourceRow("working", self._working, id="working-row")

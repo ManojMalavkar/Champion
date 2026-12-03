@@ -2,6 +2,8 @@
 
 Track T9 (`track/tui`), plan in `docs/tracks/tui.md`. Built 1 Dec 2026 after T9.4.
 
+> Removed 3 Dec 2026 at the user's request: the M is on the welcome card, which scrolls away, so it is now a still logo. `gif_frames`, the timer, `--reduced-motion` and `CHAMPION_TUI_REDUCED_MOTION` are gone; `m_logo.gif` is kept but not used. This page is history.
+
 ## What was built (`champion/tui/logo.py`)
 * Idle: the still PNG (no timer runs, the header does not redraw).
 * Thinking (request running, no tool open): the GIF at half speed. Working (a tool is open): the GIF at its own speed.

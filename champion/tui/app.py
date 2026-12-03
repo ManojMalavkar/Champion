@@ -16,9 +16,10 @@ new loop per request gave "Event loop is closed" on every second request). A
 Textual thread worker waits for each request, so the UI stays responsive and
 a blocking approver can be added in T9.4. Requests go through
 ``champion.chat.answer``. UI updates from the worker go
-through ``call_from_thread``. Ctrl+C cancels the running request. The logo
-state follows the turn: thinking (no tool open), working (a tool runs), idle,
-error (the request ended with an error); the pulse comes in T9.2.
+through ``call_from_thread``. Esc or the Stop button (the Send button while a
+request runs) cancels the running request; Ctrl+C copies and Ctrl+V pastes in
+the input (user, 3 Dec 2026). The runtime state (thinking, working, idle,
+error) is in ``ui_state``; the M on the welcome card is a still logo.
 """
 
 from __future__ import annotations
@@ -42,9 +43,10 @@ from champion.chat import answer, describe_error, format_event
 from champion.core.hooks import ToolEvent
 from champion.agents.orchestrator import DECLINED_ANSWER
 from champion.tui.commands import SlashCommand, parse as parse_command
-from champion.tui.conversation import (BUSY_HINT, HINT, ActionBlock, ApprovalScreen, ChatInput, ConversationView,
-                                       HintBar, SlashSuggestions, TeeRuntime, WelcomeCard, command_word)
-from champion.tui.logo import LOGO_GIF, LOGO_PNG, LogoState, reduced_motion_from_env
+from champion.tui.conversation import (BUSY_HINT, HINT, SEND_LABEL, STOP_LABEL, ActionBlock, ApprovalScreen,
+                                       ChatInput, ConversationView, HintBar, SlashSuggestions, TeeRuntime,
+                                       WelcomeCard, command_word)
+from champion.tui.logo import LOGO_PNG
 from champion.tui.state import (ORCHESTRATOR, ChampionUIState, apply_event, approval_done, build_state,
                                 finish_turn, mark_waiting, start_turn)
 from champion.tui.widgets import AgentSoftware, AgentUsage, ContextSummary, Panel, ResourceUsage, StatusFooter
@@ -78,20 +80,20 @@ class ChampionApp(App):
     CSS_PATH = "theme.tcss"
     TITLE = TITLE
     BINDINGS = [Binding("f6", "toggle_right", "Right panel", priority=True), Binding("ctrl+q", "quit", "Quit"),
-                Binding("ctrl+c", "cancel_turn", "Cancel", priority=True),
+                # Esc stops a request (the input uses Esc first to close the slash suggestions; the
+                # approval dialog uses it for No). Ctrl+C is not bound here with priority, so the
+                # input's own Ctrl+C copies (Ctrl+V pastes, Ctrl+X cuts); outside the input it does
+                # nothing (Textual's default would show a "press Ctrl+Q to quit" notice).
+                Binding("escape", "cancel_turn", "Stop"), Binding("ctrl+c", "copy_outside", show=False),
                 Binding("ctrl+s", "send", "Send", priority=True)]  # Enter is the new line (user's choice)
 
     def __init__(self, runtime: Any, *, clock: Callable[[], datetime] = datetime.now,
-                 logo_path: Path | None = LOGO_PNG, logo_gif: Path | None = LOGO_GIF,
-                 reduced_motion: bool | None = None) -> None:
+                 logo_path: Path | None = LOGO_PNG) -> None:
         super().__init__()
         self.runtime = runtime
         self.ui_state: ChampionUIState = build_state(runtime)
         self._clock = clock
         self._logo_path = logo_path
-        self._logo_gif = logo_gif
-        # T9.2: --reduced-motion, else CHAMPION_TUI_REDUCED_MOTION (Settings tab later, T9.12)
-        self.reduced_motion = reduced_motion_from_env() if reduced_motion is None else reduced_motion
         self._right_choice: bool | None = None  # set by F6; None = shown in the normal layout
         self.small_layout = False
         self.busy = False
@@ -124,12 +126,11 @@ class ChampionApp(App):
                                     # Working/Base read once from the state the core gives (None until
                                     # CR-T9-4); the TUI keeps no copy of them
                                     yield WelcomeCard(self.ui_state.working_context, self.ui_state.base_context,
-                                                      logo_path=self._logo_path, logo_gif=self._logo_gif,
-                                                      reduced_motion=self.reduced_motion, id="welcome")
+                                                      logo_path=self._logo_path, id="welcome")
                                 yield SlashSuggestions(id="suggestions")
                                 with Horizontal(id="input-row"):
                                     yield ChatInput(id="chat-input")
-                                    send = Button("➤", id="send", tooltip="Send (Ctrl+S)")
+                                    send = Button(SEND_LABEL, id="send", tooltip="Send (Ctrl+S)")
                                     send.can_focus = False  # click only; a focusable widget here pulls the tabs back
                                     yield send
                                 yield HintBar(HINT, id="input-hint")
@@ -166,7 +167,6 @@ class ChampionApp(App):
         """Read the core again; widgets whose text did not change are not redrawn."""
         self.ui_state = build_state(self.runtime, status=self.ui_state.runtime_status, previous=self.ui_state)
         state = self.ui_state
-        self.base_query(LogoState).state = state.runtime_status  # the M on the welcome card
         self.base_query(AgentUsage).show(state)
         self.base_query(AgentSoftware).show(state)
         self.base_query(ContextSummary).show(state)
@@ -270,11 +270,25 @@ class ChampionApp(App):
         chat_input.focus()
 
     def update_send_arrow(self) -> None:
-        """The arrow is dim while the input is empty and highlighted when there is text to send."""
-        ready = bool(self.base_query(ChatInput).text.strip())
-        self.base_query("#send", Button).set_class(ready, "-ready")
+        """One button (user, 3 Dec 2026): Send (grey while the input is empty, cyan with text to send);
+        while a request runs it is Stop (red) and stops the request."""
+        button = self.base_query("#send", Button)
+        if self.busy:
+            button.label, button.tooltip = STOP_LABEL, "Stop this request (Esc)"
+            button.set_class(False, "-ready")
+            button.set_class(True, "-stop")
+            return
+        button.label, button.tooltip = SEND_LABEL, "Send (Ctrl+S)"
+        button.set_class(False, "-stop")
+        button.set_class(bool(self.base_query(ChatInput).text.strip()), "-ready")
+
+    def action_copy_outside(self) -> None:
+        """Ctrl+C when the input does not have the focus: nothing to copy (the input copies itself)."""
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "send" and self.busy:
+            self.action_cancel_turn()  # the button is Stop while a request runs
+            return
         if event.button.id == "send":
             self.action_send()
             if not self.busy:
@@ -307,7 +321,7 @@ class ChampionApp(App):
         self.busy = True
         chat_input = self.base_query(ChatInput)
         chat_input.disabled = True
-        self.base_query("#send", Button).disabled = True
+        self.update_send_arrow()  # Send becomes Stop
         self.base_query("#input-hint", HintBar).set_text(BUSY_HINT)
         self.base_query(SlashSuggestions).hide()
         self._actions = view.start_actions()
@@ -449,7 +463,7 @@ class ChampionApp(App):
         self.busy = False
         chat_input = self.base_query(ChatInput)
         chat_input.disabled = False
-        self.base_query("#send", Button).disabled = False
+        self.update_send_arrow()  # Stop becomes Send again
         chat_input.focus()
         self.base_query("#input-hint", HintBar).set_text(HINT)
         finish_turn(self.ui_state.agents, outcome)

@@ -20,11 +20,11 @@ from champion.core.hooks import ToolEvent  # noqa: E402
 from textual.widgets import TabbedContent, Tabs  # noqa: E402
 
 from champion.tui import commands  # noqa: E402
-from champion.tui.conversation import (ARM_SECONDS, HINT, ActionBlock, AnswerMessage, ApprovalScreen,  # noqa: E402
+from champion.tui.conversation import (ARM_SECONDS, HINT, HINT_ITEMS, HINT_SEP, SEND_LABEL,  # noqa: E402
+                                       STOP_LABEL, ActionBlock, AnswerMessage, ApprovalScreen,
                                        ChatInput, ContextEvent, ConversationView, HintBar, NoteLine,
                                        SlashSuggestions, UserMessage, WelcomeCard, command_word)
-from champion.tui.logo import (LOGO_CELLS, LOGO_GIF, LOGO_PNG, LogoState, gif_frames,  # noqa: E402
-                               image_lines, reduced_motion_from_env)
+from champion.tui.logo import LOGO_PNG, LogoState, image_lines  # noqa: E402
 from champion.tui.widgets import Panel  # noqa: E402
 
 FIXED = datetime(2026, 11, 22, 10, 0, 0)
@@ -127,7 +127,7 @@ def test_tui_question_right_answer_left_no_labels(tmp_path):
         assert "you>" not in shown and "champion>" not in shown  # no speaker labels
         assert items(app, ActionBlock) == []  # no tool call, no action block
         assert app.query_one("#tokens", Panel).plain == "Total Tokens: 120"
-        assert app.query_one(LogoState).state == "idle"
+        assert app.ui_state.runtime_status == "idle"
         assert app.query_one(ChatInput).text == "" and not app.query_one(ChatInput).disabled
 
     run_app(app, check)
@@ -144,7 +144,7 @@ def test_tui_requests_share_one_loop_no_event_loop_closed(tmp_path):
             await wait_turn(app, pilot)
         assert [a.message for a in items(app, AnswerMessage)] == [no_tool("one"), "two", no_tool("three")]
         assert not [n for n in items(app, NoteLine) if n.kind == "error"]
-        assert app.query_one(LogoState).state == "idle"
+        assert app.ui_state.runtime_status == "idle"
         threads.append(app._requests_thread)
         for line in app.query_one("#resources", Panel).plain.splitlines():
             assert len(line) <= 28, line  # right panel lines do not wrap
@@ -185,7 +185,7 @@ def test_tui_tool_calls_shown_in_action_block(tmp_path):
     run_app(app, check)
 
 
-def test_tui_error_keeps_app_usable_and_logo_red(tmp_path):
+def test_tui_error_keeps_app_usable(tmp_path):
     model = FakeModel([])  # no scripted output: the model raises
     app = make_app(tmp_path, model)
 
@@ -194,18 +194,17 @@ def test_tui_error_keeps_app_usable_and_logo_red(tmp_path):
         await wait_turn(app, pilot)
         errors = [n for n in items(app, NoteLine) if n.kind == "error"]
         assert errors and errors[0].message.startswith("Error: AssertionError")
-        assert app.query_one(LogoState).state == "error"
         assert app.ui_state.runtime_status == "error"
         model.outputs.append(text("ok now"))
         await send(app, pilot, "again")
         await wait_turn(app, pilot)
         assert [a.message for a in items(app, AnswerMessage)] == [no_tool("ok now")]
-        assert app.query_one(LogoState).state == "idle"
+        assert app.ui_state.runtime_status == "idle"
 
     run_app(app, check)
 
 
-def test_tui_ctrl_c_cancels_running_request(tmp_path):
+def test_tui_esc_stops_running_request_ctrl_c_does_not(tmp_path):
     model = SlowModel()
     app = make_app(tmp_path, model)
 
@@ -216,13 +215,16 @@ def test_tui_ctrl_c_cancels_running_request(tmp_path):
                 break
             await asyncio.sleep(0.05)
         assert app.busy and app.query_one(ChatInput).disabled
-        assert "Ctrl+C" in app.query_one("#input-hint", HintBar).plain
-        await pilot.press("ctrl+c")
+        assert "Esc" in app.query_one("#input-hint", HintBar).plain
+        await pilot.press("ctrl+c")  # Ctrl+C copies now: it does not stop the request (user, 3 Dec 2026)
+        await asyncio.sleep(0.3)
+        assert app.busy and app.is_running
+        await pilot.press("escape")  # Esc stops
         await wait_turn(app, pilot, timeout=5)
         assert any(n.kind == "stopped" and "Stopped by the user" in n.message for n in items(app, NoteLine))
-        assert app.query_one(LogoState).state == "idle"
+        assert app.ui_state.runtime_status == "idle"
         assert not app.query_one(ChatInput).disabled
-        assert app.is_running  # Ctrl+C did not quit the app
+        assert app.is_running  # Esc did not quit the app
 
     run_app(app, check)
 
@@ -245,11 +247,13 @@ def test_tui_enter_sends_newline_keys_add_lines(tmp_path):
     run_app(app, check)
 
 
-def test_tui_send_button_sends_and_is_disabled_while_running(tmp_path):
+def test_tui_send_button_becomes_stop_while_running(tmp_path):
     model = SlowModel()
     app = make_app(tmp_path, model)
 
     async def check(app, pilot):
+        button = app.query_one("#send")
+        assert str(button.label) == SEND_LABEL and not button.has_class("-stop")
         app.query_one(ChatInput).text = "via button"
         await pilot.click("#send")
         for _ in range(100):
@@ -257,10 +261,16 @@ def test_tui_send_button_sends_and_is_disabled_while_running(tmp_path):
                 break
             await asyncio.sleep(0.05)
         assert [u.message for u in items(app, UserMessage)] == ["via button"]
-        assert app.busy and app.query_one("#send").disabled
-        await pilot.press("ctrl+c")
+        assert app.busy and not button.disabled and str(button.label) == STOP_LABEL  # Send became Stop
+        assert button.has_class("-stop") and not button.has_class("-ready")
+        # Textual ignores a click during the button's 0.2 s press effect, so a double click on Send
+        # does not stop the request it just sent; a real Stop click comes after it
+        await asyncio.sleep(button.active_effect_duration + 0.1)
+        await pilot.click("#send")  # Stop
         await wait_turn(app, pilot, timeout=5)
-        assert not app.query_one("#send").disabled and app.focused is app.query_one(ChatInput)
+        assert any(n.kind == "stopped" for n in items(app, NoteLine))
+        assert str(button.label) == SEND_LABEL and not button.has_class("-stop")  # Send again
+        assert not button.disabled and app.focused is app.query_one(ChatInput)
 
     run_app(app, check)
 
@@ -453,7 +463,7 @@ def test_tui_layout_title_arrow_and_resize(tmp_path):
             assert base.y + base.height <= logo.y + 5, size  # title + Working + Base fit the 5 logo rows
             row, arrow, box = (app.query_one("#input-row").region, app.query_one("#send").region,
                                app.query_one(ChatInput).region)
-            assert str(app.query_one("#send").label) == "➤" and arrow.width == 3 and arrow.height == 1, size
+            assert str(app.query_one("#send").label) == SEND_LABEL and arrow.width == 8 and arrow.height == 1, size
             assert arrow.x + arrow.width == row.x + row.width - 1, size  # right edge, inside the border
             assert arrow.y == row.y + 1 and box.x + box.width == arrow.x, size
             assert len(app.query("TabPane")) == 6 and app.query_one("#footer").region.height == 1
@@ -462,13 +472,19 @@ def test_tui_layout_title_arrow_and_resize(tmp_path):
 
 
 def test_tui_shortcuts_one_line_hide_low_priority_first():
-    assert HINT == "Ctrl+S Send │ Enter Newline │ ↑↓ History │ Ctrl+C Cancel │ F6 Panel │ Ctrl+Q Quit"
+    assert HINT == ("Ctrl+S Send │ Enter Newline │ Esc Stop │ Ctrl+C/V Copy/Paste │ ↑↓ History │ "
+                    "F6 Panel │ Ctrl+Q Quit")
     bar = HintBar()
-    assert [k for k, _, _ in bar.shown_items(200)] == ["Ctrl+S", "Enter", "↑↓", "Ctrl+C", "F6", "Ctrl+Q"]
-    assert [k for k, _, _ in bar.shown_items(len(HINT) - 1)] == ["Ctrl+S", "Enter", "↑↓", "Ctrl+C", "Ctrl+Q"]
-    assert len(HINT) == 81
-    assert [k for k, _, _ in bar.shown_items(60)] == ["Ctrl+S", "Enter", "Ctrl+C", "Ctrl+Q"]  # 57 chars
-    assert [k for k, _, _ in bar.shown_items(55)] == ["Ctrl+S", "Enter", "Ctrl+C"]
+    assert [k for k, _, _ in bar.shown_items(200)] == ["Ctrl+S", "Enter", "Esc", "Ctrl+C/V", "↑↓", "F6", "Ctrl+Q"]
+    assert [k for k, _, _ in bar.shown_items(len(HINT) - 1)] == ["Ctrl+S", "Enter", "Esc", "Ctrl+C/V", "↑↓",
+                                                                 "Ctrl+Q"]  # F6 hidden first
+    for width in range(12, len(HINT) + 1):
+        shown = bar.shown_items(width)
+        line = HINT_SEP.join(f"{key} {label}" for key, label, _ in shown)
+        assert shown[0][0] == "Ctrl+S" and (len(line) <= width or len(shown) == 1), width  # one line
+        kept = [priority for _, _, priority in shown]
+        hidden = [priority for item in HINT_ITEMS if item not in shown for priority in [item[2]]]
+        assert not hidden or max(kept) < min(hidden), width  # low priority hidden first
     assert [k for k, _, _ in bar.shown_items(12)] == ["Ctrl+S"]  # never less than Send
 
 
@@ -555,24 +571,7 @@ def test_tui_compact_spacing_no_blank_rows_inside_a_turn(tmp_path):
     run_app(app, check)
 
 
-# ------------------------------------------------------------ T9.2 logo animation
-def test_tui_gif_frames_skip_empty_frames_and_keep_size():
-    pytest.importorskip("PIL")
-    frames = gif_frames(LOGO_GIF)
-    assert len(frames) == 61  # 63 frames in m_logo.gif, frame 0 and the last are empty
-    for lines, seconds in frames:
-        assert len(lines) == LOGO_CELLS[1] and all(len(line) == LOGO_CELLS[0] for line in lines)
-        assert seconds > 0
-    assert any(line.plain.strip() for line in frames[0][0])  # the first frame shown is not empty
-
-
-def test_tui_reduced_motion_flag_from_env():
-    assert reduced_motion_from_env({"CHAMPION_TUI_REDUCED_MOTION": "1"})
-    assert reduced_motion_from_env({"CHAMPION_TUI_REDUCED_MOTION": "yes"})
-    assert not reduced_motion_from_env({"CHAMPION_TUI_REDUCED_MOTION": "0"})
-    assert not reduced_motion_from_env({})
-
-
+# ------------------------------------------------------------ still logo, copy and paste (3 Dec 2026)
 def make_logo_app(tmp_path, model, **logo):
     folder = tmp_path / "config"
     folder.mkdir(exist_ok=True)
@@ -589,77 +588,55 @@ async def wait_entered(model, timeout: float = 5.0) -> None:
     raise AssertionError("model not called")
 
 
-def test_tui_logo_animates_only_while_busy(tmp_path):
+def test_tui_logo_is_still_during_a_turn(tmp_path):
     pytest.importorskip("PIL")
     model = SlowModel()
-    app = make_logo_app(tmp_path, model, logo_path=LOGO_PNG, logo_gif=LOGO_GIF, reduced_motion=False)
-
-    async def check(app, pilot):
-        logo = app.query_one(LogoState)
-        still = [line.plain for line in logo.lines()]
-        await asyncio.sleep(0.4)
-        assert logo.state == "idle" and not logo.animating and logo.frames_shown == 0  # idle: no timer
-        await send(app, pilot, "slow question")
-        await wait_entered(model)
-        assert logo.state == "thinking" and logo.animating
-        await asyncio.sleep(0.8)
-        assert logo.frames_shown > 0
-        assert [line.plain for line in logo.lines()] != still or logo.frame > 0  # a GIF frame, not the PNG
-        await pilot.press("ctrl+c")
-        await wait_turn(app, pilot, timeout=5)
-        assert logo.state == "idle" and not logo.animating and logo.frame == 0
-        assert [line.plain for line in logo.lines()] == still  # back to the still PNG
-        shown = logo.frames_shown
-        await asyncio.sleep(0.4)
-        assert logo.frames_shown == shown  # stopped
-
-    run_app(app, check)
-
-
-def test_tui_working_is_faster_than_thinking():
-    pytest.importorskip("PIL")
-    logo = LogoState(LOGO_PNG, LOGO_GIF)
-    logo.set_reactive(LogoState.state, "thinking")  # not mounted: set without the watcher (no timer)
-    slow = logo._delay()
-    logo.set_reactive(LogoState.state, "working")
-    fast = logo._delay()
-    assert fast < slow
-
-
-def test_tui_reduced_motion_keeps_still_logo(tmp_path):
-    pytest.importorskip("PIL")
-    model = SlowModel()
-    app = make_logo_app(tmp_path, model, logo_path=LOGO_PNG, logo_gif=LOGO_GIF, reduced_motion=True)
+    app = make_logo_app(tmp_path, model, logo_path=LOGO_PNG)
 
     async def check(app, pilot):
         logo = app.query_one(LogoState)
         still = [line.plain for line in image_lines(LOGO_PNG)]
+        assert logo.uses_image and [line.plain for line in logo.lines()] == still
         await send(app, pilot, "slow question")
         await wait_entered(model)
         await asyncio.sleep(0.5)
-        assert logo.state == "thinking" and not logo.animating and logo.frames_shown == 0
-        assert [line.plain for line in logo.lines()] == still
-        assert app.ui_state.runtime_status == "thinking"  # the state is still followed
-        await pilot.press("ctrl+c")
+        assert app.ui_state.runtime_status == "thinking"  # the state is still followed (right panel)
+        assert [line.plain for line in logo.lines()] == still  # no animation while busy
+        assert not hasattr(logo, "state") and not hasattr(logo, "animating")
+        await pilot.press("escape")
         await wait_turn(app, pilot, timeout=5)
+        assert [line.plain for line in logo.lines()] == still
 
     run_app(app, check)
 
 
-def test_tui_text_logo_pulses_without_image_files(tmp_path):
-    model = SlowModel()
-    app = make_logo_app(tmp_path, model, logo_path=None, logo_gif=None, reduced_motion=False)
+def test_tui_text_logo_without_image_file(tmp_path):
+    app = make_logo_app(tmp_path, FakeModel([]), logo_path=None)
 
     async def check(app, pilot):
         logo = app.query_one(LogoState)
-        assert not logo.uses_image and logo.frame_count == 0 and logo.animates
-        await send(app, pilot, "slow question")
-        await wait_entered(model)
-        await asyncio.sleep(1.0)  # thinking: one step every 0.45 s
-        assert logo.frames_shown >= 1
+        assert not logo.uses_image and len(logo.lines()) == 4  # the text M
+
+    run_app(app, check)
+
+
+def test_tui_ctrl_c_copies_ctrl_v_pastes_in_the_input(tmp_path):
+    model = FakeModel([])
+    app = make_app(tmp_path, model)
+
+    async def check(app, pilot):
+        chat = app.query_one(ChatInput)
+        chat.text = "abc"
+        chat.select_all()
         await pilot.press("ctrl+c")
-        await wait_turn(app, pilot, timeout=5)
-        assert not logo.animating
+        assert app.clipboard == "abc" and chat.text == "abc" and app.is_running and not app.busy
+        chat.move_cursor(chat.document.end)
+        await pilot.press("ctrl+v")
+        assert chat.text == "abcabc" and model.calls == []
+        app.set_focus(None)
+        await pilot.press("ctrl+c")  # outside the input: nothing happens, the app keeps running
+        await pilot.pause()
+        assert app.is_running and chat.text == "abcabc"
 
     run_app(app, check)
 
@@ -750,13 +727,13 @@ def test_tui_approval_no_ends_turn_with_fixed_answer_and_early_keys_ignored(tmp_
         assert "not approved; nothing was run" in block.plain_lines
         assert [a.message for a in items(app, AnswerMessage)][-1].startswith(DECLINED_ANSWER)
         assert len(asked) == 1  # not asked again in this turn
-        assert app.query_one(LogoState).state == "idle"
+        assert app.ui_state.runtime_status == "idle"
 
     run_app(app, check)
     assert (tmp_path / "old.k").exists()  # no: nothing was deleted
 
 
-def test_tui_ctrl_c_during_approval_answers_no_and_stops(tmp_path):
+def test_tui_stop_during_approval_answers_no_and_stops(tmp_path):
     model = FakeModel(delete_outputs())
     app = make_app(tmp_path, model, level="1.2")
     (tmp_path / "old.k").write_text("x")
@@ -764,7 +741,7 @@ def test_tui_ctrl_c_during_approval_answers_no_and_stops(tmp_path):
     async def check(app, pilot):
         await send(app, pilot, "delete old.k")
         await wait_dialog(app, pilot)
-        await pilot.press("ctrl+c")
+        app.action_cancel_turn()  # Stop while the dialog is open: No, then the request stops
         await wait_turn(app, pilot)
         assert not isinstance(app.screen, ApprovalScreen)
         [block] = items(app, ActionBlock)

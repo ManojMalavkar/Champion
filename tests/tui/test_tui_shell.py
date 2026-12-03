@@ -16,7 +16,7 @@ from champion.core.runtime import ChampionRuntime  # noqa: E402
 from champion.tui import resources  # noqa: E402
 from champion.tui.__main__ import build_parser  # noqa: E402
 from champion.tui.app import MIN_HEIGHT, MIN_WIDTH, SHORT_TABS, SMALL_HEIGHT, SMALL_WIDTH, TABS, ChampionApp  # noqa: E402
-from champion.tui.logo import LOGO_CELLS, LOGO_GIF, LOGO_PNG, LogoState, image_lines, text_lines  # noqa: E402
+from champion.tui.logo import LOGO_CELLS, LOGO_PNG, LogoState, image_lines, text_lines  # noqa: E402
 from champion.core.hooks import ToolEvent  # noqa: E402
 from champion.tui.state import (AgentRow, agent_rows, apply_event, approval_done, build_state,  # noqa: E402
                                 files_affected, finish_turn, mark_waiting, path_counts, start_turn)
@@ -326,15 +326,14 @@ def test_tui_resource_colours_follow_thresholds(tmp_path):
     run_app(app, (140, 40), check)
 
 
-def test_tui_logo_text_fallback_and_error_colour(tmp_path):
+def test_tui_logo_text_fallback(tmp_path):
     assert image_lines(tmp_path / "missing.png") is None
     assert image_lines(None) is None
     lines = text_lines()
     assert len(lines) == 4 and all(len(line.plain) == 8 for line in lines)
     logo = LogoState(None)
-    assert not logo.uses_image
-    logo.state = "error"
-    assert all("#ff4040" in str(span.style) for line in logo.lines() for span in line.spans)
+    assert not logo.uses_image and [line.plain for line in logo.lines()] == [line.plain for line in lines]
+    assert not hasattr(logo, "state")  # a still logo: it does not follow the runtime state (3 Dec 2026)
 
 
 def test_tui_logo_png_drawn_with_half_blocks(tmp_path):
@@ -354,7 +353,7 @@ def test_tui_logo_png_drawn_with_half_blocks(tmp_path):
 
 def test_tui_shipped_logo_files_are_used():
     pytest.importorskip("PIL.Image")
-    assert LOGO_PNG.is_file() and LOGO_GIF.is_file()
+    assert LOGO_PNG.is_file()
     logo = LogoState(LOGO_PNG)
     assert logo.uses_image
     lines = logo.lines()

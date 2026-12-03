@@ -2,8 +2,7 @@
 
 Same start options as ``champion chat``: ``--config``, ``--level``, ``--read``,
 ``--edit``, ``--outside``. The runtime is built as in ``champion.cli``.
-TUI only: ``--reduced-motion`` (still logo in every state; also
-``CHAMPION_TUI_REDUCED_MOTION=1``).
+(``--reduced-motion`` was removed on 3 Dec 2026: the logo no longer moves.)
 """
 
 from __future__ import annotations
@@ -25,8 +24,6 @@ def build_parser() -> argparse.ArgumentParser:
                         help="also allow editing FOLDER in this session (repeatable)")
     parser.add_argument("--outside", choices=("none", "read", "edit"),
                         help="right for everything else outside the working folder and the listed folders")
-    parser.add_argument("--reduced-motion", action="store_true", default=None,
-                        help="no logo animation (also CHAMPION_TUI_REDUCED_MOTION=1)")
     return parser
 
 
@@ -55,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     except RuntimeSetupError as exc:
         print(f"Cannot start: {exc}", file=sys.stderr)
         return 2
-    ChampionApp(runtime, reduced_motion=args.reduced_motion).run()
+    ChampionApp(runtime).run()
     return 0
 
 

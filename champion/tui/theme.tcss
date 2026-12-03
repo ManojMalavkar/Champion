@@ -167,25 +167,38 @@
     border: none;
 }
 
+/* One filled button (user, 3 Dec 2026: the bare arrow was hard to see): Send, Stop while a
+   request runs. Grey block while the input is empty, cyan with text to send, red as Stop. */
 #send {
-    width: 3;
-    min-width: 3;
+    width: 8;
+    min-width: 8;
     height: 1;
     min-height: 1;
     border: none;
     padding: 0;
     margin: 0;
-    background: transparent;
-    color: #3a4656;  /* dim while the input is empty */
+    background: #2a3646;
+    color: #8a93a3;
     text-style: bold;
 }
 
 #send.-ready {
-    color: #12b8f5;  /* highlighted when there is text to send */
+    background: #12b8f5;  /* text to send */
+    color: #000000;
+}
+
+#send.-stop {
+    background: #d9443f;  /* a request runs: Stop */
+    color: #ffffff;
 }
 
 #send:hover {
-    background: #1e3a5f;
+    background: #3a8fd0;
+    color: #ffffff;
+}
+
+#send.-stop:hover {
+    background: #ff5a54;
     color: #ffffff;
 }
 
