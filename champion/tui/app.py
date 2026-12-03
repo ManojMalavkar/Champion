@@ -52,6 +52,8 @@ from champion.tui.widgets import AgentSoftware, AgentUsage, ContextSummary, Pane
 TITLE = "Champion"  # card title; the "m" was dropped at the user's request (2 Dec 2026)
 TABS = (("conversation", "Conversation"), ("settings", "Settings"), ("paths", "Paths & Access"),
         ("files", "Modified Files"), ("history", "Session History"), ("hpc", "HPC Jobs"))
+# below SMALL_WIDTH the tab bar uses short names (the full names need about 81 columns; user, 3 Dec 2026)
+SHORT_TABS = {"paths": "Paths", "files": "Files", "history": "History", "hpc": "HPC"}
 # Two layouts (user, 2 Dec 2026): normal from SMALL_WIDTH x SMALL_HEIGHT up (tabs, conversation, right
 # panel; F6 hides the panel), small below it (tabs stay, the right panel is hidden; user, 3 Dec 2026).
 # Below MIN_* only a message.
@@ -182,6 +184,11 @@ class ChampionApp(App):
                                   f"Champion needs at least {MIN_WIDTH}x{MIN_HEIGHT}."))
         small = width < SMALL_WIDTH or height < SMALL_HEIGHT
         self.small_layout = small  # small: only the right panel is hidden, the tabs stay
+        tabs = self.base_query("#tabs", TabbedContent)
+        for tab, label in TABS:
+            name = SHORT_TABS.get(tab, label) if width < SMALL_WIDTH else label
+            if str(tabs.get_tab(tab).label) != name:
+                tabs.get_tab(tab).label = name
         right = self.base_query("#right")
         right.display = False if small else (self._right_choice if self._right_choice is not None else True)
 

@@ -15,7 +15,7 @@ from champion.core.config import load_config  # noqa: E402
 from champion.core.runtime import ChampionRuntime  # noqa: E402
 from champion.tui import resources  # noqa: E402
 from champion.tui.__main__ import build_parser  # noqa: E402
-from champion.tui.app import MIN_HEIGHT, MIN_WIDTH, SMALL_HEIGHT, SMALL_WIDTH, TABS, ChampionApp  # noqa: E402
+from champion.tui.app import MIN_HEIGHT, MIN_WIDTH, SHORT_TABS, SMALL_HEIGHT, SMALL_WIDTH, TABS, ChampionApp  # noqa: E402
 from champion.tui.logo import LOGO_CELLS, LOGO_GIF, LOGO_PNG, LogoState, image_lines, text_lines  # noqa: E402
 from champion.core.hooks import ToolEvent  # noqa: E402
 from champion.tui.state import (AgentRow, agent_rows, apply_event, approval_done, build_state,  # noqa: E402
@@ -150,6 +150,28 @@ def test_tui_small_layout_hides_right_panel_keeps_tabs(tmp_path):
         await pilot.pause()
         assert not app.small_layout and tabs.query_one(Tabs).display and right.display
         assert tabs.active == "files"
+
+    run_app(app, (140, 40), check)
+
+
+def test_tui_short_tab_names_below_small_width(tmp_path):
+    app = ChampionApp(make_runtime(tmp_path), clock=lambda: FIXED, logo_path=None)
+
+    def labels(app):
+        return [str(app.query_one(TabbedContent).get_tab(tab).label) for tab, _ in TABS]
+
+    async def check(app, pilot):
+        full = [label for _, label in TABS]
+        short = ["Conversation", "Settings", "Paths", "Files", "History", "HPC"]
+        assert labels(app) == full and [SHORT_TABS.get(t, l) for t, l in TABS] == short
+        for size, expected in (((80, 22), short), ((60, 30), short), ((140, 20), full), ((140, 40), full)):
+            await pilot.resize_terminal(*size)
+            await pilot.pause()
+            await pilot.pause()
+            assert labels(app) == expected, size  # short only when narrow (a low but wide terminal keeps full)
+            bar = app.query_one(TabbedContent).query_one(Tabs)
+            last = app.query_one(TabbedContent).get_tab("hpc").region
+            assert last.width > 0 and last.x + last.width <= bar.region.x + bar.region.width, size  # all visible
 
     run_app(app, (140, 40), check)
 
