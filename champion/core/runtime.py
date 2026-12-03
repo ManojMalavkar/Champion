@@ -299,7 +299,8 @@ class ChampionRuntime:
                           tool_arguments=raw, agent=SimpleNamespace(name=agent))
         result = str(await tool.on_invoke_tool(ctx, raw))
         recorder.direct_result(agent, tool.name, raw, result, time.monotonic() - started)
-        if not result.strip() or result.lstrip().startswith(DIRECT_FAILED):
+        final = any(direct.final for _, name, direct, entry in entries if name == agent and entry is tool)
+        if not result.strip() or (result.lstrip().startswith(DIRECT_FAILED) and not final):
             return None  # the models answer (they see the same tools)
         return f"{DIRECT_HEADER.format(agent=agent, tool=tool.name)}\n{result}"
 
