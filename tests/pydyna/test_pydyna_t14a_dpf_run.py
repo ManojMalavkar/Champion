@@ -68,14 +68,16 @@ def setup(tmp_path):
     python = executable(tmp_path / "python", PYTHON)
     (work / "energies.py").write_text(SCRIPT)
 
-    def make(mode="insecure", command=None, timeout=10, idle=120, run_timeout=600, adopt=True):
+    def make(mode="insecure", command=None, timeout=10, idle=120, run_timeout=600, adopt=True, direct=False):
         (tmp_path / "c.yaml").write_text(
             f"llm:\n  model_id: m\nexecution:\n  working_directory: '{work}'\n"
             f"pydyna:\n  dpf_server_command: '{server if command is None else command}'\n"
             f"  dpf_server_env: ['ANSYS_DPF_ACCEPT_LA=Y', 'MARK_DIR={tmp_path}']\n"
             f"  dpf_grpc_mode: {mode}\n  dpf_python: '{python}'\n  dpf_start_timeout_seconds: {timeout}\n"
             f"  dpf_server_idle_minutes: {idle}\n  dpf_run_timeout_seconds: {run_timeout}\n"
-            f"  dpf_server_state_dir: '{state}'\n  dpf_server_adopt: {'true' if adopt else 'false'}\n")
+            f"  dpf_server_state_dir: '{state}'\n  dpf_server_adopt: {'true' if adopt else 'false'}\n"
+            # T1.4i: these tests drive run_dpf_script through the model path; direct=True: Champion runs it
+            f"orchestration:\n  direct_answers: {'true' if direct else 'false'}\n")
         return load_config(tmp_path / "c.yaml", env={}, cwd=tmp_path)
     yield make, work, tmp_path
     dpf_run.stop_server(state)
@@ -624,3 +626,42 @@ def test_config_values_are_checked():
     assert dpf_run.config_problems({**good, "dpf_run_env": ["bad name"]}) != []
     assert dpf_run.config_problems({**good, "dpf_server_idle_minutes": -1}) != []
     assert dpf_run.config_problems({**good, "dpf_server_idle_minutes": 0}) == []
+
+
+
+# ------------------------------------------------------------------ T1.4i: plain run requests, no model
+
+@pytest.mark.parametrize("words", ["Run energies.py.", "run energies.py", "Please run the script energies.py",
+                                   "execute ./energies.py", "Run the PyDPF script energies.py."])
+def test_a_plain_run_request_is_run_by_champion_with_no_model_call(setup, words):
+    make, work, tmp = setup
+    dpf = FakeModel([])  # no scripted output: a model call would fail
+    rt, asked = runtime(make(direct=True), dpf)
+    turn = asyncio.run(rt.ask(words))
+    assert dpf.calls == [] and turn.usage.requests == 0 and len(asked) == 1
+    assert "answered directly with run_dpf_script" in turn.text and "Run: PASSED" in turn.text
+
+
+def test_a_declined_direct_run_is_shown_and_no_model_is_asked(setup):
+    make, work, tmp = setup
+    dpf = FakeModel([])
+    rt, asked = runtime(make(direct=True), dpf, approve=False)
+    turn = asyncio.run(rt.ask("Run energies.py."))
+    assert dpf.calls == [] and len(asked) == 1 and "declined" in turn.text and "Run: PASSED" not in turn.text
+
+
+def test_a_refused_direct_run_is_final_with_no_prompt_and_no_model(setup):
+    make, work, tmp = setup
+    (work / "plain.py").write_text("print('hello')\n")
+    dpf = FakeModel([])
+    rt, asked = runtime(make(direct=True), dpf)
+    turn = asyncio.run(rt.ask("Run plain.py."))
+    assert dpf.calls == [] and asked == [] and "plain.py is not a PyDPF script" in turn.text
+
+
+def test_more_than_a_plain_run_request_goes_to_the_model(setup):
+    make, work, tmp = setup
+    dpf = FakeModel([text("I will run it and then plot it.")])
+    rt, asked = runtime(make(direct=True), dpf)
+    turn = asyncio.run(rt.ask("Run energies.py and plot the kinetic energy."))
+    assert len(dpf.calls) == 1 and asked == [] and "answered directly" not in turn.text

@@ -34,8 +34,12 @@ That is the expected CR-19 check. Merge both sections into one `pydyna:` mapping
    fail closed, report it), `y`, `Run: PASSED`, the .k file in `champion_runs/<date-time>-shell_part-<sha8>/`
    with its first lines, and "Change #N: the run folder".
 2. M3c: `/changes` lists the run folder; `/undo` removes it (the script stays).
-3. T1.4i: "Run energies.py." goes to DPF-Core, which calls run_dpf_script without reading the file first
-   (watch the tool lines: no filesystem_read / check_dpf_script before run_dpf_script).
+3. T1.4i.1 (3 Dec, after the rule alone failed): "Run energies.py" shows exactly one tool line
+   `[PyDyna/DPF-Core] -> run_dpf_script({"path": "energies.py"})` (no pydyna_agent / filesystem_read /
+   check_dpf_script lines), the approval, then "PyDyna/DPF-Core answered directly with run_dpf_script ..."
+   and `[0 tokens, 0 model call(s)]`. Same for "Run the PyDyna script shell_part.py" (run_pydyna_script).
+   Decline once (n): the refusal is shown, no second prompt. "Run energies.py and plot it" still goes to the
+   models.
 4. T1.4h: after a run, `PYTHONPATH=$PWD python -m champion.specialists.pydyna.dpfctl stop` in a second
    terminal; wait 10 s; `ps -u $USER -o pid,stat,args | grep -i '[A]ns.Dpf'` shows no `Z` line while the
    chat is still open.

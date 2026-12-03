@@ -27,6 +27,8 @@ imports register collections but never open or rebuild databases.
 
 from __future__ import annotations
 
+import re
+
 from champion.specialists.base import DirectAnswer, SpecialistSpec
 from champion.specialists.pydyna.dpf_run import DEFAULTS as DPF_RUN_DEFAULTS
 from champion.specialists.pydyna.dpf_run import config_problems as dpf_config_problems
@@ -61,6 +63,32 @@ CODE_ROUTES = (rf"(?is)^(?!.*\b(?:{DPF_WORDS})\b)(?!.*{RUN_ROUTE[5:]}).*\b(?:scr
 DPF_POST_ROUTES = (rf"(?i)\b(?:{POST_WORDS})\b",)
 DPF_CORE_ROUTES = (rf"(?is)^(?!.*\b(?:{POST_WORDS})\b).*\b(?:{DPF_WORDS})\b",
                    rf"(?is)^(?!.*\b(?:{POST_WORDS})\b)(?!.*\b(?:{PYDYNA_RUN_WORDS})\b).*{RUN_ROUTE[5:]}")
+
+
+# T1.4i (Linux 3 Dec 2026: for "Run energies.py" DPF-Core read the file and ran check_dpf_script before
+# run_dpf_script although its rule said not to): a plain run request (the run words and one file name, nothing
+# else) is run by Champion itself with the agent's run tool, no model before the approval prompt; the tool's
+# result is the answer, also when it refuses (final: no model fallback that could ask again). Anything more
+# ("run it and plot ...", "fix and run ...") goes to the models as before. The words before "script" choose
+# the agent: none, python, dpf or pydpf -> DPF-Core; pydpf-post or dpf-post -> DPF-Post; pydyna or deck -> Code.
+PLAIN_RUN = re.compile(r"(?is)^\s*(?:please\s+)?(?:run|re-?run|execute|launch)(?:\s+(?:the|my|this|that))?"
+                       r"(?:\s+(?P<kind>pydpf-post|dpf-post|pydpf|dpf|python|pydyna|deck))?(?:\s+script)?"
+                       r"\s+(?:\./)?(?P<name>[A-Za-z0-9_][A-Za-z0-9_.-]*\.py)\s*[.!]?\s*$")
+RUN_KINDS = {"pydyna_dpf_core": ("", "python", "dpf", "pydpf"), "pydyna_dpf_post": ("pydpf-post", "dpf-post"),
+             "pydyna_code": ("pydyna", "deck")}
+
+
+def run_request(agent: str):
+    """T1.4i: the match of a plain run request for ``agent``: {"path": <file name>} or None."""
+    kinds = RUN_KINDS[agent]
+
+    def match(message: str) -> dict | None:
+        found = PLAIN_RUN.match(message or "")
+        if found is None or (found.group("kind") or "").lower() not in kinds:
+            return None
+        return {"path": found.group("name")}
+    match.__name__ = f"run_request_{agent}"
+    return match
 
 
 KEYWORD = SpecialistSpec(
@@ -103,6 +131,7 @@ KEYWORD = SpecialistSpec(
 
 CODE = SpecialistSpec(
     name="pydyna_code",
+    direct_answers=(DirectAnswer(tool="run_pydyna_script", match=run_request("pydyna_code"), final=True),),  # T1.4i
     route_patterns=CODE_ROUTES,  # CR-16.1
     title="Code",
     description=("PyDyna (ansys-dyna-core) Python expert: writes deck-building scripts (.py) into the working "
@@ -194,6 +223,7 @@ Running a script (T1.4g)
 
 DPF_POST = SpecialistSpec(
     name="pydyna_dpf_post",
+    direct_answers=(DirectAnswer(tool="run_dpf_script", match=run_request("pydyna_dpf_post"), final=True),),  # T1.4i
     route_patterns=DPF_POST_ROUTES,  # CR-16.1
     title="DPF-Post",
     description=("PyDPF-Post expert: high-level Python post-processing of LS-DYNA results (d3plot) with "
@@ -248,6 +278,7 @@ DPF_POST = SpecialistSpec(
 
 DPF_CORE = SpecialistSpec(
     name="pydyna_dpf_core",
+    direct_answers=(DirectAnswer(tool="run_dpf_script", match=run_request("pydyna_dpf_core"), final=True),),  # T1.4i
     route_patterns=DPF_CORE_ROUTES,  # CR-16.1
     title="DPF-Core",
     description=("PyDPF-Core expert: DPF operators and workflows on LS-DYNA results (d3plot, binout): part "

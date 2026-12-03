@@ -194,3 +194,18 @@ reaped by the thread; exited scripts are collected and running ones kept. Mutati
 
 Linux check (pending): start a server with a run, stop it with `dpfctl stop` in another terminal, wait 10 s,
 `ps -u $USER -o pid,stat,args | grep -i '[A]ns.Dpf'` shows no `Z` line for it while the chat is still open.
+
+## T1.4i.1: plain run requests are run by Champion (3 Dec 2026)
+
+Linux 3 Dec 2026: with the T1.4i rule DPF-Core (atlas/gpt-oss-120b) still did filesystem_read and
+check_dpf_script before run_dpf_script. Now `PLAIN_RUN` (champion/specialists/pydyna/__init__.py) matches a
+message that is only a run request: optional "please", run / re-run / execute / launch, optional the/my/this/
+that, an optional kind word, optional "script", one file name `x.py` (or `./x.py`), optional . or !. The kind
+word chooses the agent (none, python, dpf, pydpf: DPF-Core; pydpf-post, dpf-post: DPF-Post; pydyna, deck:
+Code). Champion runs that agent's run tool itself (CR-15 direct answer, CR-15.2 `final=True` on main): no
+model call before the approval; the tool's result (PASSED/FAILED, files, preview, or the refusal) is the
+answer under "... answered directly with run_dpf_script". Paths with folders, several files or more words
+("run it and plot ...") go to the models as before. The T1.4a DPF tests keep the model path
+(`direct_answers: false` in their config); 8 new end-to-end tests use the direct path. Tests: 22 in
+tests/pydyna/test_pydyna_t14i_direct_run.py, 51 in tests/pydyna/test_pydyna_t14a_dpf_run.py. Mutations J1-J4
+caught. Serverless track suite 1023 passed, 5 skipped.

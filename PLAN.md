@@ -1910,7 +1910,7 @@ of 4a/4d (`ask`, fingerprint). Tracks get a tool from a factory; `main` gives it
   interface; built with those tracks.
 * After M3 on `track/pydyna`: T1.4g - BUILT 2 Dec 2026 on track/pydyna (docs/steps/pydyna-16-deck-run.md; 16 tests; Linux pending) - PyDyna deck scripts run (`run_pydyna_script` from the factory, the
 * T1.4h - BUILT 2 Dec 2026 on track/pydyna (Linux pending): stopped DPF start scripts are reaped (daemon reaper every 5 s, also in obtain_server and stop_server); no `<defunct>` while the chat runs.
-* T1.4i - BUILT 2 Dec 2026 on track/pydyna (Linux pending): DPF-Core and DPF-Post run a saved script with run_dpf_script directly (it reads and checks the file itself); no filesystem_read or check_dpf_script first unless changing it. Rule text only; whether the model follows it is the Linux check.
+* T1.4i - BUILT 2 Dec 2026 on track/pydyna (Linux pending): DPF-Core and DPF-Post run a saved script with run_dpf_script directly (it reads and checks the file itself); no filesystem_read or check_dpf_script first unless changing it. Linux 3 Dec 2026: the rule alone FAILED (DPF-Core still read and checked energies.py first). T1.4i.1 BUILT 3 Dec 2026: a plain run request (run words + one file name, nothing else) is run by Champion itself (CR-15 direct answer, CR-15.2 final=True) with run_dpf_script (DPF-Core: no kind word, python, dpf, pydpf; DPF-Post: pydpf-post, dpf-post) or run_pydyna_script (Code: pydyna, deck); no model before the approval; the tool result is the answer, also when it refuses. Anything more goes to the models as before. Linux pending.
   PyDyna API check as an extra check, decks written into the run folder); DPF runs keep
   `run_dpf_script` (DPF server) and may move onto the factory later.
 
