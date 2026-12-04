@@ -208,3 +208,71 @@ def test_undo_refuses_a_run_folder_changed_after_the_run(setup, change):
         (run / "sub" / "note.txt").unlink()
     report = undo(ctx)
     assert "NOT undone" in report and "changed after the run" in report and run.exists()
+
+
+
+# ------------------------------------------------------------------ M3e.5: hooks for server-backed runs
+
+PRELUDE = "import builtins, os\nbuiltins.CHAMPION_FROM_PRELUDE = os.environ['CHAMPION_X']\n"
+
+
+def test_prepare_prelude_note_and_finish_reach_the_run(setup):
+    from champion.execution.scripts import Prepared
+    ctx, work, asked, spec = setup
+    calls = []
+    spec = ScriptRun(spec.tool, spec.backend, note=lambda c: "server ready at 1.2.3.4:5",
+                     prepare=lambda c: calls.append("prepare") or Prepared({"CHAMPION_X": "hello"}, ("on server S",),
+                                                                           lambda: calls.append("finish")),
+                     prelude=PRELUDE, prelude_label="connect to S")
+    (work / "p.py").write_text("print('got', CHAMPION_FROM_PRELUDE)\n")
+    out = run_script(ctx, "p.py", spec)
+    assert "got hello" in out and "Run: PASSED" in out and calls == ["prepare", "finish"]
+    assert out.splitlines()[1] == "on server S"
+    assert "server ready at 1.2.3.4:5" in asked[0].note and "<Champion guard, connect to S, then the script>" in asked[0].argv
+
+
+def test_finish_runs_after_a_failed_run_and_prepare_is_not_called_when_declined(setup):
+    from champion.execution.scripts import Prepared
+    ctx, work, asked, spec = setup
+    calls = []
+    spec = ScriptRun(spec.tool, spec.backend, prepare=lambda c: calls.append("prepare") or Prepared(
+        finish=lambda: calls.append("finish")))
+    (work / "bad.py").write_text("raise SystemExit(3)\n")
+    assert "Run: FAILED" in run_script(ctx, "bad.py", spec) and calls == ["prepare", "finish"]
+    calls.clear()
+    ctx.approver = lambda request: False
+    with pytest.raises(Exception, match="(?i)not approve|declin"):
+        run_script(ctx, "bad.py", spec)
+    assert calls == []
+
+
+def test_a_failing_prepare_leaves_no_run_folder_and_a_refusing_note_asks_nothing(setup):
+    from champion.tools.guard import ToolError
+    ctx, work, asked, spec = setup
+    (work / "s.py").write_text("print(1)\n")
+
+    def broken(c):
+        raise ToolError("the DPF server did not start")
+    with pytest.raises(ToolError, match="did not start"):
+        run_script(ctx, "s.py", ScriptRun(spec.tool, spec.backend, prepare=broken))
+    assert runs(work) == []
+    asked.clear()
+    with pytest.raises(ToolError, match="not configured"):
+        run_script(ctx, "s.py", ScriptRun(spec.tool, spec.backend, note=lambda c: (_ for _ in ()).throw(
+            ToolError("server not configured"))))
+    assert asked == []
+
+
+def test_the_prelude_runs_under_the_guard_and_limits_come_from_the_spec(setup):
+    import dataclasses
+
+    from champion.execution.commands import Limits
+    ctx, work, asked, spec = setup
+    (work / "s.py").write_text("import time\ntime.sleep(5)\n")
+    outside = work.parent / "prelude_was_here"
+    out = run_script(ctx, "s.py", ScriptRun(spec.tool, spec.backend, prelude=f"open({str(outside)!r}, 'w')\n"))
+    assert "Champion guard" in out and not outside.exists()
+    quick = ScriptRun(spec.tool, spec.backend,
+                      limits=lambda c: dataclasses.replace(Limits.from_config(c.config), timeout_seconds=1.0))
+    out = run_script(ctx, "s.py", quick)
+    assert "time limit" in out and "Run: FAILED" in out
