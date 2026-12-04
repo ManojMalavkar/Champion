@@ -259,7 +259,8 @@ DPF_POST = SpecialistSpec(
 - run_dpf_script(path) runs a saved script on the DPF server when the user asks to run it or
   asks for its results (a CSV, values, a plot file). Champion checks the file again, asks the
   user, starts the DPF server if the chat has none (ip and port are found automatically) and
-  returns the exit code, the output and the files written. To run a saved script, call
+  returns the run folder (champion_runs/..., where the script's files are written; M3e.5), the
+  exit code, the output and the files written. To run a saved script, call
   run_dpf_script(path) directly: it reads and checks the file itself, so do not filesystem_read
   or check_dpf_script it first, except to change it (T1.4i, Linux 2 Dec 2026: read twice).
   Never ask the user for an ip or port
@@ -315,7 +316,8 @@ DPF_CORE = SpecialistSpec(
 - run_dpf_script(path) runs a saved script on the DPF server when the user asks to run it or
   asks for its results (a CSV, values, a plot file). Champion checks the file again, asks the
   user, starts the DPF server if the chat has none (ip and port are found automatically) and
-  returns the exit code, the output and the files written. To run a saved script, call
+  returns the run folder (champion_runs/..., where the script's files are written; M3e.5), the
+  exit code, the output and the files written. To run a saved script, call
   run_dpf_script(path) directly: it reads and checks the file itself, so do not filesystem_read
   or check_dpf_script it first, except to change it (T1.4i, Linux 2 Dec 2026: read twice).
   Never ask the user for an ip or port

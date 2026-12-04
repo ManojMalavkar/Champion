@@ -209,3 +209,29 @@ answer under "... answered directly with run_dpf_script". Paths with folders, se
 (`direct_answers: false` in their config); 8 new end-to-end tests use the direct path. Tests: 22 in
 tests/pydyna/test_pydyna_t14i_direct_run.py, 51 in tests/pydyna/test_pydyna_t14a_dpf_run.py. Mutations J1-J4
 caught. Serverless track suite 1023 passed, 5 skipped.
+
+## M3e.5: DPF runs are M3 runs (4 Dec 2026)
+
+run_dpf_script keeps its checks before anything else (script in the working folder, good name, imports
+ansys.dpf, check_dpf_script and code_check, server command set) and then runs through M3 like a PyDyna
+script: M3 static check (network allowed), the reviewer (execution.scripts.review), bwrap with the network
+SHARED (gRPC to the DPF server; bwrap cannot limit it to one address), the approval prompt (now also: run
+folder, sandbox line, the server line as before), then the server is obtained (reuse/adopt/start, lease), a
+copy of the script runs in `champion_runs/<date-time>-<name>-<sha8>/` under the guard (writes only there, no
+programs), Champion's prelude connects to the server (CHAMPION_DPF_IP/PORT), the lease ends (always),
+run.json, and `/undo` removes the run folder.
+
+What changes for you: the CSV of energies.py is written in the run folder (the result names it), not next
+to energies.py. The binout is read by the DPF server, which Champion starts outside the sandbox, so the
+sandbox does not limit what the server reads.
+
+Tests (tests/pydyna/test_pydyna_t14a_dpf_run.py, 55): the 51 earlier tests on the new path (fake Python now
+reads the address from the environment and writes in the run folder) and 4 new: run folder + guard/connect
+label + sandbox line + undo; a refusing reviewer stops before any server starts; the guard stops a DPF
+script writing outside its run folder (real Python); the prelude. Mutations L1-L4 caught (no network, lease
+never ends, no reviewer, no prelude). Serverless track suite 1039 passed, 7 skipped.
+
+Linux checks (pending): full suite; then `champ pydyna chat`, "Run energies.py": prompt with
+"OS sandbox bwrap (network allowed; ...)" and the server line, `y`, PASSED, energies.csv (1002 lines) in the
+run folder. If ansys.dpf.core writes or starts a program outside the run folder when it connects, the
+result shows "Champion guard: ..." or a bwrap error: paste it.

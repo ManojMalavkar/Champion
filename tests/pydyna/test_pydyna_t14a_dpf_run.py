@@ -14,6 +14,7 @@ import time
 
 import pytest
 from fake_model import FakeModel, text, tool_call
+from sandbox_mode import SANDBOX
 
 from champion.agents import orchestrator as orch
 from champion.core.config import load_config
@@ -47,10 +48,19 @@ while time.time() < end:  # accept and close, as a real server answers (port_ope
         pass
 """
 PYTHON = """#!/bin/sh
-printf '%s\\n' "$3" "$4" "$5" "$DPF_DEFAULT_GRPC_MODE" "$LD_LIBRARY_PATH" > ran.txt
+# M3e.5: called as python -c <guard> <run folder> <script> <network> <prelude>, in the run folder; the server
+# address comes in CHAMPION_DPF_IP/PORT. Called with -c only (the sandbox asks for its folders): nothing.
+[ -n "$3" ] || exit 0
+printf '%s\\n' "$CHAMPION_DPF_IP" "$CHAMPION_DPF_PORT" "$4" "$DPF_DEFAULT_GRPC_MODE" "$LD_LIBRARY_PATH" "$5" > ran.txt
 echo "time,kinetic,internal,total" > energies.csv
 echo "wrote energies.csv"
 """
+
+
+def ran(work):
+    """M3e.5: ran.txt of the latest run folder (a path that does not exist when nothing ran)."""
+    found = sorted(work.glob("champion_runs/*/ran.txt"))
+    return found[-1] if found else work / "champion_runs" / "(none)" / "ran.txt"
 
 
 def executable(path, body):
@@ -68,12 +78,14 @@ def setup(tmp_path):
     python = executable(tmp_path / "python", PYTHON)
     (work / "energies.py").write_text(SCRIPT)
 
-    def make(mode="insecure", command=None, timeout=10, idle=120, run_timeout=600, adopt=True, direct=False):
+    def make(mode="insecure", command=None, timeout=10, idle=120, run_timeout=600, adopt=True, direct=False,
+             dpf_python=None):
         (tmp_path / "c.yaml").write_text(
             f"llm:\n  model_id: m\nexecution:\n  working_directory: '{work}'\n"
+            f"  scripts:\n    review: false\n    sandbox: {SANDBOX}\n"  # M3e.5: DPF runs are M3 runs
             f"pydyna:\n  dpf_server_command: '{server if command is None else command}'\n"
             f"  dpf_server_env: ['ANSYS_DPF_ACCEPT_LA=Y', 'MARK_DIR={tmp_path}']\n"
-            f"  dpf_grpc_mode: {mode}\n  dpf_python: '{python}'\n  dpf_start_timeout_seconds: {timeout}\n"
+            f"  dpf_grpc_mode: {mode}\n  dpf_python: '{dpf_python or python}'\n  dpf_start_timeout_seconds: {timeout}\n"
             f"  dpf_server_idle_minutes: {idle}\n  dpf_run_timeout_seconds: {run_timeout}\n"
             f"  dpf_server_state_dir: '{state}'\n  dpf_server_adopt: {'true' if adopt else 'false'}\n"
             # T1.4i: these tests drive run_dpf_script through the model path; direct=True: Champion runs it
@@ -138,11 +150,12 @@ def test_the_script_runs_on_the_server_champion_started_with_ip_and_port_from_it
     address = f"127.0.0.1:{state['port']}"
     out = outputs(dpf, "run_dpf_script")[0]
     assert f"on the DPF server {address} (started by Champion now; kept running; stops after 120 min" in out
-    assert "exit code 0" in out and "wrote energies.csv" in out and out.endswith("Run: PASSED")
-    assert "Files written or changed in the working folder: energies.csv, ran.txt" in out
+    assert "exit code 0" in out and "wrote energies.csv" in out and "Run: PASSED" in out
+    assert "Files written in the run folder: energies.csv, ran.txt" in out  # M3e.5: in the run folder
     assert "energies.csv: 1 lines; first 1:\ntime,kinetic,internal,total" in out  # T1.4e: the file as it is
-    ip, port, script, mode, libs = (work / "ran.txt").read_text().splitlines()
-    assert (ip, int(port), script, mode) == ("127.0.0.1", state["port"], str(work / "energies.py"), "insecure")
+    ip, port, script, mode, libs, network = ran(work).read_text().splitlines()
+    assert (ip, int(port), script, mode) == ("127.0.0.1", state["port"], str(ran(work).parent / "energies.py"), "insecure")
+    assert network == "1" and not (work / "energies.csv").exists()  # M3e.5: guard with network; run folder only
     assert libs == libraries  # T1.4d: dpf_run_env passes LD_LIBRARY_PATH (not LD_PRELOAD)
     assert (tmp / "server_env").read_text().strip() == "Y"  # dpf_server_env goes to the server
     assert "server started on ip 127.0.0.1" in (tmp / "state" / "server.log").read_text()
@@ -152,7 +165,8 @@ def test_the_script_runs_on_the_server_champion_started_with_ip_and_port_from_it
     row = [r for r in rt.audit.recent(10) if r["tool"] == "run_dpf_script"][0]
     args = json.loads(row["arguments"]) if isinstance(row["arguments"], str) else row["arguments"]
     assert args["server"] == address and len(args["sha256"]) == 64 and args["exit_code"] == 0
-    assert args["env"] == ["DPF_DEFAULT_GRPC_MODE", "LD_LIBRARY_PATH"]  # names only, never values
+    assert args["env"] == ["CHAMPION_DPF_IP", "CHAMPION_DPF_PORT", "DPF_DEFAULT_GRPC_MODE", "LD_LIBRARY_PATH",
+                           "TMPDIR"]  # names only, never values (not LD_PRELOAD)
 
 
 def test_the_server_outlives_the_chat_and_the_next_chat_reuses_it(setup):
@@ -301,7 +315,7 @@ def test_the_port_is_found_from_the_listening_socket_without_the_address_line(se
     assert state["port"] != int((tmp / "helper_port").read_text())  # T1.4f: never the helper's port
     assert "Ans.Dpf.Grpc.exe" in open(f"/proc/{state['pid']}/cmdline").read()
     assert "Run: PASSED" in outputs(dpf, "run_dpf_script")[0]
-    assert (work / "ran.txt").read_text().splitlines()[1] == str(state["port"])
+    assert ran(work).read_text().splitlines()[1] == str(state["port"])  # CHAMPION_DPF_PORT
 
 
 def test_a_record_of_a_helper_is_not_reused_and_a_clean_server_is_started(setup):
@@ -442,7 +456,7 @@ def test_status_and_stop_by_hand(setup, capsys):
 def test_mtls_mode_sets_no_insecure_variable(setup):
     make, work, _ = setup
     run(make(mode="mtls"))
-    assert (work / "ran.txt").read_text().splitlines()[3] == ""
+    assert ran(work).read_text().splitlines()[3] == ""
 
 
 @pytest.mark.parametrize("approve", [False, None])
@@ -451,7 +465,7 @@ def test_no_yes_means_nothing_runs_and_no_server_starts(setup, approve):
     rt, dpf, asked = run(make(), approve=approve)
     rows = [r for r in rt.audit.recent(10) if r["tool"] == "run_dpf_script"]
     assert [r["decision"] for r in rows] == ["block"]  # a no (or no approver) stops the run (step 4d)
-    assert not (work / "ran.txt").exists() and not (tmp / "starts").exists()
+    assert not ran(work).exists() and not (tmp / "starts").exists()
 
 
 def test_a_script_that_fails_the_checks_is_not_run_and_not_offered_for_approval(setup):
@@ -460,7 +474,7 @@ def test_a_script_that_fails_the_checks_is_not_run_and_not_offered_for_approval(
     rt, dpf, asked = run(make())
     out = outputs(dpf, "run_dpf_script")[0]
     assert out.startswith("ERROR: not run: the script does not pass the checks now") and "check_dpf_script" in out
-    assert asked == [] and not (tmp / "starts").exists() and not (work / "ran.txt").exists()
+    assert asked == [] and not (tmp / "starts").exists() and not ran(work).exists()
 
 
 def test_a_script_changed_after_the_approval_is_not_run(setup):
@@ -470,8 +484,8 @@ def test_a_script_changed_after_the_approval_is_not_run(setup):
         (work / "energies.py").write_text(SCRIPT + "\nprint('added after the yes')\n")
         return True
     rt, dpf, asked = run(make(), approve=change)
-    assert "changed after the approval" in outputs(dpf, "run_dpf_script")[0]
-    assert not (work / "ran.txt").exists()
+    assert "changed after the check and approval" in outputs(dpf, "run_dpf_script")[0]
+    assert not ran(work).exists()
 
 
 def test_server_problems_are_reported_with_its_output(setup):
@@ -483,7 +497,7 @@ def test_server_problems_are_reported_with_its_output(setup):
     out = outputs(run(make(command=str(quiet), timeout=1))[1], "run_dpf_script")[0]
     assert "neither printed its address nor listened on a port in 1 s" in out and recorded(tmp) is None
     out = outputs(run(make(command=""))[1], "run_dpf_script")[0]
-    assert "pydyna.dpf_server_command is not set" in out and not (work / "ran.txt").exists()
+    assert "pydyna.dpf_server_command is not set" in out and not ran(work).exists()
 
 
 def test_only_scripts_in_the_working_folder_with_a_good_name_run(setup):
@@ -496,7 +510,7 @@ def test_only_scripts_in_the_working_folder_with_a_good_name_run(setup):
         asyncio.run(rt.ask(ASK))
         out = outputs(dpf, "run_dpf_script")[0]
         assert out.startswith(("ERROR:", "BLOCKED:")) and asked == []
-    assert not (work / "ran.txt").exists()
+    assert not ran(work).exists()
     dpf = FakeModel([tool_call("run_dpf_script", {"path": str(tmp / "outside.py")}, "r1"), text("done")])
     rt, asked = runtime(make(), dpf, level="2.2")  # outside readable: still only the working folder runs
     asyncio.run(rt.ask(ASK))
@@ -665,3 +679,49 @@ def test_more_than_a_plain_run_request_goes_to_the_model(setup):
     rt, asked = runtime(make(direct=True), dpf)
     turn = asyncio.run(rt.ask("Run energies.py and plot the kinetic energy."))
     assert len(dpf.calls) == 1 and asked == [] and "answered directly" not in turn.text
+
+
+
+# ------------------------------------------------------------------ M3e.5: DPF runs are M3 runs
+
+def test_a_dpf_run_has_a_run_folder_the_guard_the_sandbox_line_and_undo(setup):
+    from champion.tools.changes import undo
+    make, work, tmp = setup
+    rt, dpf, asked = run(make())
+    out = outputs(dpf, "run_dpf_script")[0]
+    note = asked[0].note
+    assert "in a new run folder; it may write only there" in note and "PyDPF script on the DPF server" in note
+    assert ("OS sandbox bwrap (network allowed" if SANDBOX == "bwrap" else "NO OS sandbox") in note
+    assert "<Champion guard, connect to the DPF server, then the script>" in asked[0].argv
+    [folder] = list((work / "champion_runs").iterdir())
+    record = json.loads((folder / "run.json").read_text())
+    assert record["tool"] == "run_dpf_script" and record["passed"] and "Change #1: the run folder" in out
+    assert f"run folder {folder} removed" in undo(rt.context) and not folder.exists()
+
+
+def test_a_refusing_reviewer_stops_a_dpf_run_before_any_server_starts(setup, monkeypatch):
+    from champion.execution import scripts as m3
+    from champion.execution.review import Verdict
+    make, work, tmp = setup
+    monkeypatch.setattr(m3, "default_reviewer", lambda context: lambda *a: Verdict("deny", True, ["reads ~/.ssh"]))
+    rt, dpf, asked = run(make())
+    out = outputs(dpf, "run_dpf_script")[0]
+    assert "Not run: the script reviewer refused energies.py" in out and "reads ~/.ssh" in out
+    assert asked == [] and not (tmp / "starts").exists() and not ran(work).exists()
+
+
+def test_the_guard_stops_a_dpf_script_writing_outside_its_run_folder(setup, monkeypatch):
+    import sys
+    make, work, tmp = setup
+    monkeypatch.setattr(dpf_run, "PRELUDE", "pass\n")  # no real DPF server here: only the guard is tested
+    (work / "energies.py").write_text("from ansys.dpf import core as dpf\n"
+                                      f"open({str(tmp / 'outside.txt')!r}, 'w').write('x')\n")
+    rt, dpf, asked = run(make(dpf_python=sys.executable))
+    out = outputs(dpf, "run_dpf_script")[0]
+    assert "Champion guard" in out and "Run: FAILED" in out and not (tmp / "outside.txt").exists()
+
+
+def test_the_prelude_connects_to_the_server_from_the_run_environment():
+    compile(dpf_run.PRELUDE, "prelude", "exec")
+    assert "dpf.connect_to_server(ip=os.environ['CHAMPION_DPF_IP'], port=int(os.environ['CHAMPION_DPF_PORT'])" in dpf_run.PRELUDE
+    assert "as_global=True" in dpf_run.PRELUDE

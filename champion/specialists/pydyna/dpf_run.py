@@ -25,6 +25,8 @@ Champion's venv (ansys-dpf-core 0.16.3) connects only with ``DPF_DEFAULT_GRPC_MO
    small wrapper that calls ``dpf.connect_to_server(ip, port, as_global=True)`` and then runs the
    unchanged script, in the working folder, in Champion's clean environment with time, CPU, memory
    and file-size limits. A script changed after the approval is not run.
+M3e.5 (4 Dec 2026): the run is an M3 run (run folder, guard with network, reviewer, bwrap with the
+network shared, run.json, /undo); steps 1-4 below stay before it, the server is obtained after the approval.
 5. The result: exit code, time, output (capped), the files the run wrote or changed in the working
    folder. Audit: path, SHA-256, server, exit code.
 
@@ -58,8 +60,8 @@ from typing import Any
 from agents import RunContextWrapper, function_tool
 
 from champion.core.context import ChampionContext
-from champion.execution.approval import ApprovalRequest, ask
-from champion.execution.commands import Limits, run_steps
+from champion.execution import scripts as m3
+from champion.execution.commands import Limits
 from champion.policy.scope import check_path
 from champion.policy.tool_policy import ToolRule, register
 from champion.tools.guard import ToolError, requires, run_guarded_async
@@ -86,6 +88,13 @@ DPF_IMPORT = re.compile(r"^\s*(?:from\s+ansys\.dpf\b|import\s+ansys\.dpf\b)", re
 PREVIEW_SUFFIXES = (".csv", ".txt", ".tsv", ".dat", ".json", ".log")
 PREVIEW_LINES, PREVIEW_MAX_BYTES = 5, 200 * 1024 * 1024
 SERVER_LINE = re.compile(r"server started on ip\s+(\S+)\s+and port\s+(\d+)(?:\s+with pid\s+(\d+))?", re.IGNORECASE)
+# M3e.5: DPF runs use M3 (run folder, guard with network, reviewer, bwrap with the network shared); the
+# prelude connects to Champion's DPF server under the guard, then M3 runs the script. WRAPPER is the T1.4a
+# runner, kept for reference and dpfctl-free manual use only.
+PRELUDE = ("import os\n"
+           "from ansys.dpf import core as dpf\n"
+           "dpf.connect_to_server(ip=os.environ['CHAMPION_DPF_IP'], port=int(os.environ['CHAMPION_DPF_PORT']), "
+           "as_global=True)\n")
 WRAPPER = ("import runpy, sys\n"
            "from ansys.dpf import core as dpf\n"
            "dpf.connect_to_server(ip=sys.argv[1], port=int(sys.argv[2]), as_global=True)\n"
@@ -664,7 +673,6 @@ async def run_script(ctx: Any, path: str, audit: dict) -> str:
                     f"(ask: Run the PyDyna script {file.name})")  # T1.4g
         raise ToolError(f"not run: {file.name} is not a PyDPF script (it does not import ansys.dpf); "
                         f"run_dpf_script runs only PyDPF scripts{hint}")
-    digest = _digest(file)
     problems = await _checks(ctx, file)
     if problems:
         raise ToolError("not run: the script does not pass the checks now; fix it first.\n" + "\n".join(problems))
@@ -689,47 +697,30 @@ async def run_script(ctx: Any, path: str, audit: dict) -> str:
         where = f"your own server at {own[0]['ip']}:{own[0]['port']} (pid {own[0]['pid']}; Champion never stops it)"
     else:
         where = f"started now with {command}; starting can take several minutes"
-    audit.update({"sha256": digest, "grpc_mode": mode, "env": sorted(run_env(context, mode))})  # names only
-    ask(context, ApprovalRequest(
-        "run_dpf_script", python, (python, "-c", "<connect to the DPF server, then run the script>", str(file)),
-        "check", str(folder), context.level.name, (str(file),),
-        note=(f"runs the PyDPF script {file.name} (SHA-256 {digest[:16]}...) on the DPF server ({where}); "
-              f"gRPC mode {mode}; time limit {limits.timeout_seconds:.0f} s")))
+    audit.update({"grpc_mode": mode})
     lease = limits.timeout_seconds + 60  # the run's time limit and a margin
-    server, reused = await asyncio.to_thread(obtain_server, context, command, lease)
-    address = f"{server['ip']}:{server['port']}"
-    idle = float(server.get("idle_seconds") or 0)
-    keeps = f"kept running; stops after {idle / 60:.0f} min without a run" if idle else "stops when Champion exits"
-    if server.get("adopted"):
-        keeps = "your own server; Champion never stops it"
-    started = f"{'already running, reused' if reused else 'started by Champion now'}; {keeps}"
-    audit["server"] = address
-    if _digest(file) != digest:
-        raise ToolError(f"not run: {file.name} changed after the approval; check it again")
-    before = _snapshot(folder)
     folder_state = state_dir(context.config)
-    result = await asyncio.to_thread(run_steps, [[python, "-c", WRAPPER, server["ip"], str(server["port"]), str(file)]],
-                                     str(folder), limits, run_env(context, mode), executables=[python])
-    after = _snapshot(folder)
-    touch(folder_state, end=server.get("lease"))  # this run's lease ends; the idle time starts now
-    written = sorted(name for name, stamp in after.items() if before.get(name) != stamp)
-    audit.update({"exit_code": result.exit_code, "timed_out": result.timed_out})
-    lines = [f"run_dpf_script: {file.name} (SHA-256 {digest[:16]}...) on the DPF server {address} "
-             f"({started}, gRPC mode {mode})",
-             f"exit code {result.exit_code}, {result.seconds:.1f} s"]
-    if result.stdout:
-        lines.append(result.stdout.rstrip("\n"))
-    if result.stderr:
-        lines += ["[stderr]", result.stderr.rstrip("\n")]
-    if result.truncated:
-        lines.append(f"[output cut: first {limits.output_chars} characters shown]")
-    if result.timed_out:
-        lines.append(f"[stopped at the time limit of {limits.timeout_seconds:.0f} s]")
-    lines.append("Files written or changed in the working folder: " + (", ".join(written) or "none"))
-    lines += [shown for shown in (preview(folder / name) for name in written) if shown]
-    ok = result.exit_code == 0 and not result.timed_out
-    lines.append(f"Run: {'PASSED' if ok else 'FAILED'}")
-    return "\n".join(lines)
+
+    def prepare(c: ChampionContext) -> m3.Prepared:  # M3e.5: after the approval and the hash check
+        server, reused = obtain_server(c, command, lease)
+        address = f"{server['ip']}:{server['port']}"
+        idle = float(server.get("idle_seconds") or 0)
+        keeps = f"kept running; stops after {idle / 60:.0f} min without a run" if idle else "stops when Champion exits"
+        if server.get("adopted"):
+            keeps = "your own server; Champion never stops it"
+        started = f"{'already running, reused' if reused else 'started by Champion now'}; {keeps}"
+        audit["server"] = address
+        env = {**run_env(c, mode), "CHAMPION_DPF_IP": str(server["ip"]), "CHAMPION_DPF_PORT": str(server["port"])}
+        return m3.Prepared(env, (f"on the DPF server {address} ({started}, gRPC mode {mode})",),
+                           lambda: touch(folder_state, end=server.get("lease")))  # the lease ends; idle starts
+
+    backend = m3.ExecutionBackend("host Python (PyDPF)", (".py",), python,
+                                  tuple(context.config.get("pydyna.dpf_run_env") or ()), allow_network=True)
+    spec = m3.ScriptRun("run_dpf_script", backend, reviewer=m3.default_reviewer(context), prepare=prepare,
+                        note=f"PyDPF script on the DPF server ({where}); gRPC mode {mode}; time limit "
+                             f"{limits.timeout_seconds:.0f} s; the script's files are written in the run folder",
+                        prelude=PRELUDE, prelude_label="connect to the DPF server", limits=lambda c: limits)
+    return await asyncio.to_thread(m3.run_script, context, str(file), spec, audit)
 
 
 @function_tool(is_enabled=requires("edit"))
@@ -737,7 +728,8 @@ async def run_dpf_script(ctx: RunContextWrapper[ChampionContext], path: str) -> 
     """Run a saved PyDPF script on the DPF server, with the user's approval (T1.4a). Champion checks the
     script again (check_dpf_script, code_check), asks the user, starts the DPF server if this chat has
     none (its ip and port are found automatically) and returns the exit code, the output and the files
-    the run wrote in the working folder. Never ask the user for an ip or port.
+    the run wrote in its run folder (M3e.5: run folder, guard, reviewer, OS sandbox with the network for
+    the server). Never ask the user for an ip or port.
 
     Args:
         path: The .py script in the working folder (relative paths start there).

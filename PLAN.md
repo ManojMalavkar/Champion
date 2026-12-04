@@ -1928,7 +1928,7 @@ of 4a/4d (`ask`, fingerprint). Tracks get a tool from a factory; `main` gives it
   - M3e.4 Tests: argv/bind list built for a config (always); real bwrap tests (write outside refused, no
     network, $HOME hidden, script reads a granted input) run where bwrap works and skip elsewhere
     (serverless CI has no bwrap, so Linux is the acceptance).
-  - M3e.5 (main part BUILT 4 Dec 2026: ScriptRun hooks prepare/Prepared(env, lines, finish always), prelude under the guard, prelude_label, limits(context), note(context) that may refuse; run folder names unique within a second (~2, ~3); 4 tests, mutations K1-K6 caught) track/pydyna: run_pydyna_script uses it at once (no network). run_dpf_script moves onto M3
+  - M3e.5 (track part BUILT 4 Dec 2026: run_dpf_script runs through M3 with the prechecks first, prepare = obtain the server, prelude = connect, finish = end the lease, reviewer, bwrap with the network shared; 55 DPF tests, L1-L4 caught; Linux pending) (main part BUILT 4 Dec 2026: ScriptRun hooks prepare/Prepared(env, lines, finish always), prelude under the guard, prelude_label, limits(context), note(context) that may refuse; run folder names unique within a second (~2, ~3); 4 tests, mutations K1-K6 caught) track/pydyna: run_pydyna_script uses it at once (no network). run_dpf_script moves onto M3
     (run folder, guard, reviewer) and bwrap with the network shared (gRPC to the DPF server; bwrap cannot
     limit it to one address: documented), binout inputs bound read-only from the granted folders.
   - Not covered (documented): reads inside the allowed folders, CPU/memory beyond rlimits (no cgroups), the
