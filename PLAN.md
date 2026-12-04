@@ -2141,6 +2141,33 @@ Pushed, all serverless suites green (`main` 589 passed; `track/pydyna` 838 passe
 | T1.4e | track `1464a77`, Linux PASSED 2 Dec | "run <name>.py" -> DPF-Core word for word; non-DPF script refused; only run_dpf_script may report approvals; written files previewed, no added units |
 | T1.4f | track `fd06b63` (+ test `b7ea7e8`), Linux PASSED 2 Dec (start 157.6 s) | server's own port only (not a helper's); helper record not reused; one lease per run |
 
+Morning check 5 Dec 2026 (after `main` was fast-forwarded to `track/pydyna` `954aa8e` on 4 Dec: main now
+has the PyDyna agents, CR-18 and T1.3.4; nothing of this was run on Linux yet). Venv on, in this order:
+1. Both checkouts: `git pull` (main checkout: fast-forward to 954aa8e or later; PyDyna checkout: the same
+   commit). `python -m pytest -q` in each: expect about 1076 passed and 0 failed (serverless: 1069 passed,
+   7 skipped).
+2. Main checkout, `champ chat`: the banner lists pydyna_agent (pydyna_keyword_agent, pydyna_code_agent,
+   pydyna_dpf_post_agent, pydyna_dpf_core_agent). "Explain *MAT_024." -> as on 4 Dec (PyDyna/Keyword,
+   lookup_keyword, sources, verbatim).
+3. T1.3.4, PyDyna checkout, `champ pydyna chat`: "Search the PyDPF-Post docs for section force from binout."
+   -> one `docs_hits` line, the header "...answered directly with docs_hits...", a numbered hit list
+   (score, source, chunk, first line), `[0 tokens, 0 model call(s)]`, no "Loading weights" bar. Note the
+   top 3 sources here (T1.3 search quality). Then "Search the PyDPF docs for global kinetic energy" ->
+   DPF-Core with docs_hits; "Search the PyDPF-Post docs for energy and write a script" -> the models
+   (no direct answer).
+4. Regression: "Run energies.py" -> PASSED, energies.csv 1002 lines, second row time 0.09971999377012253.
+5. CR-18 (audit lock): `champion doctor` shows the "Audit database" path. In a second terminal hold a lock
+   for 2 minutes: `python -c "import sqlite3,time; d=sqlite3.connect('<that path>', isolation_level=None);
+   d.execute('BEGIN EXCLUSIVE'); print('locked'); time.sleep(120)"`. While it holds:
+   (a) `champion doctor` -> Audit database WARN "locked by another process now";
+   (b) in `champ pydyna chat`: "Say hello." -> after about 30 s the answer and `  Note: audit database busy
+   (another Champion session?); change count not shown`; the chat goes on (no traceback);
+   (c) "Run energies.py" -> after up to about 90 s `ERROR: not run: audit database ... is locked ...;
+   nothing was done` and no new run folder. After the lock ends: "Run energies.py" works again.
+6. Optional: a DPF-Post run ("Run pydpf-post script <name>.py") on a PyDPF-Post script with a d3plot you can
+   read (not tried on Linux yet).
+Paste the outputs of 1-5; anything else stays as it is.
+
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).
 2. "Show the fields of *MAT_024 with their units and source." -> as on 29 Nov (CR-15, 0 model calls).
