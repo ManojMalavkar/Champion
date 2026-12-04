@@ -1908,6 +1908,31 @@ of 4a/4d (`ask`, fingerprint). Tracks get a tool from a factory; `main` gives it
   folder. Program tools (M2) keep their "cannot be undone" note until they use run folders.
 * M3d Other backends (T3, T4): ANSA batch, META batch, PRIMER batch (JavaScript rules) on the same
   interface; built with those tracks.
+* M3e OS sandbox with bubblewrap (M3e.0 probe PASSED on Linux 3 Dec 2026; M3e.1-M3e.4 BUILT 4 Dec 2026 on main, docs/steps/m3e-sandbox.md, Linux pending; M3e.5 DPF next; first PLANNED 3 Dec 2026; user asked "is sandbox implemented": no, M3a-c are
+  layers, not isolation). Linux lh5108px 3 Dec 2026: /usr/bin/bwrap present, user namespaces on
+  (max_user_namespaces 513228), kernel 4.18.0-348.el8 (no Landlock), no apptainer/singularity/firejail.
+  - M3e.0 Probe on Linux (user, before building): bwrap runs `true`; a write outside the bound run folder
+    fails (read-only); a TCP connect fails with --unshare-net; the venv Python imports ansys.dyna.core with
+    $HOME hidden and only the venv bound back; ~/.ssh is not visible. Result decides M3e.1.
+  - M3e.1 Backend wrapper in champion/execution/sandbox.py: argv = bwrap --die-with-parent --new-session
+    --unshare-all (user, pid, ipc, uts, net, cgroup) --cap-drop ALL --clearenv (+ --setenv for the names
+    already allowed) --proc /proc --dev /dev --tmpfs /tmp, read-only binds ALLOW-LIST: /usr /lib /lib64 /bin
+    /sbin /etc, the interpreter's sys.prefix and base_prefix, the LD_LIBRARY_PATH folders, site-packages,
+    the working folder and the folders the access level grants read; read-write bind ONLY the run folder.
+    $HOME, other users' folders and everything not listed are not there. The M3a guard and static check stay
+    as extra layers; limits and process-group kill unchanged.
+  - M3e.2 Config execution.scripts.sandbox: bwrap | none (default bwrap on Linux). bwrap configured but not
+    working -> the run is refused with the probe error (fail closed, never silently unsandboxed); none ->
+    the approval prompt says "no OS sandbox". champion doctor gets a sandbox check (the M3e.0 probes).
+  - M3e.3 Approval prompt and run.json name the sandbox and the bound folders (ro/rw).
+  - M3e.4 Tests: argv/bind list built for a config (always); real bwrap tests (write outside refused, no
+    network, $HOME hidden, script reads a granted input) run where bwrap works and skip elsewhere
+    (serverless CI has no bwrap, so Linux is the acceptance).
+  - M3e.5 track/pydyna: run_pydyna_script uses it at once (no network). run_dpf_script moves onto M3
+    (run folder, guard, reviewer) and bwrap with the network shared (gRPC to the DPF server; bwrap cannot
+    limit it to one address: documented), binout inputs bound read-only from the granted folders.
+  - Not covered (documented): reads inside the allowed folders, CPU/memory beyond rlimits (no cgroups), the
+    DPF server itself (started by Champion outside the sandbox).
 * After M3 on `track/pydyna`: T1.4g - BUILT 2 Dec 2026 on track/pydyna (docs/steps/pydyna-16-deck-run.md; 16 tests; Linux pending) - PyDyna deck scripts run (`run_pydyna_script` from the factory, the
 * T1.4h - BUILT 2 Dec 2026 on track/pydyna (Linux pending): stopped DPF start scripts are reaped (daemon reaper every 5 s, also in obtain_server and stop_server); no `<defunct>` while the chat runs.
 * T1.4i - BUILT 2 Dec 2026 on track/pydyna (Linux pending): DPF-Core and DPF-Post run a saved script with run_dpf_script directly (it reads and checks the file itself); no filesystem_read or check_dpf_script first unless changing it. Linux 3 Dec 2026: the rule alone FAILED (DPF-Core still read and checked energies.py first). T1.4i.1 BUILT 3 Dec 2026: a plain run request (run words + one file name, nothing else) is run by Champion itself (CR-15 direct answer, CR-15.2 final=True) with run_dpf_script (DPF-Core: no kind word, python, dpf, pydpf; DPF-Post: pydpf-post, dpf-post) or run_pydyna_script (Code: pydyna, deck); no model before the approval; the tool result is the answer, also when it refuses. Anything more goes to the models as before. Linux pending.

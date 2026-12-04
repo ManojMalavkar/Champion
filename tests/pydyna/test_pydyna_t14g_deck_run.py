@@ -4,6 +4,7 @@ import re
 
 import pytest
 import yaml
+from sandbox_mode import SANDBOX
 
 from champion.core.config import load_config
 from champion.core.context import ChampionContext
@@ -48,7 +49,8 @@ def test_only_pydyna_scripts_are_run_and_a_dpf_script_is_pointed_to_its_tool():
 def setup(tmp_path):
     work = (tmp_path / "work").resolve()
     work.mkdir()
-    data = {"llm": {"model_id": "m"}, "execution": {"working_directory": str(work)}}
+    data = {"llm": {"model_id": "m"}, "execution": {"working_directory": str(work),
+                                                    "scripts": {"sandbox": SANDBOX}}}  # M3e: bwrap where it works
     (tmp_path / "config.yaml").write_text(yaml.safe_dump(data))
     config = load_config(tmp_path / "config.yaml", env={}, cwd=tmp_path)
     asked = []

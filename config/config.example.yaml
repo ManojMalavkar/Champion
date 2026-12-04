@@ -102,6 +102,8 @@ execution:
     runs_folder: champion_runs   # inside the working folder
     review: true                 # M3b: a reviewer agent checks policy and intent first (fail closed)
     reviews_folder: ~/.champion/reviews  # M3b: one record per script hash and request
+    sandbox: bwrap               # M3e: OS sandbox (bubblewrap); none = without one (the prompt says so)
+    bwrap: null                  # M3e: absolute path of bwrap; null = bwrap on PATH
 
 edit:
   full_backup: false                # true = full copy before editing a large deck

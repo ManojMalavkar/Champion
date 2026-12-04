@@ -9,6 +9,8 @@ from fake_model import FakeModel, text
 from champion.core.config import ConfigError, load_config
 from champion.core.context import ChampionContext
 from champion.core.runtime import check_agent_model_names
+from sandbox_mode import SANDBOX
+
 from champion.execution import review, scripts
 from champion.execution.review import model_reviewer, parse
 from champion.execution.scripts import ScriptRun, host_python, run_script
@@ -23,7 +25,7 @@ def make(tmp_path, scripts_section=None, agents=None):
     work = (tmp_path / "work").resolve()
     work.mkdir(parents=True, exist_ok=True)
     section = {"python": None, "env": ["LD_LIBRARY_PATH"], "runs_folder": "champion_runs", "review": True,
-               "reviews_folder": str(tmp_path / "reviews"), **(scripts_section or {})}
+               "reviews_folder": str(tmp_path / "reviews"), "sandbox": SANDBOX, **(scripts_section or {})}
     data = {"llm": {"model_id": "m"}, "execution": {"working_directory": str(work), "scripts": section}}
     if agents:
         data["agents"] = agents
