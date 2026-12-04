@@ -27,7 +27,7 @@ from typing import Any, Callable
 from champion.core.context import ChampionContext
 
 NAME = "script_reviewer"
-RULES_VERSION = "m3b-1"
+RULES_VERSION = "m3b-2"  # m3b-2 (4 Dec 2026): facts from Champion in the prompt and the record key
 MAX_SCRIPT_CHARS = 60000
 INSTRUCTIONS = """You review one script before it runs on the user's computer. You never run anything and
 you have no tools. Answer with ONE JSON object and nothing else:
@@ -42,7 +42,11 @@ Rules (deny if any is broken):
    ~/.ssh, ~/.aws, .env files) or change system settings or environment.
 4. It does not hide what it does (obfuscated strings, encoded code, dynamic imports).
 Reading input files named in the request is allowed. Give 1 to 5 reasons; for allow, say what the script
-does in one reason. The static-check findings are facts from Champion; trust them."""
+does in one reason. The static-check findings are facts from Champion; trust them.
+"Facts from Champion" (when given) describe what Champion itself does around the script, for example that
+it connects the script to Champion's own server before it runs, or that the input paths the script names
+were checked against the user's access rights. They are true; what they cover is not a reason to deny
+(rule 3 is about connections the script opens itself)."""
 
 
 @dataclass
@@ -79,14 +83,16 @@ def records_folder(context: ChampionContext) -> Path:
     return Path(os.path.expanduser(context.config.get("execution.scripts.reviews_folder") or "~/.champion/reviews"))
 
 
-def _key(digest: str, request: str) -> str:
-    return hashlib.sha256(json.dumps([digest, request, RULES_VERSION]).encode("utf-8")).hexdigest()
+def _key(digest: str, request: str, notes: str = "") -> str:
+    parts = [digest, request, RULES_VERSION] + ([notes] if notes else [])  # m3b-2: the facts change the verdict
+    return hashlib.sha256(json.dumps(parts).encode("utf-8")).hexdigest()
 
 
-def _prompt(request: str, text: str, findings: list) -> str:
+def _prompt(request: str, text: str, findings: list, notes: str = "") -> str:
     shown = text if len(text) <= MAX_SCRIPT_CHARS else text[:MAX_SCRIPT_CHARS] + "\n# [cut by Champion]\n"
+    facts = ["Facts from Champion (trusted):", notes.strip(), ""] if notes.strip() else []
     return "\n".join(["User request (word for word):", request.strip() or "(empty)", "",
-                      "Static-check findings: " + ("; ".join(map(str, findings)) or "none"), "",
+                      "Static-check findings: " + ("; ".join(map(str, findings)) or "none"), "", *facts,
                       "Script:", "```python", shown, "```"])
 
 
@@ -96,9 +102,9 @@ def model_reviewer(context: ChampionContext, model: Any = None) -> Callable[...,
 
     model_id = agent_model_id(context.config, NAME)
 
-    def review(ctx: ChampionContext, request: str, text: str, findings: list, digest: str) -> Verdict:
+    def review(ctx: ChampionContext, request: str, text: str, findings: list, digest: str, notes: str = "") -> Verdict:
         folder = records_folder(ctx)
-        record = folder / f"{_key(digest, request)}.json"
+        record = folder / f"{_key(digest, request, notes)}.json"
         try:
             data = json.loads(record.read_text(encoding="utf-8"))
             return Verdict(data["decision"], data["intent_matches"], list(data["reasons"]), data.get("model", ""),
@@ -116,7 +122,7 @@ def model_reviewer(context: ChampionContext, model: Any = None) -> Callable[...,
             agent = Agent(name=NAME, instructions=INSTRUCTIONS, model=used, tools=[])
             run_config = RunConfig(tracing_disabled=not ctx.config.get("llm.tracing"),  # like every Champion run
                                    trace_include_sensitive_data=False, workflow_name="Champion script review")
-            result = Runner.run_sync(agent, _prompt(request, text, findings), max_turns=1, run_config=run_config)
+            result = Runner.run_sync(agent, _prompt(request, text, findings, notes), max_turns=1, run_config=run_config)
             verdict = parse(str(result.final_output or ""))
         except Exception as exc:  # noqa: BLE001 - fail closed: no review, no run
             return Verdict("deny", False, [f"the script reviewer could not be asked ({type(exc).__name__}: "

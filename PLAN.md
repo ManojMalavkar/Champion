@@ -1940,6 +1940,12 @@ of 4a/4d (`ask`, fingerprint). Tracks get a tool from a factory; `main` gives it
   - M3e.4 Tests: argv/bind list built for a config (always); real bwrap tests (write outside refused, no
     network, $HOME hidden, script reads a granted input) run where bwrap works and skip elsewhere
     (serverless CI has no bwrap, so Linux is the acceptance).
+  - M3b.1 (BUILT 4 Dec 2026 on main): facts from Champion for the reviewer. Linux 4 Dec 2026: the reviewer
+    refused "Run energies.py" (a hard-coded binout path outside the run folder not named in the request; the
+    DPF server connection as an unrequested external service). ScriptRun.review_notes (str or
+    callable(context, script)) -> "Facts from Champion (trusted)" in the prompt; rules: what the facts cover
+    is not a reason to deny; the notes are in the record key (RULES_VERSION m3b-2), so older cached verdicts
+    are not reused. 1 test, N1-N3 caught.
   - M3e.5 (main part BUILT 4 Dec 2026: ScriptRun hooks prepare/Prepared(env, lines, finish always), prelude under the guard, prelude_label, limits(context), note(context) that may refuse; run folder names unique within a second (~2, ~3); 4 tests, mutations K1-K6 caught) track/pydyna: run_pydyna_script uses it at once (no network). run_dpf_script moves onto M3
     (run folder, guard, reviewer) and bwrap with the network shared (gRPC to the DPF server; bwrap cannot
     limit it to one address: documented), binout inputs bound read-only from the granted folders.
