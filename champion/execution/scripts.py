@@ -256,6 +256,7 @@ class ScriptRun:
     prelude: str = ""
     prelude_label: str = ""
     limits: Any = None
+    review_notes: Any = ""  # m3b-2: str or callable(context, script_text) -> str: Champion's facts for the reviewer
 
 
 @dataclass
@@ -321,7 +322,9 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
         audit["sandbox"] = {"read": list(box.read), "write": list(box.write), "network": box.network}
     review = None
     if spec.reviewer is not None:  # M3b
-        review = spec.reviewer(context, context.user_request, text, findings, digest)
+        notes = spec.review_notes(context, text) if callable(spec.review_notes) else spec.review_notes
+        extra = {"notes": notes} if notes else {}
+        review = spec.reviewer(context, context.user_request, text, findings, digest, **extra)
         audit["review"] = review.as_dict()
         if review.decision != "allow":
             return "\n".join([f"Not run: the script reviewer refused {file.name} (SHA-256 {digest[:16]}...). "

@@ -62,7 +62,7 @@ from agents import RunContextWrapper, function_tool
 from champion.core.context import ChampionContext
 from champion.execution import scripts as m3
 from champion.execution.commands import Limits
-from champion.policy.scope import check_path
+from champion.policy.scope import PolicyDenied, check_path
 from champion.policy.tool_policy import ToolRule, register
 from champion.tools.guard import ToolError, requires, run_guarded_async
 
@@ -601,6 +601,41 @@ def _snapshot(folder: Path) -> dict[str, tuple[int, int]]:
     return found
 
 
+def input_paths(text: str) -> list[str]:
+    """T1.4j (Linux 4 Dec 2026: the reviewer refused a hard-coded binout path outside the user's folders): the
+    absolute paths written as plain strings in the script. The DPF server (outside the sandbox) reads them for
+    the script, so each must be readable under the user's access level. Paths built at run time (f-strings,
+    joins) are not seen here; the reviewer still reads the script."""
+    import ast
+
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+    inner = {id(part) for node in ast.walk(tree) if isinstance(node, ast.JoinedStr) for part in node.values}
+    found = set()
+    for node in ast.walk(tree):
+        value = None
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in inner:
+            value = node.value
+        elif isinstance(node, ast.JoinedStr) and node.values and isinstance(node.values[0], ast.Constant):
+            value = str(node.values[0].value)  # f"/data/{name}": its fixed leading part
+        if value and value.startswith("/") and len(value) > 1 and "\n" not in value and len(value) < 4096:
+            found.add(value)
+    return sorted(found)
+
+
+def review_facts(paths: list[str]) -> str:
+    """M3b.1: what Champion itself does around a DPF run (for the reviewer); no server state, so the review
+    record stays the same from run to run."""
+    checked = (f" Champion checked that the user's access rights allow reading the paths the script names: "
+               f"{', '.join(paths)}." if paths else "")
+    return ("This is a saved PyDPF script that the user asked to run by name (run_dpf_script). Before it runs, "
+            "Champion itself connects it to Champion's own DPF server (gRPC); that connection is expected and is "
+            "made by Champion, not by the script. The DPF server reads the result files the script names." + checked
+            + " The script itself can write only in its run folder (Champion's guard and OS sandbox).")
+
+
 def run_env(context: ChampionContext, mode: str) -> dict[str, str]:
     """Variables for the run: ``pydyna.dpf_run_env`` names from Champion's environment (for example
     LD_LIBRARY_PATH: Linux 1 Dec 2026, "libpython3.11.so.1.0: cannot open shared object file" in the
@@ -676,6 +711,13 @@ async def run_script(ctx: Any, path: str, audit: dict) -> str:
     problems = await _checks(ctx, file)
     if problems:
         raise ToolError("not run: the script does not pass the checks now; fix it first.\n" + "\n".join(problems))
+    paths = input_paths(file.read_text(errors="replace"))  # T1.4j
+    for value in paths:
+        try:
+            check_path(context.level, context.working_directory, value, "read")
+        except PolicyDenied as exc:
+            raise ToolError(f"not run: {file.name} names {value}, which the DPF server would read for the script, "
+                            f"but your access level does not allow reading it: {exc}") from None
     command = context.config.get("pydyna.dpf_server_command") or ""
     recorded = read_state(state_dir(context.config))
     running = recorded if usable(recorded, command if command.strip() else None) else None
@@ -717,6 +759,7 @@ async def run_script(ctx: Any, path: str, audit: dict) -> str:
     backend = m3.ExecutionBackend("host Python (PyDPF)", (".py",), python,
                                   tuple(context.config.get("pydyna.dpf_run_env") or ()), allow_network=True)
     spec = m3.ScriptRun("run_dpf_script", backend, reviewer=m3.default_reviewer(context), prepare=prepare,
+                        review_notes=review_facts(paths),  # M3b.1
                         note=f"PyDPF script on the DPF server ({where}); gRPC mode {mode}; time limit "
                              f"{limits.timeout_seconds:.0f} s; the script's files are written in the run folder",
                         prelude=PRELUDE, prelude_label="connect to the DPF server", limits=lambda c: limits)

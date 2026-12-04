@@ -79,7 +79,9 @@ def setup(tmp_path):
     (work / "energies.py").write_text(SCRIPT)
 
     def make(mode="insecure", command=None, timeout=10, idle=120, run_timeout=600, adopt=True, direct=False,
-             dpf_python=None):
+             dpf_python=None, folders=()):
+        access = ("access:\n  folders:\n" + "".join(f"    - {{path: '{f}', right: read}}\n" for f in folders)
+                  if folders else "")  # T1.4j: folders the access level grants
         (tmp_path / "c.yaml").write_text(
             f"llm:\n  model_id: m\nexecution:\n  working_directory: '{work}'\n"
             f"  scripts:\n    review: false\n    sandbox: {SANDBOX}\n"  # M3e.5: DPF runs are M3 runs
@@ -89,7 +91,7 @@ def setup(tmp_path):
             f"  dpf_server_idle_minutes: {idle}\n  dpf_run_timeout_seconds: {run_timeout}\n"
             f"  dpf_server_state_dir: '{state}'\n  dpf_server_adopt: {'true' if adopt else 'false'}\n"
             # T1.4i: these tests drive run_dpf_script through the model path; direct=True: Champion runs it
-            f"orchestration:\n  direct_answers: {'true' if direct else 'false'}\n")
+            f"orchestration:\n  direct_answers: {'true' if direct else 'false'}\n" + access)
         return load_config(tmp_path / "c.yaml", env={}, cwd=tmp_path)
     yield make, work, tmp_path
     dpf_run.stop_server(state)
@@ -703,7 +705,7 @@ def test_a_refusing_reviewer_stops_a_dpf_run_before_any_server_starts(setup, mon
     from champion.execution import scripts as m3
     from champion.execution.review import Verdict
     make, work, tmp = setup
-    monkeypatch.setattr(m3, "default_reviewer", lambda context: lambda *a: Verdict("deny", True, ["reads ~/.ssh"]))
+    monkeypatch.setattr(m3, "default_reviewer", lambda context: lambda *a, **kw: Verdict("deny", True, ["reads ~/.ssh"]))
     rt, dpf, asked = run(make())
     out = outputs(dpf, "run_dpf_script")[0]
     assert "Not run: the script reviewer refused energies.py" in out and "reads ~/.ssh" in out
@@ -714,14 +716,56 @@ def test_the_guard_stops_a_dpf_script_writing_outside_its_run_folder(setup, monk
     import sys
     make, work, tmp = setup
     monkeypatch.setattr(dpf_run, "PRELUDE", "pass\n")  # no real DPF server here: only the guard is tested
-    (work / "energies.py").write_text("from ansys.dpf import core as dpf\n"
-                                      f"open({str(tmp / 'outside.txt')!r}, 'w').write('x')\n")
+    # a path built at run time (the T1.4j path check sees only plain strings): the working folder, 3 levels up
+    (work / "energies.py").write_text("from pathlib import Path\nfrom ansys.dpf import core as dpf\n"
+                                      "(Path(__file__).resolve().parents[2] / 'outside.txt').write_text('x')\n")
     rt, dpf, asked = run(make(dpf_python=sys.executable))
     out = outputs(dpf, "run_dpf_script")[0]
-    assert "Champion guard" in out and "Run: FAILED" in out and not (tmp / "outside.txt").exists()
+    assert "Champion guard" in out and "Run: FAILED" in out and not (work / "outside.txt").exists()
 
 
 def test_the_prelude_connects_to_the_server_from_the_run_environment():
     compile(dpf_run.PRELUDE, "prelude", "exec")
     assert "dpf.connect_to_server(ip=os.environ['CHAMPION_DPF_IP'], port=int(os.environ['CHAMPION_DPF_PORT'])" in dpf_run.PRELUDE
     assert "as_global=True" in dpf_run.PRELUDE
+
+
+
+# ------------------------------------------------------------------ T1.4j: input paths and reviewer facts
+
+def binout_script(path):
+    return SCRIPT.replace('BINOUT = Path("binout0000")', f'BINOUT = Path({str(path)!r})')
+
+
+def test_an_input_path_outside_the_users_folders_is_refused_before_anything(setup):
+    make, work, tmp = setup
+    results = tmp / "results"
+    results.mkdir()
+    (work / "energies.py").write_text(binout_script(results / "run.binout0000"))
+    rt, dpf, asked = run(make())
+    out = outputs(dpf, "run_dpf_script")[0]
+    assert f"names {results / 'run.binout0000'}, which the DPF server would read" in out and "/access add" in out
+    assert asked == [] and not (tmp / "starts").exists() and not ran(work).exists()
+
+
+def test_a_granted_input_path_runs_and_the_reviewer_is_told_what_champion_does(setup, monkeypatch):
+    from champion.execution import scripts as m3
+    from champion.execution.review import Verdict
+    make, work, tmp = setup
+    results = tmp / "results"
+    results.mkdir()
+    (work / "energies.py").write_text(binout_script(results / "run.binout0000"))
+    told = []
+    monkeypatch.setattr(m3, "default_reviewer", lambda context: lambda *a, notes="": told.append(notes) or
+                        Verdict("allow", True, ["writes energies.csv"]))
+    rt, dpf, asked = run(make(folders=[results]))
+    assert "Run: PASSED" in outputs(dpf, "run_dpf_script")[0] and len(asked) == 1
+    [notes] = told
+    assert "Champion itself connects it to Champion's own DPF server" in notes and str(results / "run.binout0000") in notes
+
+
+def test_input_paths_are_the_absolute_plain_strings():
+    text = ('import x\nA = "/data/run.binout"\nB = "rel/x"\nC = f"/tmp/{1}"\nE = f"{A}/inside"\nD = "/"\n'
+            '"""/doc\nstring"""\n')
+    assert dpf_run.input_paths(text) == ["/data/run.binout", "/tmp/"]  # an f-string by its fixed leading part
+    assert dpf_run.input_paths("def (") == []

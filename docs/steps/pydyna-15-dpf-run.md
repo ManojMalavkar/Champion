@@ -235,3 +235,28 @@ Linux checks (pending): full suite; then `champ pydyna chat`, "Run energies.py":
 "OS sandbox bwrap (network allowed; ...)" and the server line, `y`, PASSED, energies.csv (1002 lines) in the
 run folder. If ansys.dpf.core writes or starts a program outside the run folder when it connects, the
 result shows "Champion guard: ..." or a bwrap error: paste it.
+
+## T1.4j + M3b.1: input paths and facts for the reviewer (4 Dec 2026)
+
+Linux 4 Dec 2026: the reviewer refused "Run energies.py": (1) a hard-coded binout path outside the run folder
+not named in the request, (2) the DPF server connection as an unrequested external service. (1) was a real
+gap: the DPF server (outside the sandbox) reads the binout for the script, and nothing checked that path
+against the user's access level.
+
+* T1.4j: every absolute path written as a plain string in the script (and the fixed leading part of an
+  f-string such as f"/data/{name}") must be readable under the access level; otherwise the run is refused
+  before the reviewer, the prompt and the server: "not run: energies.py names <path>, which the DPF server
+  would read for the script, but your access level does not allow reading it ... /access add PATH read".
+  Paths built at run time are not seen by this check (the reviewer reads the script; the guard and sandbox
+  still stop writes).
+* M3b.1 (main): the reviewer gets "Facts from Champion (trusted)": Champion itself connects the script to its
+  own DPF server; the server reads the result files the script names; the paths Champion checked; the script
+  writes only in its run folder. The facts are in the review record key, so the cached refusal is not reused.
+
+Tests: 3 new in tests/pydyna/test_pydyna_t14a_dpf_run.py (58): a path outside is refused before anything;
+a granted path runs and the reviewer gets the facts with that path; which strings count. The guard test now
+builds its outside path at run time. Mutations P1-P2 caught. Serverless track suite 1043 passed, 7 skipped.
+
+Linux: the binout of energies.py is in /nobackup/people/t0018k6/script/Github_repo/LLM/results, which is
+not one of the granted folders: grant it once with
+`/access add /nobackup/people/t0018k6/script/Github_repo/LLM/results read` (and `/access save` to keep it).

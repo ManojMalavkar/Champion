@@ -1908,6 +1908,18 @@ of 4a/4d (`ask`, fingerprint). Tracks get a tool from a factory; `main` gives it
   folder. Program tools (M2) keep their "cannot be undone" note until they use run folders.
 * M3d Other backends (T3, T4): ANSA batch, META batch, PRIMER batch (JavaScript rules) on the same
   interface; built with those tracks.
+  - Sandbox notes for T3 (`track/ansa-meta`, 4 Dec 2026; user: "there is separate track for ansa meta, that
+    time we will develop it"; NOT built, NOT probed): ANSA/META batch can likely run in the M3e bwrap sandbox:
+    licence server over TCP -> network shared (as DPF); the install (/d/applications/ansa/ansa_v24.1.2 ->
+    /nobackup/applications/ansa/...) bound read-only; HOME and TMPDIR in the run folder (~/.BETA settings and
+    history land there; the user's real ~/.BETA read-only only if needed); input models from the working or
+    granted folders, outputs only in the run folder; own limits (large models: the 4 GiB address-space limit
+    is too small; ScriptRun.limits); batch -nogui only (GUI would need the X11 socket: not planned); the M3a
+    guard through a small wrapper script executed by ANSA's embedded Python (ANSA's C++ is confined by bwrap
+    only). META: launch with a session file, never -exec (the launcher splits payloads; see mscript).
+    First step on that track: probe on Linux (ANSA batch hello.py without bwrap, then in bwrap with the network
+    shared: starts, licence OK, home write blocked, file in the bound folder; optionally --unshare-net to
+    confirm the licence needs the network).
 * M3e OS sandbox with bubblewrap (M3e.0 probe PASSED on Linux 3 Dec 2026; M3e.1-M3e.4 BUILT 4 Dec 2026 on main, docs/steps/m3e-sandbox.md; Linux ACCEPTED 4 Dec 2026 (all tests passed, real-bwrap tests ran; live "Run the PyDyna script shell_part.py" in bwrap: no network, 12 read-only folders, only the run folder writable, PASSED); M3e.5 DPF next; first PLANNED 3 Dec 2026; user asked "is sandbox implemented": no, M3a-c are
   layers, not isolation). Linux lh5108px 3 Dec 2026: /usr/bin/bwrap present, user namespaces on
   (max_user_namespaces 513228), kernel 4.18.0-348.el8 (no Landlock), no apptainer/singularity/firejail.
@@ -1928,6 +1940,13 @@ of 4a/4d (`ask`, fingerprint). Tracks get a tool from a factory; `main` gives it
   - M3e.4 Tests: argv/bind list built for a config (always); real bwrap tests (write outside refused, no
     network, $HOME hidden, script reads a granted input) run where bwrap works and skip elsewhere
     (serverless CI has no bwrap, so Linux is the acceptance).
+  - M3b.1 (BUILT 4 Dec 2026 on main): facts from Champion for the reviewer. Linux 4 Dec 2026: the reviewer
+    refused "Run energies.py" (a hard-coded binout path outside the run folder not named in the request; the
+    DPF server connection as an unrequested external service). ScriptRun.review_notes (str or
+    callable(context, script)) -> "Facts from Champion (trusted)" in the prompt; rules: what the facts cover
+    is not a reason to deny; the notes are in the record key (RULES_VERSION m3b-2), so older cached verdicts
+    are not reused. 1 test, N1-N3 caught.
+  - T1.4j (track, BUILT 4 Dec 2026; Linux pending): DPF input paths (absolute plain strings, leading f-string parts) must be readable under the access level, else refused before the reviewer/prompt/server; DPF runs give the reviewer Champion's facts (M3b.1). 3 tests, P1-P2 caught.
   - M3e.5 (track part BUILT 4 Dec 2026: run_dpf_script runs through M3 with the prechecks first, prepare = obtain the server, prelude = connect, finish = end the lease, reviewer, bwrap with the network shared; 55 DPF tests, L1-L4 caught; Linux pending) (main part BUILT 4 Dec 2026: ScriptRun hooks prepare/Prepared(env, lines, finish always), prelude under the guard, prelude_label, limits(context), note(context) that may refuse; run folder names unique within a second (~2, ~3); 4 tests, mutations K1-K6 caught) track/pydyna: run_pydyna_script uses it at once (no network). run_dpf_script moves onto M3
     (run folder, guard, reviewer) and bwrap with the network shared (gRPC to the DPF server; bwrap cannot
     limit it to one address: documented), binout inputs bound read-only from the granted folders.

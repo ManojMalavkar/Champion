@@ -120,3 +120,20 @@ def test_config_and_the_reviewer_model_name(tmp_path):
     check_agent_model_names(config)  # a known agent name
     from champion.core.config import agent_model_id
     assert agent_model_id(config, review.NAME) == "atlas/gpt-oss-120b"
+
+
+
+def test_facts_from_champion_reach_the_prompt_and_a_cached_deny_without_them_is_not_reused(setup):
+    import dataclasses
+    ctx, work, asked, tmp_path = setup
+    denied = run_script(ctx, "job.py", spec(ctx, FakeModel([text(DENY)])))
+    assert "Not run: the script reviewer refused" in denied
+    model = FakeModel([text(ALLOW)])
+    facts = "Champion connects the script to its own server before it runs."
+    told = dataclasses.replace(spec(ctx, model), review_notes=lambda c, script: facts)
+    out = run_script(ctx, "job.py", told)
+    assert "Run: PASSED" in out and len(model.calls) == 1  # reviewed again: the facts are in the record key
+    prompt = str(model.calls[0]["input"])
+    assert "Facts from Champion (trusted):" in prompt and facts in prompt
+    assert len(list((tmp_path / "reviews").iterdir())) == 2
+    assert "Facts from Champion" in review.INSTRUCTIONS and review.RULES_VERSION == "m3b-2"
