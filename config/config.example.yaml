@@ -124,6 +124,8 @@ coder:
 storage:
   audit_db: champion.db
   log_dir: logs
+  # CR-18: seconds a session waits for another session's lock on the audit database (shared file)
+  lock_timeout_seconds: 30
 
 agents:
   linux_coder:

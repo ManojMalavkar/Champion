@@ -188,7 +188,7 @@ def cli_access(config, action: str, values: list[str], access_file: Path | None,
         argument = " ".join([action, *values])
         level, message = change(level, work, argument, confirm)
         saved = save_with_diff(level, access_file)
-        log = audit if audit is not None else AuditLog(config.get("storage.audit_db"))
+        log = audit if audit is not None else AuditLog(config.get("storage.audit_db"), config.get("storage.lock_timeout_seconds"))
         log.record(tool="champion access", arguments={"command": argument}, access_level=level.name,
                    decision="allow", reason=f"{message}; {saved}", agent="user")
         return 0, saved + f"\n{message}."

@@ -26,6 +26,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from champion.storage.audit import AuditBusy
 from champion.core.context import ChampionContext
 from champion.policy.scope import PolicyDenied, check_path, find_symlink
 from champion.tools.filesystem import human_size
@@ -275,7 +276,10 @@ def undo(context: ChampionContext, number: int | None = None) -> str:
     if not context.level.allows("edit"):
         raise PolicyDenied(f"access level {context.level.name} ({context.level.label}) does not allow "
                            "editing; switch with /level 1.2 (or give the folder edit access with /access) to undo")
-    changes = context.audit.session_changes()
+    try:
+        changes = context.audit.session_changes(strict=True)  # CR-18: never undo from a stale list
+    except AuditBusy as exc:
+        raise ToolError(f"{exc}; nothing was undone, try /undo again") from None
     if not changes:
         raise ToolError("no changes in this session to undo")
     if number is not None:
@@ -312,5 +316,9 @@ def undo(context: ChampionContext, number: int | None = None) -> str:
         except (ToolError, PolicyDenied, OSError) as exc:
             reports.append(f"#{change['number']}: NOT undone - {exc}")
             break
-        context.audit.mark_undone(change["id"], context.audit.change_count())
+        try:
+            context.audit.mark_undone(change["id"], context.audit.change_count())
+        except AuditBusy as exc:  # CR-18: the file is back; the list could not be updated
+            reports.append(f"#{change['number']}: undone on disk, but not marked in the change list: {exc}")
+            break
     return "Undo:\n" + "\n".join(f"  {r}" for r in reports)
