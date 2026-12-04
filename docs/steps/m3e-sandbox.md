@@ -43,3 +43,9 @@ Linux checks (done):
     git pull
     python -m pytest -q -p no:cacheprovider tests/test_m3e_sandbox.py -rs     # 10 passed, none skipped
     python -m pytest -q -p no:cacheprovider tests/test_m3_scripts.py tests/test_m3b_review.py  # inside bwrap
+
+4 Dec 2026 (Linux, DPF run in bwrap PASSED up to the script's own plot error): matplotlib built its font cache
+in HOME (the run's tmp) and it was listed and previewed as a result (5250 lines). Now HOME = TMPDIR = the run
+folder's tmp with and without the sandbox (run_steps(home=...); before, without the sandbox HOME was a temp
+folder outside the run folder, so the guard refused cache writes), and tmp is removed after the run: it is
+scratch space, not a result. 1 test; mutation (tmp kept) caught. Main suite 679 passed, 3 skipped.

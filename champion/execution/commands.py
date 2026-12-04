@@ -169,7 +169,7 @@ def _kill_group(pgid: int, processes: list[subprocess.Popen]) -> None:
 
 def run_steps(steps: list[list[str]], cwd: str, limits: Limits,
               extra_env: dict[str, str] | None = None, *, executables: list[str] | None = None,
-              path_prepend: tuple[str, ...] = ()) -> CommandResult:
+              path_prepend: tuple[str, ...] = (), home: str | None = None) -> CommandResult:
     """Run one command or a pipeline (stdout of each step to the next); never a shell.
 
     ``extra_env`` is used by run_check (``coder.check_env``) and program tools (M2); it
@@ -179,7 +179,8 @@ def run_steps(steps: list[list[str]], cwd: str, limits: Limits,
         executables = [resolve(argv[0]) for argv in steps]
     elif len(executables) != len(steps) or not all(os.path.isabs(e) for e in executables):
         raise ToolError("internal: one absolute executable per step is needed")
-    home = tempfile.mkdtemp(prefix="champion-home-")
+    own_home = home is None  # M3: a script run passes its run folder's tmp (the guard allows writes there)
+    home = tempfile.mkdtemp(prefix="champion-home-") if own_home else home
     env = clean_env(home, tuple(path_prepend))
     for name, value in (extra_env or {}).items():
         env.setdefault(name, value)
@@ -230,7 +231,8 @@ def run_steps(steps: list[list[str]], cwd: str, limits: Limits,
         for process in processes:
             if process.poll() is None:
                 process.kill()
-        shutil.rmtree(home, ignore_errors=True)
+        if own_home:
+            shutil.rmtree(home, ignore_errors=True)
     seconds = time.monotonic() - started
     stdout = out.data.decode("utf-8", errors="replace")
     stderr = "\n".join(r.data.decode("utf-8", errors="replace").rstrip() for r in readers if r.data)

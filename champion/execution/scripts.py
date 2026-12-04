@@ -364,16 +364,18 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
         inner.append(spec.prelude)
     try:
         if box is not None:  # M3e
-            result = run_steps([box.argv(inner, str(run))], str(run), limits, env, executables=[box.program])
+            result = run_steps([box.argv(inner, str(run))], str(run), limits, env, executables=[box.program],
+                               home=str(run / "tmp"))
         else:
-            result = run_steps([inner], str(run), limits, env, executables=[backend.interpreter])
+            result = run_steps([inner], str(run), limits, env, executables=[backend.interpreter],
+                               home=str(run / "tmp"))  # HOME = TMPDIR = run/tmp, as in the sandbox
     finally:
         if prepared.finish is not None:
             prepared.finish()  # M3e.5: for example the DPF server lease ends
+    # Linux 4 Dec 2026: matplotlib built its font cache in HOME (run/tmp) and it was listed and previewed as a
+    # result. tmp is the run's HOME and TMPDIR scratch space, not a result: it is removed after the run.
+    shutil.rmtree(run / "tmp", ignore_errors=True)
     written = _written(run, file.name)
-    if not any((run / "tmp").iterdir()):
-        (run / "tmp").rmdir()
-        written = [p for p in written if p.parent != run / "tmp"]
     (run / "run.log").write_text((result.stdout or "") + ("\n[stderr]\n" + result.stderr if result.stderr else ""),
                                  encoding="utf-8")
     passed = result.exit_code == 0 and not result.timed_out
