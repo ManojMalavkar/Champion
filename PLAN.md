@@ -2146,6 +2146,13 @@ Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 2. "Show the fields of *MAT_024 with their units and source." -> as on 29 Nov (CR-15, 0 model calls).
 3. "Explain *MAT_024." -> line `-> pydyna_agent({"input": "Explain *MAT_024."})` (CR-16, your words),
    no orchestrator model, header "PyDyna answered (Champion passed your message on word for word ...)".
+   Linux 4 Dec 2026 (track 50f8434, level 1.2): items 2 and 3 PASSED. Item 2: one keyword_fields line,
+   5093 chars, 30-field table, 0 model calls. Item 3: `-> pydyna_agent({"input": "Explain *MAT_024."})`
+   -> pydyna_keyword_agent (same words) -> lookup_keyword (7768 chars); relayed verbatim ("shown exactly
+   as returned"); sources named; no own-knowledge label; 2 model calls, 8176 tokens. Every type, card,
+   required flag, default and unit in the explanation matches the item-2 table ("not in the data" kept).
+   Not checked against the full record text: the VP value list, RFILTF 0.5-0.99, "first EPS point must
+   be 0", and the SIGY/ETAN-ignored notes.
 4. Level 1.2: the shell-part script request -> PyDyna/Code; `check_pydyna_script` reports no
    degenerate shell and no not-requested keyword in the final file; no `deck.title` unless asked.
 5. "Write a PyDPF script that writes the global energies of binout0000 to a CSV." -> DPF sub-agent calls
