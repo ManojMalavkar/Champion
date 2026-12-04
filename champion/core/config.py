@@ -127,6 +127,8 @@ DEFAULTS: dict[str, Any] = {
             "runs_folder": "champion_runs",  # inside the working folder
             "review": True,  # M3b: a reviewer agent checks policy and intent before the prompt (fail closed)
             "reviews_folder": "~/.champion/reviews",  # M3b: one record per script hash and request
+            "sandbox": "bwrap",  # M3e: OS sandbox (bubblewrap); none = without one (the prompt says so)
+            "bwrap": None,  # M3e: absolute path of bwrap; null = bwrap on PATH
         },
     },
     "edit": {
@@ -648,6 +650,11 @@ def validate(data: dict) -> list[str]:
         reviews = scripts.get("reviews_folder")
         if not (isinstance(reviews, str) and (reviews.startswith("/") or reviews.startswith("~/"))):
             errors.append(f"execution.scripts.reviews_folder must be an absolute or ~/ path (got {reviews!r})")
+        if scripts.get("sandbox") not in ("bwrap", "none"):  # M3e
+            errors.append(f"execution.scripts.sandbox must be bwrap or none (got {scripts.get('sandbox')!r})")
+        bwrap = scripts.get("bwrap")
+        if bwrap is not None and not (isinstance(bwrap, str) and os.path.isabs(bwrap)):
+            errors.append(f"execution.scripts.bwrap must be an absolute path or null (got {bwrap!r})")
     fraction = get("edit.approval_max_changed_fraction")
     if isinstance(fraction, bool) or not isinstance(fraction, (int, float)) or not 0 < fraction <= 1:
         errors.append(f"edit.approval_max_changed_fraction must be a number above 0 and at most 1 (got {fraction!r})")

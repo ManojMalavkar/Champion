@@ -9,6 +9,8 @@ import yaml
 
 from champion.core.config import ConfigError, load_config
 from champion.core.context import ChampionContext
+from sandbox_mode import SANDBOX
+
 from champion.execution import scripts
 from champion.execution.scripts import Finding, ScriptRun, host_python, python_findings, run_script
 from champion.policy.scope import PolicyDenied
@@ -20,8 +22,7 @@ def make(tmp_path, scripts_section=None):
     work = (tmp_path / "work").resolve()
     work.mkdir(parents=True, exist_ok=True)
     data = {"llm": {"model_id": "m"}, "execution": {"working_directory": str(work)}}
-    if scripts_section is not None:
-        data["execution"]["scripts"] = scripts_section
+    data["execution"]["scripts"] = {"sandbox": SANDBOX, **(scripts_section or {})}  # M3e
     folder = tmp_path / "config"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "config.yaml").write_text(yaml.safe_dump(data))

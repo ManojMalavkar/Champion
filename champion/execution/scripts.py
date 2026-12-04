@@ -282,6 +282,19 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
     root = runs_root(context, spec.runs_folder)
     stem = NAME.sub("_", file.stem)[:40] or "script"
     run = root / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{stem}-{digest[:8]}"
+    env = {n: os.environ[n] for n in backend.env_names if n in os.environ}
+    env["TMPDIR"] = str(run / "tmp")
+    box = None
+    if context.config.get("execution.scripts.sandbox") == "bwrap":  # M3e: fail closed before any model or prompt
+        from champion.execution import sandbox
+
+        try:
+            box = sandbox.plan(context, backend.interpreter, str(run), env, network=backend.allow_network)
+        except sandbox.SandboxError as exc:
+            return (f"Not run: {file.name} would run in the OS sandbox (execution.scripts.sandbox: bwrap), but {exc}. "
+                    "Nothing was run. Fix bwrap, or set execution.scripts.sandbox: none to run without an OS "
+                    "sandbox (the approval prompt then says so).")
+        audit["sandbox"] = {"read": list(box.read), "write": list(box.write), "network": box.network}
     review = None
     if spec.reviewer is not None:  # M3b
         review = spec.reviewer(context, context.user_request, text, findings, digest)
@@ -298,7 +311,9 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
     ask(context, ApprovalRequest(spec.tool, backend.interpreter, argv, "check", str(run), context.level.name,
                                  (str(file), str(run)),
                                  note=f"runs {file.name} (SHA-256 {digest[:16]}...) with {backend.describe()} in a "
-                                      f"new run folder; it may write only there; {summary}"
+                                      f"new run folder; it may write only there; "
+                                      f"{box.describe() if box else 'NO OS sandbox (execution.scripts.sandbox: none)'}; "
+                                      f"{summary}"
                                       f"{'; ' + spec.note if spec.note else ''}"))
     again = _read(file)
     if _sha(again) != digest:
@@ -307,13 +322,13 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
     script = run / file.name
     script.write_bytes(data)
     limits = Limits.from_config(context.config)
-    env = {n: os.environ[n] for n in backend.env_names if n in os.environ}
-    env["TMPDIR"] = str(run / "tmp")
     audit.update({"run_folder": str(run), "env": sorted(env)})
     started = time.time()
-    result = run_steps([[backend.interpreter, "-c", GUARD, str(run), str(script),
-                         "1" if backend.allow_network else "0"]], str(run), limits, env,
-                       executables=[backend.interpreter])
+    inner = [backend.interpreter, "-c", GUARD, str(run), str(script), "1" if backend.allow_network else "0"]
+    if box is not None:  # M3e
+        result = run_steps([box.argv(inner, str(run))], str(run), limits, env, executables=[box.program])
+    else:
+        result = run_steps([inner], str(run), limits, env, executables=[backend.interpreter])
     written = _written(run, file.name)
     if not any((run / "tmp").iterdir()):
         (run / "tmp").rmdir()
@@ -326,6 +341,7 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
               "timed_out": result.timed_out, "seconds": round(result.seconds, 2), "started": started,
               "passed": passed, "findings": [str(f) for f in findings],
               "review": review.as_dict() if review is not None else None,
+              "sandbox": box.as_dict() if box is not None else None,  # M3e
               "files": [str(p.relative_to(run)) for p in written]}
     (run / "run.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
     number = _record_change(context, spec.tool, run, result.exit_code, len(written))  # M3c

@@ -1908,7 +1908,7 @@ of 4a/4d (`ask`, fingerprint). Tracks get a tool from a factory; `main` gives it
   folder. Program tools (M2) keep their "cannot be undone" note until they use run folders.
 * M3d Other backends (T3, T4): ANSA batch, META batch, PRIMER batch (JavaScript rules) on the same
   interface; built with those tracks.
-* M3e OS sandbox with bubblewrap (PLANNED 3 Dec 2026; user asked "is sandbox implemented": no, M3a-c are
+* M3e OS sandbox with bubblewrap (M3e.0 probe PASSED on Linux 3 Dec 2026; M3e.1-M3e.4 BUILT 4 Dec 2026 on main, docs/steps/m3e-sandbox.md, Linux pending; M3e.5 DPF next; first PLANNED 3 Dec 2026; user asked "is sandbox implemented": no, M3a-c are
   layers, not isolation). Linux lh5108px 3 Dec 2026: /usr/bin/bwrap present, user namespaces on
   (max_user_namespaces 513228), kernel 4.18.0-348.el8 (no Landlock), no apptainer/singularity/firejail.
   - M3e.0 Probe on Linux (user, before building): bwrap runs `true`; a write outside the bound run folder
