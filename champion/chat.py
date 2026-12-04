@@ -228,6 +228,9 @@ async def answer(runtime: ChampionRuntime, text: str, write: Callable[[str], Non
     summary = turn_summary(runtime.context, changes_before)
     if summary:
         write(summary)
+    warning = audit.take_warning() if audit is not None and hasattr(audit, "take_warning") else ""
+    if warning:  # CR-18: one line, the chat goes on
+        write(f"  Note: {warning}")
     if memory is not None and memory.problem_count > problems_before:  # one note per turn
         write(f"  Memory: {memory.problems[-1]} (the answer is not affected; /memory)")
     return True

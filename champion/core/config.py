@@ -143,7 +143,7 @@ DEFAULTS: dict[str, Any] = {
     # Checks the Coder Agent may run with run_check (the user approves every run), e.g.
     # tests: ["/path/to/venv/bin/python", "-m", "pytest", "-q"]
     "coder": {"checks": {}, "check_env": ["LD_LIBRARY_PATH"]},
-    "storage": {"audit_db": "champion.db", "log_dir": "logs"},
+    "storage": {"audit_db": "champion.db", "log_dir": "logs", "lock_timeout_seconds": 30},  # CR-18
     "agents": {"linux_coder": {"enabled": True}, "coder": {"enabled": True}},
     "files": {  # M1: limits of the core file tools (were pydyna.*)
         "large_file_bytes": 100 * MiB,  # files this size or larger: no whole read, grep skips them
@@ -553,6 +553,9 @@ def validate(data: dict) -> list[str]:
         elif llm["provider"] == "databricks" or "openai.com" in base_url.lower():
             errors.append("llm.verify_tls must be true for api.openai.com and the Databricks AI Gateway")
 
+    timeout = get("storage.lock_timeout_seconds")  # CR-18
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= 600:
+        errors.append(f"storage.lock_timeout_seconds must be a number above 0 and at most 600 (got {timeout!r})")
     positive_int("orchestration.max_steps", 50)
     positive_int("orchestration.specialist_max_turns", 100)
     positive_int("orchestration.history_turns", 100)

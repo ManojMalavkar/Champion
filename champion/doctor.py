@@ -147,13 +147,32 @@ def check_paths(config: Config) -> list[CheckResult]:
     for key, label in (("storage.audit_db", "Audit database"), ("storage.log_dir", "Log folder")):
         target = Path(config.get(key))
         parent = _nearest_existing(target if key == "storage.log_dir" else target.parent)
-        if os.access(parent, os.W_OK):
+        if key == "storage.audit_db" and target.is_file() and _audit_locked(target):  # CR-18
+            results.append(CheckResult(label, WARN, f"{target}: locked by another process now (another "
+                                                    "Champion session?); Champion waits for it"))
+        elif os.access(parent, os.W_OK):
             results.append(CheckResult(label, OK, f"{target} (writable)"))
         else:
             results.append(CheckResult(label, FAIL, f"{target}: cannot write in {parent}"))
 
     results.append(check_memory(config))
     return results
+
+
+def _audit_locked(path: Path) -> bool:
+    """CR-18: True when another connection holds a write lock on the audit database right now."""
+    import sqlite3
+
+    try:
+        db = sqlite3.connect(str(path), timeout=0.2)
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            db.rollback()
+        finally:
+            db.close()
+    except sqlite3.OperationalError as exc:
+        return "locked" in str(exc).lower() or "busy" in str(exc).lower()
+    return False
 
 
 def check_knowledge(config: Config) -> list[CheckResult]:

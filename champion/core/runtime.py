@@ -167,7 +167,8 @@ class ChampionRuntime:
         from champion.specialists.registry import select_specialists
 
         self.config = config
-        self.audit = audit if audit is not None else AuditLog(config.get("storage.audit_db"))
+        self.audit = audit if audit is not None else AuditLog(config.get("storage.audit_db"),
+                                                                     config.get("storage.lock_timeout_seconds"))
         self.context = ChampionContext.from_config(config, level=level, audit=self.audit, access_file=access_file,
                                                    read=tuple(read), edit=tuple(edit), outside=outside)
         client = None if model is not None else build_client(config, env)
