@@ -34,7 +34,11 @@ tests/sandbox_mode.py makes the M3 tests use bwrap where it works, so on Linux t
 the real sandbox. Mutations E1-E5 caught (no --unshare-net, no writable bind, fail open, not-granted folder
 bound, outside read ignored). Serverless main suite 673 passed, 3 skipped (no bwrap there).
 
-Linux checks (pending):
+Linux acceptance (4 Dec 2026, lh5108px): all tests passed (the real-bwrap tests ran); live
+"Run the PyDyna script shell_part.py": prompt "OS sandbox bwrap (no network; read-only: 12 folder(s); writable:
+the run folder only)", exit 0 in 17.5 s, shell_part.k (21 lines) in the run folder, PASSED, change #1.
+
+Linux checks (done):
 
     git pull
     python -m pytest -q -p no:cacheprovider tests/test_m3e_sandbox.py -rs     # 10 passed, none skipped
