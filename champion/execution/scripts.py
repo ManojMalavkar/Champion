@@ -27,6 +27,7 @@ import ast
 import hashlib
 import json
 import os
+import shutil
 import re
 import shlex
 import sys
@@ -158,6 +159,7 @@ def python_findings(text: str, allow_network: bool = False) -> list[Finding]:
 GUARD = r"""
 import os, sys, runpy
 run, script, network = os.path.realpath(sys.argv[1]), sys.argv[2], sys.argv[3] == "1"
+prelude = sys.argv[4] if len(sys.argv) > 4 else ""  # M3e.5: Champion's own code, run under this guard
 sys.dont_write_bytecode = True
 WRITE = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 DEVICES = {"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"}
@@ -196,6 +198,8 @@ def hook(event, args):
 sys.addaudithook(hook)
 sys.argv = [script]
 sys.path.insert(0, run)
+if prelude:
+    exec(compile(prelude, "<Champion prelude>", "exec"), {"__name__": "__champion_prelude__"})
 runpy.run_path(script, run_name="__main__")
 """
 
@@ -245,6 +249,21 @@ class ScriptRun:
     note: str = ""
     reviewer: Any = None  # M3b: callable(context, request_text, script_text, findings) -> Verdict
     details: dict = field(default_factory=dict)
+    # M3e.5 (DPF runs on M3): note may also be callable(context) -> str (shown in the prompt; raising
+    # ToolError refuses before the reviewer); prepare(context) -> Prepared after the approval (for example
+    # obtain the DPF server); prelude: Champion's code run under the guard before the script; limits(context).
+    prepare: Any = None
+    prelude: str = ""
+    prelude_label: str = ""
+    limits: Any = None
+
+
+@dataclass
+class Prepared:
+    """M3e.5: what ``ScriptRun.prepare`` gives the run: environment, result lines, and ``finish`` (always called)."""
+    env: dict = field(default_factory=dict)
+    lines: tuple = ()
+    finish: Any = None
 
 
 def runs_root(context: ChampionContext, runs_folder: str | None = None) -> Path:
@@ -279,9 +298,14 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
         return "\n".join([f"Not run: the static check found {len(errors)} error(s) in {file.name} "
                           f"(SHA-256 {digest[:16]}...); fix them and ask again. Nothing was run.",
                           *map(str, findings)])
+    note = spec.note(context) if callable(spec.note) else spec.note  # M3e.5: may refuse (ToolError)
     root = runs_root(context, spec.runs_folder)
     stem = NAME.sub("_", file.stem)[:40] or "script"
     run = root / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{stem}-{digest[:8]}"
+    number = 2
+    while os.path.lexists(run):  # the same script twice in one second: a new folder each time
+        run = run.with_name(f"{run.name.rsplit('~', 1)[0]}~{number}")
+        number += 1
     env = {n: os.environ[n] for n in backend.env_names if n in os.environ}
     env["TMPDIR"] = str(run / "tmp")
     box = None
@@ -307,28 +331,42 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
     if review is not None:
         summary += (f"; reviewer{' (earlier review of this code and request)' if review.reused else ''}: "
                     f"allow ({'; '.join(review.reasons)[:300]})")
-    argv = (backend.interpreter, "-c", "<Champion guard, then the script>", str(run / file.name))
+    label = f"<Champion guard, {spec.prelude_label}, then the script>" if spec.prelude else "<Champion guard, then the script>"
+    argv = (backend.interpreter, "-c", label, str(run / file.name))
     ask(context, ApprovalRequest(spec.tool, backend.interpreter, argv, "check", str(run), context.level.name,
                                  (str(file), str(run)),
                                  note=f"runs {file.name} (SHA-256 {digest[:16]}...) with {backend.describe()} in a "
                                       f"new run folder; it may write only there; "
                                       f"{box.describe() if box else 'NO OS sandbox (execution.scripts.sandbox: none)'}; "
                                       f"{summary}"
-                                      f"{'; ' + spec.note if spec.note else ''}"))
+                                      f"{'; ' + note if note else ''}"))
     again = _read(file)
     if _sha(again) != digest:
         raise ToolError(f"not run: {file.name} changed after the check and approval; ask again")
     (run / "tmp").mkdir(parents=True)
     script = run / file.name
     script.write_bytes(data)
-    limits = Limits.from_config(context.config)
+    limits = spec.limits(context) if spec.limits is not None else Limits.from_config(context.config)
+    try:
+        prepared = spec.prepare(context) if spec.prepare is not None else Prepared()  # M3e.5
+    except BaseException:
+        shutil.rmtree(run, ignore_errors=True)  # nothing ran: no run folder is left
+        raise
+    for name, value in prepared.env.items():
+        env.setdefault(name, value)
     audit.update({"run_folder": str(run), "env": sorted(env)})
     started = time.time()
     inner = [backend.interpreter, "-c", GUARD, str(run), str(script), "1" if backend.allow_network else "0"]
-    if box is not None:  # M3e
-        result = run_steps([box.argv(inner, str(run))], str(run), limits, env, executables=[box.program])
-    else:
-        result = run_steps([inner], str(run), limits, env, executables=[backend.interpreter])
+    if spec.prelude:
+        inner.append(spec.prelude)
+    try:
+        if box is not None:  # M3e
+            result = run_steps([box.argv(inner, str(run))], str(run), limits, env, executables=[box.program])
+        else:
+            result = run_steps([inner], str(run), limits, env, executables=[backend.interpreter])
+    finally:
+        if prepared.finish is not None:
+            prepared.finish()  # M3e.5: for example the DPF server lease ends
     written = _written(run, file.name)
     if not any((run / "tmp").iterdir()):
         (run / "tmp").rmdir()
@@ -347,7 +385,7 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
     number = _record_change(context, spec.tool, run, result.exit_code, len(written))  # M3c
     audit.update({"exit_code": result.exit_code, "timed_out": result.timed_out, "files": record["files"][:20]})
     lines = [f"Ran {file.name} (SHA-256 {digest[:16]}...) with {backend.describe()} in {run}",
-             f"exit code {result.exit_code}, {result.seconds:.1f} s"]
+             *prepared.lines, f"exit code {result.exit_code}, {result.seconds:.1f} s"]
     if result.stdout:
         lines.append(result.stdout.rstrip("\n"))
     if result.stderr:
