@@ -38,5 +38,6 @@ def test_a_plain_run_request_matches_one_agent_and_anything_more_none(words):
 def test_the_three_run_direct_answers_are_final_and_use_the_agents_run_tool():
     from champion.specialists.pydyna import CODE
     for spec, tool in ((CODE, "run_pydyna_script"), (DPF_POST, "run_dpf_script"), (DPF_CORE, "run_dpf_script")):
-        [direct] = spec.direct_answers
+        direct, docs = spec.direct_answers  # T1.3.4: the docs search comes second and is not final
         assert direct.tool == tool and direct.final is True and tool in spec.tool_names
+        assert docs.tool == "docs_hits" and docs.final is False

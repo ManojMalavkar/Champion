@@ -701,6 +701,72 @@ search_pydyna_api = _search_tool(
     "Search the PyDyna (ansys-dyna-core) Python API docs, source code and examples. Results name the source "
     "file and chunk; confirm names with lookup_api. Query: what the code should do, for example "
     "\"create a deck with a shell part\".")
+# ------------------------------------------------------------------ T1.3.4: search hits as a short list
+
+DOCS = {"pydpf_post": (rec.DPF_POST_COLLECTION, "PyDPF-Post"), "pydpf_core": (rec.DPF_CORE_COLLECTION, "PyDPF-Core"),
+        "pydyna_api": (rec.API_COLLECTION, "PyDyna")}
+DOCS_HIT_LINE = 160
+register(ToolRule("docs_hits", "none", "Search hits of one PyDyna knowledge collection as a short list; reads "
+                                       "only Champion's knowledge root"))
+
+
+def docs_hits_text(config: Config, docs: str, query: str, n_results: int = 8) -> str:
+    """T1.3.4 (Linux 4 Dec 2026: DPF-Post searched, then listed no hit and called Champion's template list
+    "the PyDPF-Post documentation"): the hits of one search, best first, as Champion found them."""
+    from champion.knowledge.search import search
+
+    if docs not in DOCS:
+        raise ToolError(f"docs must be one of {', '.join(DOCS)}")
+    if not isinstance(query, str) or not query.strip():
+        raise ToolError("the search text is empty")
+    collection, label = DOCS[docs]
+    check_search_paths(config)
+    try:
+        hits = search(config, "pydyna", collection, query.strip(), n_results)
+    except KnowledgeError as exc:
+        raise ToolError(str(exc)) from None
+    lines = [f'{label} docs search for "{query.strip()}" (collection {collection}): {len(hits)} hit(s), best '
+             "first. Champion ran the search on your words; no model chose, dropped or summarised the hits."]
+    for number, hit in enumerate(hits, 1):
+        first = next((line.strip() for line in hit.document.splitlines() if line.strip()), "")
+        if len(first) > DOCS_HIT_LINE:
+            first = first[:DOCS_HIT_LINE] + "..."
+        where = (hit.source or hit.id) + (f" chunk {hit.chunk}" if hit.chunk else "")
+        score = f"{hit.score:.3f}" if hit.distance is not None else "-"
+        lines.append(f"[{number}] score {score} | {where}\n    {first}")
+    if not hits:
+        lines.append("No hits.")
+    lines.append("These are search hits, not checked facts: open the source (or ask about hit N) before relying on one.")
+    return "\n".join(lines)
+
+
+def _docs_hits_tool():
+    from agents import FunctionTool
+
+    schema = {"type": "object", "additionalProperties": False, "required": ["docs", "query"],
+              "properties": {"docs": {"type": "string", "enum": list(DOCS),
+                                      "description": "which docs: pydpf_post, pydpf_core or pydyna_api"},
+                             "query": {"type": "string", "description": "what to search for, in words"}}}
+
+    async def invoke(ctx, raw: str) -> str:
+        try:
+            args = json.loads(raw or "{}")
+        except json.JSONDecodeError:
+            return "ERROR: the arguments are not JSON"
+        if not isinstance(args, dict):
+            return "ERROR: the arguments must be an object"
+        return await run_guarded(ctx, "docs_hits", args, lambda: docs_hits_text(
+            ctx.context.config, str(args.get("docs") or ""), str(args.get("query") or "")))
+
+    return FunctionTool(name="docs_hits", description=(
+        "The search hits of the PyDPF-Post, PyDPF-Core or PyDyna docs as a short list (number, score, source "
+        "file and chunk, first line), best first. Use it when the user asks to search the docs."),
+        params_json_schema=schema, on_invoke_tool=invoke, strict_json_schema=True)
+
+
+docs_hits = _docs_hits_tool()
+
+
 search_pydpf_post = _search_tool(
     "search_pydpf_post", rec.DPF_POST_COLLECTION,
     "Search Ansys PyDPF-Post (post-processing of d3plot / binout results) source, docs and examples. Results "
@@ -746,7 +812,7 @@ run_pydyna_script = make_script_tool(
 CODE_CHECKS = (guard.validator_tool(check_pydyna_script), guard.validator_tool(code_check))
 # T1.2.6 (Linux 30 Nov 2026: shell_part.py existed, Code had no read tool and invented the SHA-256 for
 # file_write): filesystem_read gives the file text and its SHA-256
-CODE_TOOLS = (pydyna_template, lookup_api, search_pydyna_api, lookup_keyword, CODE_CHECKS[0], filesystem_read,
+CODE_TOOLS = (pydyna_template, lookup_api, search_pydyna_api, docs_hits, lookup_keyword, CODE_CHECKS[0], filesystem_read,
               *(guard.write_tool(tool, CODE_CHECKS) for tool in (file_create, file_edit, file_write)),
               CODE_CHECKS[1], run_pydyna_script)
 # T1.3.2 (Linux 30 Nov 2026: "Write a PyDPF script energies.py ..." gave the code but no file): the DPF
@@ -755,5 +821,5 @@ DPF_CHECKS = (guard.validator_tool(check_dpf_script), guard.validator_tool(code_
 DPF_FILE_TOOLS = (DPF_CHECKS[0], filesystem_read,
                   *(guard.write_tool(tool, DPF_CHECKS) for tool in (file_create, file_edit, file_write)), DPF_CHECKS[1],
                   run_dpf_script)  # T1.4a: runs a checked script on the DPF server, with the user's approval
-DPF_POST_TOOLS = (search_pydpf_post, dpf_template, lookup_dpf_api, find_dpf_operators, *DPF_FILE_TOOLS)
-DPF_CORE_TOOLS = (search_pydpf_core, dpf_template, lookup_dpf_api, find_dpf_operators, *DPF_FILE_TOOLS)
+DPF_POST_TOOLS = (search_pydpf_post, docs_hits, dpf_template, lookup_dpf_api, find_dpf_operators, *DPF_FILE_TOOLS)
+DPF_CORE_TOOLS = (search_pydpf_core, docs_hits, dpf_template, lookup_dpf_api, find_dpf_operators, *DPF_FILE_TOOLS)

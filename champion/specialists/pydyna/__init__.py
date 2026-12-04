@@ -78,6 +78,37 @@ RUN_KINDS = {"pydyna_dpf_core": ("", "python", "dpf", "pydpf"), "pydyna_dpf_post
              "pydyna_code": ("pydyna", "deck")}
 
 
+# T1.3.4 (Linux 4 Dec 2026: "Search the PyDPF-Post docs for section force from binout." -> DPF-Post searched
+# and then showed no hit): a plain docs search is run by Champion with docs_hits on the user's words; the
+# hits are the answer (no model). The words before "docs" choose the docs and the agent.
+DOCS_SEARCH = re.compile(r"(?is)^\s*(?:please\s+)?(?:search|look\s+up|find)\s+(?:in\s+)?(?:the\s+)?"
+                         r"(?P<docs>py-?dpf[- ]?post|dpf[- ]?post|py-?dpf[- ]?core|dpf[- ]?core|py-?dpf|dpf|py-?dyna)"
+                         r"\s+(?:api\s+)?(?:docs|documentation|examples)\s+(?:for|about|on)\s+(?P<query>\S.*?)\s*[.?!]?\s*$")
+DOCS_AGENTS = {"pydyna_dpf_post": "pydpf_post", "pydyna_dpf_core": "pydpf_core", "pydyna_code": "pydyna_api"}
+MORE_WORK = re.compile(r"(?i)(?:\band\b|\bthen\b|[,;])\s*(?:then\s+)?(?:write|run|create|make|plot|save|fix|"
+                       r"explain|change|edit|build|show|tell)\b")  # a second task: the models answer
+
+
+def _docs_kind(words: str) -> str:
+    words = re.sub(r"[\s-]", "", words.lower())
+    if words.endswith("post"):
+        return "pydpf_post"
+    return "pydyna_api" if "dyna" in words else "pydpf_core"
+
+
+def docs_request(agent: str):
+    """T1.3.4: the match of a plain docs search for ``agent``: {"docs", "query"} or None."""
+    docs = DOCS_AGENTS[agent]
+
+    def match(message: str) -> dict | None:
+        found = DOCS_SEARCH.match(message or "")
+        if found is None or _docs_kind(found.group("docs")) != docs or MORE_WORK.search(found.group("query")):
+            return None
+        return {"docs": docs, "query": found.group("query")}
+    match.__name__ = f"docs_request_{agent}"
+    return match
+
+
 def run_request(agent: str):
     """T1.4i: the match of a plain run request for ``agent``: {"path": <file name>} or None."""
     kinds = RUN_KINDS[agent]
@@ -131,7 +162,8 @@ KEYWORD = SpecialistSpec(
 
 CODE = SpecialistSpec(
     name="pydyna_code",
-    direct_answers=(DirectAnswer(tool="run_pydyna_script", match=run_request("pydyna_code"), final=True),),  # T1.4i
+    direct_answers=(DirectAnswer(tool="run_pydyna_script", match=run_request("pydyna_code"), final=True),  # T1.4i
+                    DirectAnswer(tool="docs_hits", match=docs_request("pydyna_code"))),  # T1.3.4
     route_patterns=CODE_ROUTES,  # CR-16.1
     title="Code",
     description=("PyDyna (ansys-dyna-core) Python expert: writes deck-building scripts (.py) into the working "
@@ -223,7 +255,8 @@ Running a script (T1.4g)
 
 DPF_POST = SpecialistSpec(
     name="pydyna_dpf_post",
-    direct_answers=(DirectAnswer(tool="run_dpf_script", match=run_request("pydyna_dpf_post"), final=True),),  # T1.4i
+    direct_answers=(DirectAnswer(tool="run_dpf_script", match=run_request("pydyna_dpf_post"), final=True),  # T1.4i
+                    DirectAnswer(tool="docs_hits", match=docs_request("pydyna_dpf_post"))),  # T1.3.4
     route_patterns=DPF_POST_ROUTES,  # CR-16.1
     title="DPF-Post",
     description=("PyDPF-Post expert: high-level Python post-processing of LS-DYNA results (d3plot) with "
@@ -237,6 +270,9 @@ DPF_POST = SpecialistSpec(
 - lookup_dpf_api for every class, method, function and operator you use: exact names, parameters
   and the import line of the installed version. Never use a name lookup_dpf_api does not confirm.
 - search_pydpf_post to find how to do something (examples, docs); then confirm with lookup_dpf_api.
+- dpf_template is Champion's own list of checked templates and of what is not available; cite it as
+  "Champion's DPF template list", never as documentation (T1.3.4). When the user asks to search the docs,
+  show the hits you used (number, source file and chunk) and say what each one gives.
 - dpf_template binout_global_energies for energy curves (kinetic, internal, total) from a binout:
   change only what the request asks, check it with check_dpf_script (code=...), give it with its sources.
 - Section forces (SECFORC): the installed DPF has no reader (dpf_template "" lists what is not
@@ -279,7 +315,8 @@ DPF_POST = SpecialistSpec(
 
 DPF_CORE = SpecialistSpec(
     name="pydyna_dpf_core",
-    direct_answers=(DirectAnswer(tool="run_dpf_script", match=run_request("pydyna_dpf_core"), final=True),),  # T1.4i
+    direct_answers=(DirectAnswer(tool="run_dpf_script", match=run_request("pydyna_dpf_core"), final=True),  # T1.4i
+                    DirectAnswer(tool="docs_hits", match=docs_request("pydyna_dpf_core"))),  # T1.3.4
     route_patterns=DPF_CORE_ROUTES,  # CR-16.1
     title="DPF-Core",
     description=("PyDPF-Core expert: DPF operators and workflows on LS-DYNA results (d3plot, binout): part "
@@ -294,6 +331,9 @@ DPF_CORE = SpecialistSpec(
   FieldsContainer, Workflow ...): exact names, parameters and the import line of the installed
   version. Never use a name lookup_dpf_api does not confirm.
 - search_pydpf_core to find how to do something (examples, docs); then confirm with lookup_dpf_api.
+- dpf_template is Champion's own list of checked templates and of what is not available; cite it as
+  "Champion's DPF template list", never as documentation (T1.3.4). When the user asks to search the docs,
+  show the hits you used (number, source file and chunk) and say what each one gives.
 - dpf_template binout_global_energies for energy curves (kinetic, internal, total) from a binout:
   change only what the request asks, check it with check_dpf_script (code=...), give it with its sources.
 - Section forces (SECFORC): the installed DPF has no reader (dpf_template "" lists what is not

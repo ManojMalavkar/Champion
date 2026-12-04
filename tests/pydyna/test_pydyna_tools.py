@@ -24,7 +24,7 @@ from champion.storage.audit import AuditLog
 from champion.tools.guard import ToolError, run_guarded
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "knowledge-base"
-TOOL_NAMES = ["keyword_fields", "lookup_keyword", "validate_keyword_params", "search_keyword", "search_pydyna_api", "search_pydpf_post",
+TOOL_NAMES = ["keyword_fields", "lookup_keyword", "validate_keyword_params", "search_keyword", "search_pydyna_api", "docs_hits", "search_pydpf_post",
               "lookup_api", "check_pydyna_script", "lookup_dpf_api", "find_dpf_operators", "check_dpf_script",
               "search_pydpf_core", "pydyna_template", "dpf_template"]
 # T1.2 (user, 28 Nov 2026): the Code sub-agent uses the core file tools, no PyDyna write tool
@@ -88,13 +88,13 @@ def test_pydyna_group_has_four_sub_agents_and_every_tool_a_policy_entry():
     assert [m.title for m in PYDYNA.members] == ["Keyword", "Code", "DPF-Post", "DPF-Core"]
     assert PYDYNA.members[0].tool_names == ["keyword_fields", "lookup_keyword", "search_keyword", "validate_keyword_params",
                                             "lookup_api"]
-    assert PYDYNA.members[1].tool_names == ["pydyna_template", "lookup_api", "search_pydyna_api", "lookup_keyword",
+    assert PYDYNA.members[1].tool_names == ["pydyna_template", "lookup_api", "search_pydyna_api", "docs_hits", "lookup_keyword",
                                             "check_pydyna_script", "filesystem_read", "file_create", "file_edit",
                                             "file_write", "code_check", "run_pydyna_script"]  # T1.4g
-    assert PYDYNA.members[2].tool_names == ["search_pydpf_post", "dpf_template", "lookup_dpf_api", "find_dpf_operators",
+    assert PYDYNA.members[2].tool_names == ["search_pydpf_post", "docs_hits", "dpf_template", "lookup_dpf_api", "find_dpf_operators",
                                             "check_dpf_script", "filesystem_read", "file_create", "file_edit",
                                             "file_write", "code_check", "run_dpf_script"]
-    assert PYDYNA.members[3].tool_names == ["search_pydpf_core", "dpf_template", "lookup_dpf_api", "find_dpf_operators",
+    assert PYDYNA.members[3].tool_names == ["search_pydpf_core", "docs_hits", "dpf_template", "lookup_dpf_api", "find_dpf_operators",
                                             "check_dpf_script", "filesystem_read", "file_create", "file_edit",
                                             "file_write", "code_check", "run_dpf_script"]
     used = {name for spec in walk_specs(PYDYNA) for name in spec.tool_names}

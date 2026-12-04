@@ -36,6 +36,23 @@ def download_hint(model: str) -> str:
             f"SentenceTransformer; SentenceTransformer('{model}')\" and copy ~/.cache/huggingface to this machine")
 
 
+def _quiet_loading() -> None:
+    """T1.3.4 (Linux 4 Dec 2026: "Loading weights: 100%|####..." printed into the chat on the first
+    search): no download or loading progress bars from huggingface_hub and transformers."""
+    os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
+    try:
+        from huggingface_hub.utils import disable_progress_bars
+        disable_progress_bars()
+    except Exception:  # not installed or another version: nothing to switch off
+        pass
+    try:
+        from transformers.utils import logging as transformers_logging
+        transformers_logging.disable_progress_bar()
+        transformers_logging.set_verbosity_error()
+    except Exception:
+        pass
+
+
 class SentenceTransformerEmbedder:
     def __init__(self, model: str, offline: bool = True):
         self.model = model
@@ -49,6 +66,7 @@ class SentenceTransformerEmbedder:
                 return self._model
             if self.offline:
                 _offline_env()
+            _quiet_loading()
             try:
                 from sentence_transformers import SentenceTransformer
             except ImportError as exc:

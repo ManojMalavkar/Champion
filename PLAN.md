@@ -2164,7 +2164,7 @@ Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
    ansys-dpf-core 0.16.3; 2 model calls). Item 7 NOT SCORED: "Search the PyDPF-Post docs for section force
    from binout." -> DPF-Post called search_pydpf_post (8 results, 12000 chars) and then dpf_template, but its
    answer listed no hits and called the dpf_template list "the PyDPF-Post documentation" (wrong source).
-   Also the embedding model printed "Loading weights: 100%|..." into the chat. Proposed (not built):
+   Also the embedding model printed "Loading weights: 100%|..." into the chat. T1.3.4 BUILT 4 Dec 2026 (docs/steps/pydyna-17-docs-search.md; Linux pending). Proposed then:
    T1.3.4 a direct answer for "search the PyDPF-Post/PyDPF/DPF docs for X" (Champion runs the search
    tool on the user's words and prints the top hits: title, source, score; no model), plus the rule that
    dpf_template is Champion's template list, never "documentation"; quiet model loading (no progress bars).
