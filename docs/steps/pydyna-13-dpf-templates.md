@@ -36,3 +36,14 @@ DPF-Post, no "not available", wrong operator name with a matching SHA, no rule).
 On Linux: top hits of `search_pydpf_post` for "section force from binout" (knowledge base), and a run
 of the template on a real binout by the user (needs the DPF server). Contact-force and part-energy
 templates after that run (field layout to confirm first).
+
+## T1.3.3: the time of each energy value (4 Dec 2026)
+
+The first template wrote `zip(times, kinetic[0].data, ...)`. Linux check (energies_check.py, 4 Dec 2026):
+`time_frequencies` of the binout holds 2034 times (the times of all its outputs); each global energy field
+holds 1001 values with scoping location TimeFreq_steps and ids 1, 3, 5, ..., 2032: 1-based steps in that
+list. zip therefore gave value n the time of step n instead of step id(n): wrong from the second row on
+(0.00036 instead of 0.0997). Now the template keys every curve by its scoping ids and writes
+`times[id - 1]` (a curve without a value at that step: empty cell). The values were always right; CSV files
+written by the old template have wrong times. New SHA 9f587e78e9fc11ef...; tests in
+tests/pydyna/test_pydyna_dpf_energies_time.py.

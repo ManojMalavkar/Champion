@@ -65,16 +65,25 @@ data_sources.set_result_file_path(str(BINOUT), "binout")
 kinetic = dpf.operators.result.global_kinetic_energy(data_sources=data_sources).outputs.fields_container()
 internal = dpf.operators.result.global_internal_energy(data_sources=data_sources).outputs.fields_container()
 total = dpf.operators.result.global_total_energy(data_sources=data_sources).outputs.fields_container()
+# The binout's time list holds the times of all its outputs (Linux 4 Dec 2026: 2034 times, 1001 energy
+# values). Each value's scoping id is its 1-based time step in that list, so its time is times[id - 1].
 times = kinetic.time_freq_support.time_frequencies.data
 
+
+def by_step(fields):
+    field = fields[0]
+    return {int(step): value for step, value in zip(field.scoping.ids, field.data)}
+
+
+kinetic, internal, total = by_step(kinetic), by_step(internal), by_step(total)
 with OUTPUT.open("w", newline="", encoding="utf-8") as handle:
     writer = csv.writer(handle)
     writer.writerow(["time", "kinetic", "internal", "total"])
-    for row in zip(times, kinetic[0].data, internal[0].data, total[0].data):
-        writer.writerow(row)
+    for step in sorted(kinetic):
+        writer.writerow([times[step - 1], kinetic[step], internal.get(step, ""), total.get(step, "")])
 print(f"wrote {OUTPUT}")
 ''',
-    sha256="a3309c77ac3a28bc4b3006829913aa683fc94ceb75b485ed92d88ff8acc8de4b",
+    sha256="9f587e78e9fc11efa6bd620cf8fae30ff6b895e6f8b192ccab98110a6cbe3ef6",  # 4 Dec 2026: time by scoping id
     operators=("ops.result.global_kinetic_energy", "ops.result.global_internal_energy",
                "ops.result.global_total_energy"),
 )
