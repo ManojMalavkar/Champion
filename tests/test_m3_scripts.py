@@ -276,3 +276,17 @@ def test_the_prelude_runs_under_the_guard_and_limits_come_from_the_spec(setup):
                       limits=lambda c: dataclasses.replace(Limits.from_config(c.config), timeout_seconds=1.0))
     out = run_script(ctx, "s.py", quick)
     assert "time limit" in out and "Run: FAILED" in out
+
+
+
+def test_the_runs_home_and_tmpdir_scratch_is_removed_and_not_listed(setup):
+    ctx, work, asked, spec = setup
+    (work / "cache.py").write_text("import os\nfrom pathlib import Path\n"
+                                   "Path(os.environ['TMPDIR'], 'scratch.txt').write_text('s')\n"
+                                   "Path(os.environ['HOME'], '.cache').mkdir()\n"
+                                   "Path(os.environ['HOME'], '.cache', 'fontlist.json').write_text('{}')\n"
+                                   "Path('result.txt').write_text('r')\n")
+    out = run_script(ctx, "cache.py", spec)
+    [run] = runs(work)
+    assert "Files written in the run folder: result.txt" in out and "fontlist" not in out and "scratch" not in out
+    assert not (run / "tmp").exists() and (run / "result.txt").read_text() == "r"
