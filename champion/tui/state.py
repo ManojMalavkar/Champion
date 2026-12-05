@@ -38,6 +38,10 @@ class ChampionUIState:
     edit_path_count: int = 0
     llm_model: str = ""
     total_tokens: int = 0
+    audit_warning: str = ""  # CR-18 TUI: shown in the footer while the audit database is busy
+
+
+AUDIT_UI_WAIT = 0.2  # CR-18 TUI: seconds a refresh waits for a locked audit database (UI thread, every 2 s)
 
 
 def agent_rows(runtime: Any) -> list[AgentRow]:
@@ -62,7 +66,11 @@ def files_affected(audit: Any) -> int:
     if audit is None:
         return 0
     paths: set[str] = set()
-    for change in audit.session_changes():
+    try:  # CR-18 TUI: a short wait; a lock gives the last known list (core CR-18.2)
+        changes = audit.session_changes(wait=AUDIT_UI_WAIT)
+    except TypeError:  # an audit object without the wait option
+        changes = audit.session_changes()
+    for change in changes:
         new_path = change.get("new_path")
         if new_path and change["action"] in RENAMES:
             paths.discard(change["path"])
@@ -154,6 +162,8 @@ def build_state(runtime: Any, status: str = "idle", previous: ChampionUIState | 
         llm_model=str(runtime.config.get("llm.model_id")),
         total_tokens=runtime.total_usage.total_tokens,
     )
+    take = getattr(context.audit, "take_warning", None)
+    state.audit_warning = take() if callable(take) else ""  # CR-18: cleared by the first refresh after the lock
     if previous is not None:
         state.working_context, state.base_context = previous.working_context, previous.base_context
         state.agent_processes = previous.agent_processes

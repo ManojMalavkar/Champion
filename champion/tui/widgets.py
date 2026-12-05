@@ -246,14 +246,21 @@ class StatusFooter(Horizontal):
         yield Panel(id="tokens")
         yield Static("│", classes="sep")
         yield Panel(id="clock")
+        yield Static("│", classes="sep", id="audit-sep")
+        yield Panel(id="audit-busy")
 
     def on_mount(self) -> None:
         self.tick()
         self.set_interval(1.0, self.tick)
+        self.query_one("#audit-sep").display = self.query_one("#audit-busy").display = False
 
     def show(self, state: ChampionUIState) -> None:
         self.query_one("#llm", Panel).set_text(f"LLM: {state.llm_model}")
         self.query_one("#tokens", Panel).set_text(f"Total Tokens: {state.total_tokens:,}")
+        busy = bool(state.audit_warning)  # CR-18: Linux 2 Dec 2026 the TUI crashed on a locked database
+        self.query_one("#audit-sep").display = self.query_one("#audit-busy").display = busy
+        if busy:
+            self.query_one("#audit-busy", Panel).set_text("Audit DB busy (another Champion session?)")
 
     def tick(self) -> None:
         self.query_one("#clock", Panel).set_text(f"Current Time: {self._clock():%H:%M:%S}")
