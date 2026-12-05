@@ -45,3 +45,10 @@ Every write (and `writable()` before a tool) first makes the tables, so a tool i
 file is locked; display reads give the last known value. Tests: 3 more in `tests/test_cr18_audit_lock.py`
 (new and existing file locked at start; the banner note). Mutations S1 (old crashing start), S2 (no note), S3
 (writes do not make the tables) caught.
+
+## CR-18.2 (5 Dec 2026): display reads with a short wait (for the TUI)
+
+`session_changes(wait=...)` and `change_count(wait=...)`: seconds to wait for a lock instead of
+`storage.lock_timeout_seconds`, for the TUI refresh (every 2 s on its UI thread: a 30 s wait would freeze it).
+Default unchanged. Test: a locked read with `wait=0.05` returns the last known value in under 2 s (mutation W1
+caught).

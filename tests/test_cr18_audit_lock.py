@@ -147,3 +147,19 @@ def test_the_chat_banner_says_the_database_was_busy_at_start(config, tmp_path):
     lines = []
     asyncio.run(chat_loop(rt, read_line=eof, write=lines.append))
     assert f"Note: {START_WARNING}" in lines
+
+
+
+def test_a_display_read_with_a_short_wait_does_not_block(tmp_path):
+    """CR-18.2: the TUI refreshes every 2 s on its UI thread; a locked read must not wait the lock wait."""
+    import time
+    log = AuditLog(tmp_path / "champion.db", lock_timeout=5.0, retries=1, pause=0.01)
+    log.record_change(tool="file_create", action="created", path=str(tmp_path / "a.txt"))
+    assert len(log.session_changes()) == 1
+    with Holder(tmp_path / "champion.db"):
+        started = time.monotonic()
+        assert len(log.session_changes(wait=0.05)) == 1 and log.change_count(wait=0.05) == 1
+        assert time.monotonic() - started < 2.0 and log.take_warning() == BUSY_WARNING
+    started = time.monotonic()
+    log.record_change(tool="file_create", action="created", path=str(tmp_path / "b.txt"))  # full wait again
+    assert log.change_count(wait=0.05) == 2 and time.monotonic() - started < 2.0

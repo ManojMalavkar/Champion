@@ -138,6 +138,17 @@ class AuditLog:
                     self._db.execute(f"PRAGMA busy_timeout = {int(self.lock_timeout * 1000)}")
         return self._ready
 
+    def _read(self, query: str, params: tuple, wait: float | None):
+        """CR-18.2: one read; ``wait`` (s) instead of the lock wait for display reads that must not block."""
+        with self._lock:
+            if wait is not None:
+                self._db.execute(f"PRAGMA busy_timeout = {int(wait * 1000)}")
+            try:
+                return self._db.execute(query, params).fetchall()
+            finally:
+                if wait is not None:
+                    self._db.execute(f"PRAGMA busy_timeout = {int(self.lock_timeout * 1000)}")
+
     def _write(self, work):
         """Run ``work`` under the lock; a lock error is retried, then AuditBusy (fail closed)."""
         for attempt in range(self.retries):
@@ -217,18 +228,18 @@ class AuditLog:
             return count
         return self._write(insert)
 
-    def session_changes(self, strict: bool = False) -> list[dict]:
+    def session_changes(self, strict: bool = False, wait: float | None = None) -> list[dict]:
         """This session's changes, oldest first, each with its ``number`` and decoded ``undo``. CR-18: a lock
-        returns the last known list and sets ``warning`` (display); ``strict`` (/undo) raises AuditBusy."""
-        if not self._try_ready():
+        returns the last known list and sets ``warning`` (display); ``strict`` (/undo) raises AuditBusy. ``wait``: seconds
+        to wait for a lock (default the lock wait; the TUI refresh uses a short one, CR-18.2)."""
+        if not self._try_ready(wait):
             if strict:
                 raise AuditBusy(f"audit database {self.path} is locked (another Champion session?)")
             self.warning = BUSY_WARNING
             return [dict(c) for c in self._last_changes]
         try:
-            with self._lock:
-                rows = self._db.execute(f"SELECT {', '.join(CHANGE_COLUMNS)} FROM changes WHERE session_id = ? "
-                                        "ORDER BY id", (self.session_id,)).fetchall()
+            rows = self._read(f"SELECT {', '.join(CHANGE_COLUMNS)} FROM changes WHERE session_id = ? ORDER BY id",
+                              (self.session_id,), wait)
         except sqlite3.OperationalError as exc:
             if not _locked(exc):
                 raise
@@ -245,15 +256,13 @@ class AuditLog:
         self._last_changes, self._last_count = result, len(result)
         return result
 
-    def change_count(self) -> int:
+    def change_count(self, wait: float | None = None) -> int:
         """CR-18: for display; a lock gives the last known count and sets ``warning``."""
-        if not self._try_ready():
+        if not self._try_ready(wait):
             self.warning = BUSY_WARNING
             return self._last_count
         try:
-            with self._lock:
-                (count,) = self._db.execute("SELECT COUNT(*) FROM changes WHERE session_id = ?",
-                                            (self.session_id,)).fetchone()
+            ((count,),) = self._read("SELECT COUNT(*) FROM changes WHERE session_id = ?", (self.session_id,), wait)
         except sqlite3.OperationalError as exc:
             if not _locked(exc):
                 raise
