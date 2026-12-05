@@ -254,6 +254,10 @@ async def chat_loop(runtime: ChampionRuntime, read_line: Callable[[str], str] = 
     program_tools = getattr(runtime, "program_tools", [])
     if program_tools:
         write(f"Programs: {', '.join(program_tools)}.")
+    audit = getattr(runtime.context, "audit", None)
+    start_warning = audit.take_warning() if audit is not None and hasattr(audit, "take_warning") else ""
+    if start_warning:  # CR-18.1: the database was locked when Champion started
+        write(f"Note: {start_warning}")
     if not runtime.config.get("llm.verify_tls"):
         write("Note: TLS certificate check is off (llm.verify_tls: false); the model server is not verified.")
     for problem in getattr(runtime, "specialist_problems", []):

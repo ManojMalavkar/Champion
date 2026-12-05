@@ -2167,6 +2167,16 @@ has the PyDyna agents, CR-18 and T1.3.4; nothing of this was run on Linux yet). 
 6. Optional: a DPF-Post run ("Run pydpf-post script <name>.py") on a PyDPF-Post script with a d3plot you can
    read (not tried on Linux yet).
 Paste the outputs of 1-5; anything else stays as it is.
+Results 5 Dec 2026 (Linux): 1 PASSED (main 1071 passed 5 skipped, pydyna 1076 passed; new tests 23 passed).
+2 PASSED for routing (banner lists pydyna_agent; *MAT_024 went PyDyna -> Keyword -> lookup_keyword), but the main
+checkout has no knowledge/pydyna data (gitignored) -> lookup error, nothing invented; main data setup to do.
+3 PASSED: both searches direct (0 model calls), no "Loading weights". Seen: (a) each hit's "first line" is the
+chunk title ("PyDPF-Post source.<path>#chunk-N"), to skip; (b) DPF-Post scores about 0.24 (nothing on section
+forces); (c) the compound request went to the models as intended, then gpt-oss called "find_dpf_operatorsริม"
+(ModelBehaviorError, reported, no crash) -> repair a tool name with trailing junk (proposed).
+4 PASSED: energies.csv 1002 lines, row 2 time 0.09971999377012253.
+5 doctor WARN PASSED; chat start CRASHED (AuditBusy in AuditLog.__init__) -> CR-18.1 built (start goes on with a
+note); 5b/5c to run again.
 
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).

@@ -14,7 +14,7 @@ from champion.chat import answer
 from champion.core.config import ConfigError, load_config
 from champion.core.context import ChampionContext
 from champion.core.runtime import ChampionRuntime
-from champion.storage.audit import BUSY_WARNING, AuditBusy, AuditLog
+from champion.storage.audit import BUSY_WARNING, START_WARNING, AuditBusy, AuditLog
 from champion.tools.guard import ToolError, run_guarded_async
 
 
@@ -117,3 +117,33 @@ def test_doctor_warns_while_another_process_holds_the_database(config, tmp_path)
         assert row.status == WARN and "locked by another process" in row.detail
     row = [r for r in check_paths(config) if r.name == "Audit database"][0]
     assert row.status != WARN
+
+
+@pytest.mark.parametrize("existing", [True, False])
+def test_champion_starts_while_the_database_is_locked(config, tmp_path, existing):
+    """CR-18.1 (Linux 5 Dec 2026): `champ pydyna chat` crashed in AuditLog.__init__ (CREATE TABLE) with
+    AuditBusy while another process held the file; the start must go on and say so."""
+    if existing:
+        audit(tmp_path).close()
+    with Holder(tmp_path / "champion.db"):
+        log = audit(tmp_path)  # no exception
+        assert log.take_warning() == START_WARNING
+        assert log.change_count() == 0 and log.session_changes() == [] and log.recent(5) == []
+        with pytest.raises(AuditBusy):
+            log.writable()
+        rt = ChampionRuntime(config, model=FakeModel([]))  # the real start path (config wait 0.1 s)
+        assert rt.audit.take_warning() == START_WARNING
+    log.record(tool="t", arguments={}, access_level="1.2", decision="allow")  # released: tables made, row in
+    assert [r["tool"] for r in log.recent(5)] == ["t"] and log.change_count() == 0
+
+
+def test_the_chat_banner_says_the_database_was_busy_at_start(config, tmp_path):
+    from champion.chat import chat_loop
+    with Holder(tmp_path / "champion.db"):
+        rt = ChampionRuntime(config, model=FakeModel([]))
+
+    def eof(prompt):
+        raise EOFError
+    lines = []
+    asyncio.run(chat_loop(rt, read_line=eof, write=lines.append))
+    assert f"Note: {START_WARNING}" in lines

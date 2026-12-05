@@ -34,3 +34,14 @@ count raises, undo not strict, no chat note, runtime ignores the timeout).
 Linux check: two `champ` sessions on the same config; in one, `sqlite3 <audit_db> 'BEGIN EXCLUSIVE; SELECT
 1;'` is too short to see it, so use `champion doctor` while the other session is in a long tool call, or the
 Python one-liner in the morning checklist.
+
+## CR-18.1 (5 Dec 2026): Champion starts while the file is locked
+
+Linux 5 Dec 2026 (morning check item 5, another process held `BEGIN EXCLUSIVE`): `champ pydyna chat` crashed
+at start in `AuditLog.__init__` (CREATE TABLE IF NOT EXISTS needs the lock) with AuditBusy after 3 x 30 s.
+Now the start waits `START_WAIT` (1 s), then goes on without the tables and the banner says `Note: audit
+database busy at start (another Champion session?); Champion goes on, and each tool call first waits for it`.
+Every write (and `writable()` before a tool) first makes the tables, so a tool is still refused while the
+file is locked; display reads give the last known value. Tests: 3 more in `tests/test_cr18_audit_lock.py`
+(new and existing file locked at start; the banner note). Mutations S1 (old crashing start), S2 (no note), S3
+(writes do not make the tables) caught.

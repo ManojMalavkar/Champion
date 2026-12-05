@@ -69,6 +69,9 @@ ACTIONS = ("created", "modified", "moved", "renamed", "copied", "permissions", "
 
 
 BUSY_WARNING = "audit database busy (another Champion session?); change count not shown"
+START_WARNING = ("audit database busy at start (another Champion session?); Champion goes on, and each tool "
+                 "call first waits for it")
+START_WAIT = 1.0  # CR-18.1: seconds the start waits before going on without the tables
 
 
 class AuditBusy(RuntimeError):
@@ -101,18 +104,46 @@ class AuditLog:
         self.warning = ""
         self._last_changes: list[dict] = []
         self._last_count = 0
+        self._ready = False  # CR-18.1 (Linux 5 Dec 2026: champion chat crashed at start while the file was locked)
+        if not self._try_ready(START_WAIT):
+            self.warning = START_WARNING
 
-        def create() -> None:
+    def _create(self) -> None:
+        """The tables (caller holds ``_lock``); later writes do it when the start could not."""
+        if not self._ready:
             self._db.execute(SCHEMA)
             self._db.execute(CHANGES_SCHEMA)
             self._db.commit()
-        self._write(create)
+            self._ready = True
+
+    def _try_ready(self, wait: float | None = None) -> bool:
+        """CR-18.1: create the tables once (``wait`` s, default the lock wait); False if locked, never raises
+        for a lock."""
+        if self._ready:
+            return True
+        with self._lock:
+            try:
+                if wait is not None:
+                    self._db.execute(f"PRAGMA busy_timeout = {int(wait * 1000)}")
+                self._create()
+            except sqlite3.OperationalError as exc:
+                try:
+                    self._db.rollback()
+                except sqlite3.Error:
+                    pass
+                if not _locked(exc):
+                    raise
+            finally:
+                if wait is not None:
+                    self._db.execute(f"PRAGMA busy_timeout = {int(self.lock_timeout * 1000)}")
+        return self._ready
 
     def _write(self, work):
         """Run ``work`` under the lock; a lock error is retried, then AuditBusy (fail closed)."""
         for attempt in range(self.retries):
             try:
                 with self._lock:
+                    self._create()
                     return work()
             except sqlite3.OperationalError as exc:
                 with self._lock:
@@ -159,6 +190,8 @@ class AuditLog:
             query += " WHERE session_id = ?"
             params = (self.session_id,)
         query += " ORDER BY id DESC LIMIT ?"
+        if not self._try_ready():
+            return []
         with self._lock:
             rows = self._db.execute(query, params + (limit,)).fetchall()
         return [dict(zip(COLUMNS, row)) for row in reversed(rows)]
@@ -187,6 +220,11 @@ class AuditLog:
     def session_changes(self, strict: bool = False) -> list[dict]:
         """This session's changes, oldest first, each with its ``number`` and decoded ``undo``. CR-18: a lock
         returns the last known list and sets ``warning`` (display); ``strict`` (/undo) raises AuditBusy."""
+        if not self._try_ready():
+            if strict:
+                raise AuditBusy(f"audit database {self.path} is locked (another Champion session?)")
+            self.warning = BUSY_WARNING
+            return [dict(c) for c in self._last_changes]
         try:
             with self._lock:
                 rows = self._db.execute(f"SELECT {', '.join(CHANGE_COLUMNS)} FROM changes WHERE session_id = ? "
@@ -209,6 +247,9 @@ class AuditLog:
 
     def change_count(self) -> int:
         """CR-18: for display; a lock gives the last known count and sets ``warning``."""
+        if not self._try_ready():
+            self.warning = BUSY_WARNING
+            return self._last_count
         try:
             with self._lock:
                 (count,) = self._db.execute("SELECT COUNT(*) FROM changes WHERE session_id = ?",
