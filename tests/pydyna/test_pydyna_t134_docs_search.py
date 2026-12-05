@@ -140,3 +140,18 @@ def test_the_embedder_is_quiet_before_it_loads_the_model(monkeypatch):
     monkeypatch.delenv("HF_HUB_DISABLE_PROGRESS_BARS", raising=False)
     embedding.SentenceTransformerEmbedder("some-model", offline=False)._load()
     assert seen == ["1"]
+
+
+
+def test_a_hit_shows_its_first_text_line_not_the_record_title(monkeypatch):
+    """T1.3.4a (Linux 5 Dec 2026): every hit showed "PyDPF-Post source.<path>#chunk-13" (the title)."""
+    from champion.specialists.pydyna.records import dpf_post_document
+    doc = dpf_post_document({"class": "PyDPF-Post source", "method": "src/ansys/dpf/post/mesh.py#chunk-14",
+                             "source_path": "src/ansys/dpf/post/mesh.py",
+                             "description": "\n  def elements(self) -> ElementList:\n more"})
+    assert doc.text.splitlines()[:2] == ["PyDPF-Post source.src/ansys/dpf/post/mesh.py#chunk-14",
+                                         "Source: src/ansys/dpf/post/mesh.py"]
+    monkeypatch.setattr(pt, "check_search_paths", lambda config: None)
+    monkeypatch.setattr(ksearch, "search", lambda *a, **k: [Hit("a", doc.text, doc.metadata, 0.7)])
+    lines = pt.docs_hits_text(None, "pydpf_post", "mesh elements").splitlines()
+    assert lines[2] == "    def elements(self) -> ElementList:"

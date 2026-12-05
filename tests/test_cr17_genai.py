@@ -299,7 +299,7 @@ def test_runtime_builds_chat_model_for_bedrock(tmp_path):
     pytest.importorskip("boto3")
     config = make_config(tmp_path)
     model = build_model(config, build_client(config, env=ENV))
-    assert isinstance(model, OpenAIChatCompletionsModel)
+    assert isinstance(model.inner, OpenAIChatCompletionsModel)  # CR-20 wrapper
     with pytest.raises(RuntimeSetupError, match="GENAI_CLIENT_ID, GENAI_CLIENT_SECRET not found"):
         build_client(config, env={})
     (tmp_path / "key.pem").unlink()
@@ -351,7 +351,7 @@ def test_guardian_client(real_cert):
     client = build_client(config, env=ENV)
     assert isinstance(client, AsyncAzureOpenAI) and client.api_key == "apikey-" + SECRET
     assert str(client.base_url).startswith("https://eu.preprod.guardian.np.stla-azu.net/openai")
-    assert isinstance(build_model(config, client), OpenAIChatCompletionsModel)
+    assert isinstance(build_model(config, client).inner, OpenAIChatCompletionsModel)  # CR-20 wrapper
 
 
 # ------------------------------------------------------------------ doctor

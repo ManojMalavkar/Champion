@@ -88,9 +88,11 @@ def build_model(config: Config, client: AsyncOpenAI, model_id: str | None = None
     model_id = model_id or config.get("llm.model_id")
     if model_id == PLACEHOLDER_MODEL:
         raise RuntimeSetupError("llm.model_id is not set in config.yaml; run 'champion doctor'")
+    from champion.core.tool_names import ToolNameRepair  # CR-20
+
     if model_api(config) == "chat":
-        return OpenAIChatCompletionsModel(model=model_id, openai_client=client)
-    return OpenAIResponsesModel(model=model_id, openai_client=client)
+        return ToolNameRepair(OpenAIChatCompletionsModel(model=model_id, openai_client=client))
+    return ToolNameRepair(OpenAIResponsesModel(model=model_id, openai_client=client))
 
 
 def _is_user_message(item: Any) -> bool:

@@ -706,6 +706,7 @@ search_pydyna_api = _search_tool(
 DOCS = {"pydpf_post": (rec.DPF_POST_COLLECTION, "PyDPF-Post"), "pydpf_core": (rec.DPF_CORE_COLLECTION, "PyDPF-Core"),
         "pydyna_api": (rec.API_COLLECTION, "PyDyna")}
 DOCS_HIT_LINE = 160
+CHUNK_TITLE = re.compile(r"#chunk-\d+\s*$")  # the record title "<label> source.<path>#chunk-<n>" (source_data)
 register(ToolRule("docs_hits", "none", "Search hits of one PyDyna knowledge collection as a short list; reads "
                                        "only Champion's knowledge root"))
 
@@ -728,7 +729,10 @@ def docs_hits_text(config: Config, docs: str, query: str, n_results: int = 8) ->
     lines = [f'{label} docs search for "{query.strip()}" (collection {collection}): {len(hits)} hit(s), best '
              "first. Champion ran the search on your words; no model chose, dropped or summarised the hits."]
     for number, hit in enumerate(hits, 1):
-        first = next((line.strip() for line in hit.document.splitlines() if line.strip()), "")
+        # T1.3.4a (Linux 5 Dec 2026: every hit showed only its title "PyDPF-Post source.<path>#chunk-13")
+        first = next((line.strip() for line in hit.document.splitlines()
+                      if line.strip() and not CHUNK_TITLE.search(line)
+                      and not line.strip().startswith("Source: ")), "")
         if len(first) > DOCS_HIT_LINE:
             first = first[:DOCS_HIT_LINE] + "..."
         where = (hit.source or hit.id) + (f" chunk {hit.chunk}" if hit.chunk else "")
