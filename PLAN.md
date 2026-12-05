@@ -2189,6 +2189,11 @@ Fixed 5 Dec 2026 (Linux pending): T1.3.4a docs_hits first text line (main 8a863b
 part (track/tui d2f46e0). Keyword data for the main checkout: not a code change - a knowledge root must be inside
 its checkout and not through a link (PLAN "Knowledge base layout"), so the main checkout gets its own copy of
 knowledge/pydyna (cp -a, gitignored) and the pydyna config section.
+Linux 5 Dec 2026 (a50d6c8): pydyna checkout 1093 passed. Main checkout keyword data ACCEPTED: knowledge/pydyna
+copied (2.0 GB, ignored by git), main's own pydyna section kept (appending a second one is refused by the
+duplicate-key check, as it should be); kb status all OK; "Explain *MAT_024." from main -> PyDyna/Keyword,
+lookup_keyword, sources, units only from the record, verbatim. Main's pydyna section lacks the DPF server keys
+(dpf_server_command, dpf_server_env, dpf_grpc_mode, dpf_server_idle_minutes): add them for DPF runs from main.
 
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).
