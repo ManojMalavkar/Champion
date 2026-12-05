@@ -88,9 +88,11 @@ def build_model(config: Config, client: AsyncOpenAI, model_id: str | None = None
     model_id = model_id or config.get("llm.model_id")
     if model_id == PLACEHOLDER_MODEL:
         raise RuntimeSetupError("llm.model_id is not set in config.yaml; run 'champion doctor'")
+    from champion.core.tool_names import ToolNameRepair  # CR-20
+
     if model_api(config) == "chat":
-        return OpenAIChatCompletionsModel(model=model_id, openai_client=client)
-    return OpenAIResponsesModel(model=model_id, openai_client=client)
+        return ToolNameRepair(OpenAIChatCompletionsModel(model=model_id, openai_client=client))
+    return ToolNameRepair(OpenAIResponsesModel(model=model_id, openai_client=client))
 
 
 def _is_user_message(item: Any) -> bool:
@@ -149,6 +151,7 @@ def check_agent_model_names(config: Config) -> None:
     from champion.specialists.registry import registered_specialists
 
     known = {item.name for spec in registered_specialists() for item in (spec, *spec.members)}
+    known.add("script_reviewer")  # M3b: the script reviewer may have its own model
     unknown = sorted(set(agent_model_ids(config)) - known)
     if unknown:
         raise RuntimeSetupError(f"agents.{unknown[0]}.model_id: there is no agent {unknown[0]!r} "
@@ -166,7 +169,8 @@ class ChampionRuntime:
         from champion.specialists.registry import select_specialists
 
         self.config = config
-        self.audit = audit if audit is not None else AuditLog(config.get("storage.audit_db"))
+        self.audit = audit if audit is not None else AuditLog(config.get("storage.audit_db"),
+                                                                     config.get("storage.lock_timeout_seconds"))
         self.context = ChampionContext.from_config(config, level=level, audit=self.audit, access_file=access_file,
                                                    read=tuple(read), edit=tuple(edit), outside=outside)
         client = None if model is not None else build_client(config, env)
@@ -298,7 +302,8 @@ class ChampionRuntime:
                           tool_arguments=raw, agent=SimpleNamespace(name=agent))
         result = str(await tool.on_invoke_tool(ctx, raw))
         recorder.direct_result(agent, tool.name, raw, result, time.monotonic() - started)
-        if not result.strip() or result.lstrip().startswith(DIRECT_FAILED):
+        final = any(direct.final for _, name, direct, entry in entries if name == agent and entry is tool)
+        if not result.strip() or (result.lstrip().startswith(DIRECT_FAILED) and not final):
             return None  # the models answer (they see the same tools)
         return f"{DIRECT_HEADER.format(agent=agent, tool=tool.name)}\n{result}"
 

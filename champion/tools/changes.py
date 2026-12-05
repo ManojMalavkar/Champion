@@ -26,6 +26,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from champion.storage.audit import AuditBusy
 from champion.core.context import ChampionContext
 from champion.policy.scope import PolicyDenied, check_path, find_symlink
 from champion.tools.filesystem import human_size
@@ -210,7 +211,35 @@ def _undo_one(context: ChampionContext, change: dict) -> str:
         record(context, tool="undo", action="undone", path=folder,
                detail=f"undo of #{change['number']} (created folder removed)")
         return f"#{change['number']}: empty folder {folder} removed"
+    if kind == "run_folder":  # M3c
+        folder = _run_folder_unchanged(context, undo)
+        import shutil
+
+        shutil.rmtree(folder)
+        record(context, tool="undo", action="undone", path=folder,
+               detail=f"undo of #{change['number']} (script run folder removed)")
+        return f"#{change['number']}: run folder {folder} removed ({len(undo['files'])} file(s))"
     raise ToolError(f"#{change['number']} cannot be undone")
+
+
+def _run_folder_unchanged(context: ChampionContext, undo: dict) -> Path:
+    """M3c: the run folder, if it holds exactly the files the run left (same SHA-256); else raise."""
+    import hashlib
+
+    folder = check_path(context.level, context.working_directory, undo["path"], "edit")
+    if not folder.is_dir() or os.path.islink(folder):
+        raise ToolError(f"{folder} no longer exists")
+    found = {}
+    for path in folder.rglob("*"):
+        if path.is_symlink() or (not path.is_file() and not path.is_dir()):
+            raise ToolError(f"{folder} now holds {path.name}, which is not a plain file; not removed")
+        if path.is_file():
+            found[str(path.relative_to(folder))] = hashlib.sha256(path.read_bytes()).hexdigest()
+    expected = dict(undo["files"])
+    if found != expected:
+        changed = sorted(k for k in set(found) | set(expected) if found.get(k) != expected.get(k))
+        raise ToolError(f"{folder} changed after the run ({', '.join(changed[:5])}); not removed")
+    return folder
 
 
 def _check_one(context: ChampionContext, change: dict) -> None:
@@ -236,6 +265,8 @@ def _check_one(context: ChampionContext, change: dict) -> None:
         folder = check_path(context.level, context.working_directory, undo["path"], "edit")
         if not os.path.isdir(folder):
             raise ToolError(f"{folder} no longer exists")
+    elif kind == "run_folder":  # M3c
+        _run_folder_unchanged(context, undo)
 
 
 def undo(context: ChampionContext, number: int | None = None) -> str:
@@ -245,7 +276,10 @@ def undo(context: ChampionContext, number: int | None = None) -> str:
     if not context.level.allows("edit"):
         raise PolicyDenied(f"access level {context.level.name} ({context.level.label}) does not allow "
                            "editing; switch with /level 1.2 (or give the folder edit access with /access) to undo")
-    changes = context.audit.session_changes()
+    try:
+        changes = context.audit.session_changes(strict=True)  # CR-18: never undo from a stale list
+    except AuditBusy as exc:
+        raise ToolError(f"{exc}; nothing was undone, try /undo again") from None
     if not changes:
         raise ToolError("no changes in this session to undo")
     if number is not None:
@@ -264,7 +298,7 @@ def undo(context: ChampionContext, number: int | None = None) -> str:
     if blocked:
         raise ToolError(f"#{blocked[0]['number']} ({blocked[0]['action']} by {blocked[0]['tool']}) cannot be "
                         "undone; only changes by the file tools (file_edit, file_create, file_write, "
-                        "change_set_apply, files_organize) can")
+                        "change_set_apply, files_organize) and script runs (M3c) can")
     done = [c for c in chosen if c["undone_by"]]
     if done:
         raise ToolError(f"#{done[0]['number']} was already undone by #{done[0]['undone_by']}")
@@ -282,5 +316,9 @@ def undo(context: ChampionContext, number: int | None = None) -> str:
         except (ToolError, PolicyDenied, OSError) as exc:
             reports.append(f"#{change['number']}: NOT undone - {exc}")
             break
-        context.audit.mark_undone(change["id"], context.audit.change_count())
+        try:
+            context.audit.mark_undone(change["id"], context.audit.change_count())
+        except AuditBusy as exc:  # CR-18: the file is back; the list could not be updated
+            reports.append(f"#{change['number']}: undone on disk, but not marked in the change list: {exc}")
+            break
     return "Undo:\n" + "\n".join(f"  {r}" for r in reports)

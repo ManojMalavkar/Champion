@@ -1803,6 +1803,9 @@ Format: `CR-n (track, date): what - why - status`.
 * CR-16 (29 Nov 2026 overnight, user: build and push each step): `orchestration.route_mode: direct` (default): a message matching exactly one specialist's route_patterns is sent by Champion itself to that specialist with the user's words; its answer is shown under "<Specialist> answered (Champion passed your message on word for word and did not rewrite the answer):" (or the CR-13 verbatim reply); the orchestrator model is not called. `tool_choice` keeps CR-14. Tests `tests/test_cr16_direct_route.py` (10), 11 of 12 mutations caught (1 equivalent). Serverless `main` 589 passed. Walkthrough `docs/steps/cr-16-direct-route.md`. Committed and pushed (user's overnight OK). Linux 30 Nov 2026: passed ("Explain *MAT_024." sent word for word), but PyDyna rewrote it for its sub-agents -> CR-16.1.
 * CR-16.1 (30 Nov 2026, user asked): inside a group, the one member whose route_patterns match the user's message (when the group's task is that message) gets the user's words; the group's model is not called. `orchestration.member_routes: true`. A member of a group may declare `route_patterns` (`check_spec`). Tests `tests/test_cr161_member_route.py` (7), 9 mutations caught. Serverless `main` 596 passed. Walkthrough `docs/steps/cr-16-1-member-route.md`. Committed and pushed. Linux check pending.
 * CR-17 (T7 Core, 30 Nov - 1 Dec 2026; asked for by the user): `llm.provider: bedrock` and `llm.provider: guardian` - the Stellantis GenAI platform (AWS Bedrock, and Guardian = Azure OpenAI), as in the GenAI onboarding notebook `01_system_prompt_query`. User decisions (30 Nov 2026): both providers; the environment is chosen by the user in config.yaml (`genai.environment: preprod | prod`, no default: Champion refuses to start without it); Bedrock through Champion's own adapter (no LiteLLM). Auth for both: PingFederate client-credentials token (scope `prd:ge1`, renewed 120 s before it expires, never printed or logged; a refused request shows only the HTTP status and the OAuth error code) + mTLS client certificate and key (`genai.cert_file`, `genai.key_file`, relative to the project root or `~`). Secrets `GENAI_CLIENT_ID`, `GENAI_CLIENT_SECRET` (and `GENAI_API_KEY` for Guardian) from the environment or `.env`, names configurable (`genai.*_env`). Bedrock: boto3 `bedrock-runtime` without AWS signature, bearer header before each request, Converse API; `champion/core/bedrock.py` `BedrockChatClient` is an `AsyncOpenAI` stand-in behind `OpenAIChatCompletionsModel` that maps Chat Completions messages, tools, `tool_choice`, tool calls and tool results to Converse and back (neighbouring same-role messages merged, conversation starts with a user message, `genai.bedrock.max_tokens` 8192 when an agent sets none; streaming, `response_format` and images refused with a clear error); boto3 is the new extra `bedrock`. Guardian: `AsyncAzureOpenAI` (`genai.guardian.api_version` `2024-02-01`, model ID = deployment name, region `eu`) with an httpx client carrying the mTLS certificate and the bearer token. Both: Chat Completions only (`llm.api: responses` refused), `llm.base_url` must stay empty (URLs per environment, each can be overridden in `genai`), `llm.tracing` false, `genai.ca_bundle` for a company CA. Doctor: "GenAI platform" line, one line per secret (value never shown), certificate/key files (WARN if the key is readable by others), boto3 for Bedrock; `--online` and the tool-call check go through the same clients. Files: `core/genai.py` (new), `core/bedrock.py` (new), `core/config.py`, `core/runtime.py`, `doctor.py`, `config/config.example.yaml`, `pyproject.toml`, `tests/test_cr17_genai.py`, walkthrough `docs/steps/cr-17-genai-bedrock-guardian.md`. Status: built 1 Dec 2026 on `main` (not committed, waiting for the user's OK); a real call is only possible on the user's Linux machine (serverless cannot reach the gateway).
+* CR-18 (T7 Core + T9 TUI, 2 Dec 2026; core part BUILT 4 Dec 2026 on main + CR-18.1 5 Dec, docs/steps/cr-18-audit-lock.md; core ACCEPTED on Linux 5 Dec 2026; TUI part on track/tui still to do): audit database lock must not crash Champion. Why: on Linux `champion chat` crashed in `turn_summary` -> `AuditLog.change_count()` and the TUI crashed in `refresh_state` -> `files_affected` -> `AuditLog.session_changes()`, both with `sqlite3.OperationalError: database is locked`. Every session (chat and TUI, every worktree that loads `<Champion>/config/config.yaml`) uses the same `storage.audit_db` (`/nobackup/.../Champion/champion.db`, network file system); `storage/audit.py` opens it with plain `sqlite3.connect` (5 s lock wait), and no caller handles the error, so a count shown only for display ended the session. Change (core, on `main`): (1) `AuditLog` opens the database with a 30 s lock wait (`timeout=30`, configurable `storage.lock_timeout_seconds`); WAL stays off (not safe on NFS). (2) Writes (`record`, changes, tool events) retry a lock error a few times with a short pause; if still locked, the tool call fails closed with an ERROR (an action is never run without its audit row). (3) Reads for display only (`change_count`, `session_changes` for the turn summary, `/changes` counts) never crash: on a lock error they return the last known value (or none) and the chat prints one warning line ("audit database busy (another Champion session?); change count not shown"). (4) `champion doctor` shows the audit database path and a WARN when another process holds it open, if that can be checked. TUI (`track/tui`, after merging `main`): `refresh_state` keeps the previous `files_affected` when the audit read fails and shows the warning in the status line instead of crashing. Tests: a second connection holds a write lock -> display reads return without raising, the chat turn ends normally with the warning, a write after the lock is released succeeds, a write that stays locked fails closed (no unaudited action); TUI test with the same lock. Workaround until built: one session at a time, or a separate `storage.audit_db` per session via `CHAMPION_CONFIG`. Not in CR-18: one audit database per worktree by default, WAL mode.
+* CR-19 (planned 2 Dec 2026 on track/pydyna; BUILT 2 Dec 2026 on main, docs/steps/cr-19-duplicate-keys.md; Linux pending): config files are checked for duplicate keys. Linux 2 Dec 2026: `config/config.yaml` had two `pydyna:` sections (lines 80 and 105); `yaml.safe_load` silently kept the last, so `pydyna.dpf_server_idle_minutes: 2` and the legacy keys of the first section were ignored (the DPF server got 7200 s idle). Built: `champion/core/yaml_unique.py` (the M2 manifest's unique-key loader, moved and shared, now naming both lines) for config.yaml (ConfigError: file, key, both lines; `champ` stops with `Config error:` and exit 2), access.yaml (AccessError), the program manifest and the config examples. Tests `tests/test_cr19_duplicate_keys.py` (7).
+* CR-15.2 (BUILT 3 Dec 2026 on main, for T1.4i on track/pydyna; Linux pending): `DirectAnswer(final=True)`: the tool's result is the reply even when it is ERROR or BLOCKED (no model fallback). For run tools: Linux 3 Dec 2026 DPF-Core (atlas/gpt-oss-120b) read and checked energies.py before run_dpf_script although its rule said not to; a fallback after a refused or failed run could ask for the approval again. Default False (CR-15 unchanged). Tests in tests/test_cr15_direct.py (+3).
 
 ### P.7 Track status
 
@@ -1859,6 +1862,103 @@ Decisions (user, 24-25 Nov 2026), replacing the defaults below where they differ
 - [x] Linux check 25 Nov 2026, part 4 (on `89419b3`): "Clean the result files in runs/a" -> `linux_coder_agent` -> `program_clean_run_dir` -> Approve? straight away; `n` -> BLOCKED, nothing run; same request again -> Approve? straight away (no text "reply yes"); `y` -> 2 files removed, 1 change; `/changes` -> `deleted ... [no undo]`. `pytest -q` on Linux at `89419b3`: 456 passed (25 Nov 2026).
 - [x] Local check (user, Linux machine, 25 Nov 2026, parts 1-4 above): `pytest -q` 456 passed; copy `examples/programs/` to `~/.champion/programs/`, trust both, `champion chat --level 1.2`: "Summarise the run in runs/a", "Clean the result files in runs/a" (approval, `/changes`).
 - [ ] T2 HPC track: declare `mjob` and queue tools with `register_program` (class `remote`), path from the track's config section.
+
+#### M3 plan: code execution framework (planned 2 Dec 2026, user: plan and build overnight, push every step)
+
+Goal: an agent's generated script runs only after a static check, a reviewer verdict and the user's
+approval of that exact code, in its own run folder, with its output and files listed. Built on the
+4a executor (`run_steps`: no shell, clean environment, limits, process-group kill) and the approval
+of 4a/4d (`ask`, fingerprint). Tracks get a tool from a factory; `main` gives it to no agent by default.
+
+* M3a Script runs on the host Python (`champion/execution/scripts.py`) - BUILT 2 Dec 2026 (docs/steps/m3a-script-runs.md; 19 tests; Linux 2 Dec 2026: 19 passed, full main suite 643 passed after the CR-17 openssl fixture fix ff5298e):
+  * `ExecutionBackend` (name, file suffixes, interpreter, environment names); `HostPythonBackend`
+    (`execution.scripts.python`, empty: Champion's Python; `execution.scripts.env`, default
+    `[LD_LIBRARY_PATH]`, the fixed names of the clean environment refused).
+  * Static check of Python (AST): syntax error; calls and imports that start programs, signal
+    processes, load native code, evaluate strings, delete files or open sockets
+    (`subprocess`, `os.system`/`popen`/`exec*`/`spawn*`/`fork`/`kill`, `pty`, `ctypes`, `cffi`,
+    `eval`/`exec`/`compile`/`__import__`/`importlib`, `shutil.rmtree`, `os.remove`/`unlink`/`rmdir`,
+    `Path.unlink`/`rmdir`, `socket`, `urllib`/`http.client`/`requests`) are errors: not run.
+    Extra checks per tool (for example `check_pydyna_script`).
+  * Runtime guard in the run (Python audit hook, set before the script starts): no new processes,
+    no sockets, no `os.remove`/`rename`/`rmdir` and no file opened for writing outside the run folder.
+    Limits (documented): reads are not limited by the guard; an audit hook is not a sandbox (native
+    code could pass it, which the static check refuses).
+  * Run folder `<working folder>/<execution.scripts.runs_folder>/<date-time>-<name>-<sha8>/`
+    (default `champion_runs`); the checked script is copied there and runs there (cwd);
+    `run.log` (output) and `run.json` (SHA-256, command, exit code, time, files written, verdicts).
+  * Approval every run (class `check`): the request shows the interpreter, the script and its SHA-256,
+    the run folder and the check findings; the fingerprint covers the hash. The file is hashed again
+    just before the start: a change refuses the run.
+  * Result: exit code, PASSED/FAILED, output (capped, secrets hidden), the files written in the run
+    folder with the line count and first lines of text files.
+  * `make_script_tool(name, backend, description, extra_checks, ...)` for tracks; generic
+    `run_python_script` (right `edit`, approval always) offered to no agent by default.
+  * Verify: tests with a fake interpreter and real Python: denied call not run and no prompt; approved
+    run writes only in its run folder; a write outside is stopped by the guard; a changed file after
+    approval not run; declined: nothing run; outputs listed.
+* M3b Reviewer (policy and intent) - BUILT 2 Dec 2026 (`champion/execution/review.py`, docs/steps/m3b-script-review.md; 9 tests; plain-text JSON verdict parsed by Champion instead of a typed model output, so every gateway works; Linux check pending): before the prompt, a reviewer agent (`agents.script_reviewer`
+  model, default the orchestrator's) gets the user's request, the script and the findings and returns a
+  typed verdict (`allow` / `deny`, intent matches, reasons). `deny`: not run, reasons returned;
+  `allow`: the reasons are shown in the approval. Review records keyed by the script hash and the
+  request in `<state>/reviews/<sha>.json` (the same code and request are not reviewed twice).
+  A failed reviewer call: not run (fail closed). `execution.scripts.review: true`.
+  Verify: fake reviewer allow / deny / failure; record reused; the verdict is in the approval note.
+* M3c Undo of a run - BUILT 2 Dec 2026 (docs/steps/m3c-run-undo.md; 4 tests; recorded as action `created` with undo kind `run_folder`; Linux pending): a run folder is one change-list entry (`/changes`); `/undo` removes the run
+  folder. Program tools (M2) keep their "cannot be undone" note until they use run folders.
+* M3d Other backends (T3, T4): ANSA batch, META batch, PRIMER batch (JavaScript rules) on the same
+  interface; built with those tracks.
+  - Sandbox notes for T3 (`track/ansa-meta`, 4 Dec 2026; user: "there is separate track for ansa meta, that
+    time we will develop it"; NOT built, NOT probed): ANSA/META batch can likely run in the M3e bwrap sandbox:
+    licence server over TCP -> network shared (as DPF); the install (/d/applications/ansa/ansa_v24.1.2 ->
+    /nobackup/applications/ansa/...) bound read-only; HOME and TMPDIR in the run folder (~/.BETA settings and
+    history land there; the user's real ~/.BETA read-only only if needed); input models from the working or
+    granted folders, outputs only in the run folder; own limits (large models: the 4 GiB address-space limit
+    is too small; ScriptRun.limits); batch -nogui only (GUI would need the X11 socket: not planned); the M3a
+    guard through a small wrapper script executed by ANSA's embedded Python (ANSA's C++ is confined by bwrap
+    only). META: launch with a session file, never -exec (the launcher splits payloads; see mscript).
+    First step on that track: probe on Linux (ANSA batch hello.py without bwrap, then in bwrap with the network
+    shared: starts, licence OK, home write blocked, file in the bound folder; optionally --unshare-net to
+    confirm the licence needs the network).
+* M3e OS sandbox with bubblewrap (M3e.0 probe PASSED on Linux 3 Dec 2026; M3e.1-M3e.4 BUILT 4 Dec 2026 on main, docs/steps/m3e-sandbox.md; Linux ACCEPTED 4 Dec 2026 (all tests passed, real-bwrap tests ran; live "Run the PyDyna script shell_part.py" in bwrap: no network, 12 read-only folders, only the run folder writable, PASSED); M3e.5 DPF next; first PLANNED 3 Dec 2026; user asked "is sandbox implemented": no, M3a-c are
+  layers, not isolation). Linux lh5108px 3 Dec 2026: /usr/bin/bwrap present, user namespaces on
+  (max_user_namespaces 513228), kernel 4.18.0-348.el8 (no Landlock), no apptainer/singularity/firejail.
+  - M3e.0 Probe on Linux (user, before building): bwrap runs `true`; a write outside the bound run folder
+    fails (read-only); a TCP connect fails with --unshare-net; the venv Python imports ansys.dyna.core with
+    $HOME hidden and only the venv bound back; ~/.ssh is not visible. Result decides M3e.1.
+  - M3e.1 Backend wrapper in champion/execution/sandbox.py: argv = bwrap --die-with-parent --new-session
+    --unshare-all (user, pid, ipc, uts, net, cgroup) --cap-drop ALL --clearenv (+ --setenv for the names
+    already allowed) --proc /proc --dev /dev --tmpfs /tmp, read-only binds ALLOW-LIST: /usr /lib /lib64 /bin
+    /sbin /etc, the interpreter's sys.prefix and base_prefix, the LD_LIBRARY_PATH folders, site-packages,
+    the working folder and the folders the access level grants read; read-write bind ONLY the run folder.
+    $HOME, other users' folders and everything not listed are not there. The M3a guard and static check stay
+    as extra layers; limits and process-group kill unchanged.
+  - M3e.2 Config execution.scripts.sandbox: bwrap | none (default bwrap on Linux). bwrap configured but not
+    working -> the run is refused with the probe error (fail closed, never silently unsandboxed); none ->
+    the approval prompt says "no OS sandbox". champion doctor gets a sandbox check (the M3e.0 probes).
+  - M3e.3 Approval prompt and run.json name the sandbox and the bound folders (ro/rw).
+  - M3e.4 Tests: argv/bind list built for a config (always); real bwrap tests (write outside refused, no
+    network, $HOME hidden, script reads a granted input) run where bwrap works and skip elsewhere
+    (serverless CI has no bwrap, so Linux is the acceptance).
+  - M3b.1 (BUILT 4 Dec 2026 on main): facts from Champion for the reviewer. Linux 4 Dec 2026: the reviewer
+    refused "Run energies.py" (a hard-coded binout path outside the run folder not named in the request; the
+    DPF server connection as an unrequested external service). ScriptRun.review_notes (str or
+    callable(context, script)) -> "Facts from Champion (trusted)" in the prompt; rules: what the facts cover
+    is not a reason to deny; the notes are in the record key (RULES_VERSION m3b-2), so older cached verdicts
+    are not reused. 1 test, N1-N3 caught.
+  - T1.3.3 (BUILT 4 Dec 2026 on track/pydyna; Linux ACCEPTED 4 Dec 2026: energies.py with the fix, last row 99.99899291992188 (step 2032) with the same values as before 13847.81640625, 265549.25, 299727.4375; the old CSV ended at 49.79987716674805): the binout_global_energies template paired values with times by position (zip), which was WRONG: Linux check (energies_check.py) showed time_frequencies with 2034 times (all outputs of the binout) and each energy field with 1001 values, scoping location TimeFreq_steps, ids 1, 3, 5, ... 2032 (1-based steps in that list). Now each value's time is times[id - 1] (curves by step; a missing value is an empty cell). New SHA 9f587e78...; tests/pydyna/test_pydyna_dpf_energies_time.py (2: fake DPF with interleaved times, installed-API check); mutation (zip again) caught. energies.csv files written before this fix have wrong times (the values are right).
+  - Linux 4 Dec 2026 ACCEPTED (M3e.5 + M3b.1 + T1.4j): after /access add of the results folder the reviewer allowed "Run energies.py" with Champion's facts; bwrap with the network shared; Champion started the DPF server (10.106.20.128:46683) and the prelude connected under the guard; the DPF operators ran and energies.csv (1002 lines) was written in the run folder. The run FAILED only at the script's own plot code (2034 times vs 1001 values: the time-column problem, still open). Found: matplotlib cache listed as a result -> fixed on main 53a1f35.
+  - T1.4j (track, BUILT 4 Dec 2026; Linux accepted 4 Dec): DPF input paths (absolute plain strings, leading f-string parts) must be readable under the access level, else refused before the reviewer/prompt/server; DPF runs give the reviewer Champion's facts (M3b.1). 3 tests, P1-P2 caught.
+  - M3e.5 (track part BUILT 4 Dec 2026: run_dpf_script runs through M3 with the prechecks first, prepare = obtain the server, prelude = connect, finish = end the lease, reviewer, bwrap with the network shared; 55 DPF tests, L1-L4 caught; Linux pending) (main part BUILT 4 Dec 2026: ScriptRun hooks prepare/Prepared(env, lines, finish always), prelude under the guard, prelude_label, limits(context), note(context) that may refuse; run folder names unique within a second (~2, ~3); 4 tests, mutations K1-K6 caught) track/pydyna: run_pydyna_script uses it at once (no network). run_dpf_script moves onto M3
+    (run folder, guard, reviewer) and bwrap with the network shared (gRPC to the DPF server; bwrap cannot
+    limit it to one address: documented), binout inputs bound read-only from the granted folders.
+  - Not covered (documented): reads inside the allowed folders, CPU/memory beyond rlimits (no cgroups), the
+    DPF server itself (started by Champion outside the sandbox).
+* After M3 on `track/pydyna`: T1.4g - BUILT 2 Dec 2026 on track/pydyna (docs/steps/pydyna-16-deck-run.md; 16 tests; Linux pending) - PyDyna deck scripts run (`run_pydyna_script` from the factory, the
+* T1.4h - BUILT 2 Dec 2026 on track/pydyna (Linux pending): stopped DPF start scripts are reaped (daemon reaper every 5 s, also in obtain_server and stop_server); no `<defunct>` while the chat runs.
+* T1.4i - BUILT 2 Dec 2026 on track/pydyna (Linux pending): DPF-Core and DPF-Post run a saved script with run_dpf_script directly (it reads and checks the file itself); no filesystem_read or check_dpf_script first unless changing it. Linux 3 Dec 2026: the rule alone FAILED (DPF-Core still read and checked energies.py first). T1.4i.1 BUILT 3 Dec 2026: a plain run request (run words + one file name, nothing else) is run by Champion itself (CR-15 direct answer, CR-15.2 final=True) with run_dpf_script (DPF-Core: no kind word, python, dpf, pydpf; DPF-Post: pydpf-post, dpf-post) or run_pydyna_script (Code: pydyna, deck); no model before the approval; the tool result is the answer, also when it refuses. Anything more goes to the models as before. Linux pending.
+  PyDyna API check as an extra check, decks written into the run folder); DPF runs keep
+  `run_dpf_script` (DPF server) and may move onto the factory later.
 
 #### M2 plan: program tools (started 24 Nov 2026)
 User, 24 Nov 2026: "start m2"; the HPC agent is built separately on its track (T2), so M2 on `main` is the generic framework only, no `mjob` port. M2 generalises step 4c (scripts) to any trusted program: a script with an interpreter line, a binary (for example `mjob`), or a script for a declared interpreter. Step 4c is done by M2.
@@ -2032,15 +2132,83 @@ Pushed, all serverless suites green (`main` 589 passed; `track/pydyna` 838 passe
 | CR-16 | main `c216531`, track merge `4fda8bf`, `bd91f7d` | direct route: one matching specialist gets the user's words, no orchestrator model, fixed header |
 | T1.2.5 | track `5ecc954` | check_pydyna_script: shell with < 3 distinct nodes = error; *CONTROL_ / *DATABASE_ / deck.title not in the request = warning; template without title |
 | T1.3.1 | track `c678e18` | dpf_template binout_global_energies (check_dpf_script + code_check clean); SECFORC: no reader in DPF 0.16.3 |
+| CR-16.1 | main `eeca5dd`, `5e5fa14` | 30 Nov (user asked): the one matching sub-agent gets the user's words; members may declare route_patterns |
+| T1.1.4 / T1.2.6 / T1.3.2 | track `fc72c4e` | 30 Nov: Keyword explains without keyword_fields; Code reads files (no invented SHA); DPF agents write checked .py scripts |
+| T1.4a | track `9cbbb7d` | 1 Dec: run_dpf_script: Champion starts the DPF server (ip/port from its output), re-checks, asks every run, runs with its venv (insecure gRPC from config) |
+| T1.4b | track `8d2f49f` (+ `2464669`) | 1 Dec: DPF server kept after the chat, reused, stopped after idle time (watchdog, lease); status/stop by hand |
+| T1.4c | track `4155df8` (+ T1.4d `b190962`) | 1 Dec: start timeout 600 s, port from the listening socket, the user's own DPF server adopted (never stopped) |
+| T1.4 Linux | 2 Dec, `b190962` | PASSED: own DPF server adopted, energies.py run, energies.csv 1001 steps. Open T1.4e: un-routed "Run energies.py" (PyDyna claimed a pending approval), summary added units not in the data |
+| T1.4e | track `1464a77`, Linux PASSED 2 Dec | "run <name>.py" -> DPF-Core word for word; non-DPF script refused; only run_dpf_script may report approvals; written files previewed, no added units |
+| T1.4f | track `fd06b63` (+ test `b7ea7e8`), Linux PASSED 2 Dec (start 157.6 s) | server's own port only (not a helper's); helper record not reused; one lease per run |
+
+Morning check 5 Dec 2026 (after `main` was fast-forwarded to `track/pydyna` `954aa8e` on 4 Dec: main now
+has the PyDyna agents, CR-18 and T1.3.4; nothing of this was run on Linux yet). Venv on, in this order:
+1. Both checkouts: `git pull` (main checkout: fast-forward to 954aa8e or later; PyDyna checkout: the same
+   commit). `python -m pytest -q` in each: expect about 1076 passed and 0 failed (serverless: 1069 passed,
+   7 skipped).
+2. Main checkout, `champ chat`: the banner lists pydyna_agent (pydyna_keyword_agent, pydyna_code_agent,
+   pydyna_dpf_post_agent, pydyna_dpf_core_agent). "Explain *MAT_024." -> as on 4 Dec (PyDyna/Keyword,
+   lookup_keyword, sources, verbatim).
+3. T1.3.4, PyDyna checkout, `champ pydyna chat`: "Search the PyDPF-Post docs for section force from binout."
+   -> one `docs_hits` line, the header "...answered directly with docs_hits...", a numbered hit list
+   (score, source, chunk, first line), `[0 tokens, 0 model call(s)]`, no "Loading weights" bar. Note the
+   top 3 sources here (T1.3 search quality). Then "Search the PyDPF docs for global kinetic energy" ->
+   DPF-Core with docs_hits; "Search the PyDPF-Post docs for energy and write a script" -> the models
+   (no direct answer).
+4. Regression: "Run energies.py" -> PASSED, energies.csv 1002 lines, second row time 0.09971999377012253.
+5. CR-18 (audit lock): `champion doctor` shows the "Audit database" path. In a second terminal hold a lock
+   for 2 minutes: `python -c "import sqlite3,time; d=sqlite3.connect('<that path>', isolation_level=None);
+   d.execute('BEGIN EXCLUSIVE'); print('locked'); time.sleep(120)"`. While it holds:
+   (a) `champion doctor` -> Audit database WARN "locked by another process now";
+   (b) in `champ pydyna chat`: "Say hello." -> after about 30 s the answer and `  Note: audit database busy
+   (another Champion session?); change count not shown`; the chat goes on (no traceback);
+   (c) "Run energies.py" -> after up to about 90 s `ERROR: not run: audit database ... is locked ...;
+   nothing was done` and no new run folder. After the lock ends: "Run energies.py" works again.
+6. Optional: a DPF-Post run ("Run pydpf-post script <name>.py") on a PyDPF-Post script with a d3plot you can
+   read (not tried on Linux yet).
+Paste the outputs of 1-5; anything else stays as it is.
+Results 5 Dec 2026 (Linux): 1 PASSED (main 1071 passed 5 skipped, pydyna 1076 passed; new tests 23 passed).
+2 PASSED for routing (banner lists pydyna_agent; *MAT_024 went PyDyna -> Keyword -> lookup_keyword), but the main
+checkout has no knowledge/pydyna data (gitignored) -> lookup error, nothing invented; main data setup to do.
+3 PASSED: both searches direct (0 model calls), no "Loading weights". Seen: (a) each hit's "first line" is the
+chunk title ("PyDPF-Post source.<path>#chunk-N"), to skip; (b) DPF-Post scores about 0.24 (nothing on section
+forces); (c) the compound request went to the models as intended, then gpt-oss called "find_dpf_operatorsริม"
+(ModelBehaviorError, reported, no crash) -> repair a tool name with trailing junk (proposed).
+4 PASSED: energies.csv 1002 lines, row 2 time 0.09971999377012253.
+5 doctor WARN PASSED; chat start CRASHED (AuditBusy in AuditLog.__init__) -> CR-18.1 built (start goes on with a
+note); 5b/5c to run again.
+Retest 5 Dec 2026 on 2c96cc1: CR-18 + CR-18.1 ACCEPTED on Linux. While another process held BEGIN EXCLUSIVE:
+start -> "Note: audit database busy at start ..." (no traceback); "Say hello." -> answer + "Note: audit database
+busy ...; change count not shown"; "Run energies.py" -> "ERROR: not run: ... locked ...; nothing was done",
+no approval prompt, no new run folder (newest stayed 20261205-105523), plus "WARNING: the audit row of this call
+was not written" (expected: the refusal itself could not be logged). After release: run PASSED (105523), doctor OK.
+Still open: CR-18 TUI part (track/tui); docs_hits first line = chunk title; tool name with trailing junk
+(find_dpf_operatorsริม); keyword data for the main checkout; item 6 (DPF-Post run) optional.
 
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).
 2. "Show the fields of *MAT_024 with their units and source." -> as on 29 Nov (CR-15, 0 model calls).
 3. "Explain *MAT_024." -> line `-> pydyna_agent({"input": "Explain *MAT_024."})` (CR-16, your words),
    no orchestrator model, header "PyDyna answered (Champion passed your message on word for word ...)".
+   Linux 4 Dec 2026 (track 50f8434, level 1.2): items 2 and 3 PASSED. Item 2: one keyword_fields line,
+   5093 chars, 30-field table, 0 model calls. Item 3: `-> pydyna_agent({"input": "Explain *MAT_024."})`
+   -> pydyna_keyword_agent (same words) -> lookup_keyword (7768 chars); relayed verbatim ("shown exactly
+   as returned"); sources named; no own-knowledge label; 2 model calls, 8176 tokens. Every type, card,
+   required flag, default and unit in the explanation matches the item-2 table ("not in the data" kept).
+   Not checked against the full record text: the VP value list, RFILTF 0.5-0.99, "first EPS point must
+   be 0", and the SIGY/ETAN-ignored notes.
 4. Level 1.2: the shell-part script request -> PyDyna/Code; `check_pydyna_script` reports no
    degenerate shell and no not-requested keyword in the final file; no `deck.title` unless asked.
 5. "Write a PyDPF script that writes the global energies of binout0000 to a CSV." -> DPF sub-agent calls
    `dpf_template` and `check_dpf_script`; then run the script by hand on a real binout (DPF server).
 6. "Which DPF operator gives section forces from binout?" -> says there is no reader (SECFORC).
 7. `search_pydpf_post` "section force from binout": note the top hits (T1.3 verify).
+   Linux 4 Dec 2026 (track a806402, level 1.2): item 6 PASSED ("Which DPF operator gives section forces
+   from binout?" -> DPF-Core, your words, dpf_template not_available quoted: no SECFORC reader in
+   ansys-dpf-core 0.16.3; 2 model calls). Item 7 NOT SCORED: "Search the PyDPF-Post docs for section force
+   from binout." -> DPF-Post called search_pydpf_post (8 results, 12000 chars) and then dpf_template, but its
+   answer listed no hits and called the dpf_template list "the PyDPF-Post documentation" (wrong source).
+   Also the embedding model printed "Loading weights: 100%|..." into the chat. T1.3.4 BUILT 4 Dec 2026 (docs/steps/pydyna-17-docs-search.md; Linux pending). Proposed then:
+   T1.3.4 a direct answer for "search the PyDPF-Post/PyDPF/DPF docs for X" (Champion runs the search
+   tool on the user's words and prints the top hits: title, source, score; no model), plus the rule that
+   dpf_template is Champion's template list, never "documentation"; quiet model loading (no progress bars).

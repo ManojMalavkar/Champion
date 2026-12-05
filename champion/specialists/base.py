@@ -55,6 +55,10 @@ class DirectAnswer:
     keyword_fields, and the server ignores tool_choice for atlas/gpt-oss-120b."""
     tool: str
     match: Callable[[str], "dict | None"]
+    # T1.4i (Linux 3 Dec 2026: DPF-Core read and checked energies.py before run_dpf_script although its rule
+    # said not to): final=True makes the tool's result the reply even when it is ERROR or BLOCKED. For a run
+    # tool: going back to the models after a refused or failed run could ask for the approval again.
+    final: bool = False
 
 
 @dataclass(frozen=True)

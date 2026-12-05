@@ -44,6 +44,8 @@ from typing import Any, Callable, Mapping
 
 import yaml
 
+from champion.core import yaml_unique  # CR-19
+
 MiB = 1024 * 1024
 GiB = 1024 * MiB
 
@@ -119,6 +121,15 @@ DEFAULTS: dict[str, Any] = {
         "max_cpu_seconds": 300,
         "max_output_file_bytes": 100 * MiB,
         "max_command_file_bytes": 8 * GiB,  # largest file a shell command may write (step 4a)
+        "scripts": {  # M3: generated scripts run in run folders after a check and the user's approval
+            "python": None,  # host Python for script runs; None = Champion's Python
+            "env": ["LD_LIBRARY_PATH"],  # copied from Champion's environment into a run (shared-library Python)
+            "runs_folder": "champion_runs",  # inside the working folder
+            "review": True,  # M3b: a reviewer agent checks policy and intent before the prompt (fail closed)
+            "reviews_folder": "~/.champion/reviews",  # M3b: one record per script hash and request
+            "sandbox": "bwrap",  # M3e: OS sandbox (bubblewrap); none = without one (the prompt says so)
+            "bwrap": None,  # M3e: absolute path of bwrap; null = bwrap on PATH
+        },
     },
     "edit": {
         "full_backup": False,
@@ -132,7 +143,7 @@ DEFAULTS: dict[str, Any] = {
     # Checks the Coder Agent may run with run_check (the user approves every run), e.g.
     # tests: ["/path/to/venv/bin/python", "-m", "pytest", "-q"]
     "coder": {"checks": {}, "check_env": ["LD_LIBRARY_PATH"]},
-    "storage": {"audit_db": "champion.db", "log_dir": "logs"},
+    "storage": {"audit_db": "champion.db", "log_dir": "logs", "lock_timeout_seconds": 30},  # CR-18
     "agents": {"linux_coder": {"enabled": True}, "coder": {"enabled": True}},
     "files": {  # M1: limits of the core file tools (were pydyna.*)
         "large_file_bytes": 100 * MiB,  # files this size or larger: no whole read, grep skips them
@@ -264,7 +275,11 @@ def example_fragment_problems(folder: Path | None = None) -> list[str]:
         if not file.is_file():
             problems.append(f"{section.name}: example file {file.name} is missing")
             continue
-        raw = yaml.safe_load(file.read_text(encoding="utf-8")) or {}
+        try:
+            raw = yaml_unique.load(file.read_text(encoding="utf-8")) or {}
+        except yaml_unique.DuplicateKeyError as exc:  # CR-19
+            problems.append(f"{section.name}: {file.name}: {exc.short()}")
+            continue
         if raw != {section.name: section.defaults}:
             problems.append(f"{section.name}: {file.name} must contain exactly the section's defaults")
     known = {section.name for section in config_sections()}
@@ -330,7 +345,9 @@ def load_config(path: str | os.PathLike | None = None, *,
     warnings: list[str] = []
     if file is not None:
         try:
-            raw = yaml.safe_load(file.read_text(encoding="utf-8")) or {}
+            raw = yaml_unique.load(file.read_text(encoding="utf-8")) or {}
+        except yaml_unique.DuplicateKeyError as exc:  # CR-19
+            raise ConfigError(f"{file}: {exc.short()}") from None
         except yaml.YAMLError as exc:
             raise ConfigError(f"Invalid YAML in {file}: {exc}") from exc
         if not isinstance(raw, dict):
@@ -536,6 +553,9 @@ def validate(data: dict) -> list[str]:
         elif llm["provider"] == "databricks" or "openai.com" in base_url.lower():
             errors.append("llm.verify_tls must be true for api.openai.com and the Databricks AI Gateway")
 
+    timeout = get("storage.lock_timeout_seconds")  # CR-18
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= 600:
+        errors.append(f"storage.lock_timeout_seconds must be a number above 0 and at most 600 (got {timeout!r})")
     positive_int("orchestration.max_steps", 50)
     positive_int("orchestration.specialist_max_turns", 100)
     positive_int("orchestration.history_turns", 100)
@@ -609,6 +629,35 @@ def validate(data: dict) -> list[str]:
             elif name.upper() in CHECK_ENV_FIXED or re.search(SECRET_NAME, name, re.IGNORECASE):
                 errors.append(f"coder.check_env: {name} cannot be passed to checks (fixed by Champion or "
                               "possibly a secret)")
+    scripts = get("execution.scripts")  # M3
+    if not isinstance(scripts, dict):
+        errors.append("execution.scripts must be a mapping")
+    else:
+        python = scripts.get("python")
+        if python is not None and not (isinstance(python, str) and python.startswith("/")):
+            errors.append(f"execution.scripts.python must be an absolute path or null (got {python!r})")
+        names = scripts.get("env")
+        if not isinstance(names, list) or not all(isinstance(n, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", n)
+                                                  for n in names):
+            errors.append(f"execution.scripts.env must be a list of environment variable names (got {names!r})")
+        else:
+            for name in names:
+                if name.upper() in CHECK_ENV_FIXED or name.upper() == "TMPDIR" or re.search(SECRET_NAME, name, re.IGNORECASE):
+                    errors.append(f"execution.scripts.env: {name} cannot be passed to script runs (fixed by Champion "
+                                  "or possibly a secret)")
+        folder = scripts.get("runs_folder")
+        if not (isinstance(folder, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", folder) and folder not in (".", "..")):
+            errors.append(f"execution.scripts.runs_folder must be a folder name inside the working folder (got {folder!r})")
+        if not isinstance(scripts.get("review"), bool):
+            errors.append("execution.scripts.review must be true or false")
+        reviews = scripts.get("reviews_folder")
+        if not (isinstance(reviews, str) and (reviews.startswith("/") or reviews.startswith("~/"))):
+            errors.append(f"execution.scripts.reviews_folder must be an absolute or ~/ path (got {reviews!r})")
+        if scripts.get("sandbox") not in ("bwrap", "none"):  # M3e
+            errors.append(f"execution.scripts.sandbox must be bwrap or none (got {scripts.get('sandbox')!r})")
+        bwrap = scripts.get("bwrap")
+        if bwrap is not None and not (isinstance(bwrap, str) and os.path.isabs(bwrap)):
+            errors.append(f"execution.scripts.bwrap must be an absolute path or null (got {bwrap!r})")
     fraction = get("edit.approval_max_changed_fraction")
     if isinstance(fraction, bool) or not isinstance(fraction, (int, float)) or not 0 < fraction <= 1:
         errors.append(f"edit.approval_max_changed_fraction must be a number above 0 and at most 1 (got {fraction!r})")

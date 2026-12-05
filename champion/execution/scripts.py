@@ -1,0 +1,471 @@
+"""M3a: generated scripts run after a static check and the user's approval, in a run folder.
+
+Order of one run (``run_script``):
+
+1. The script is read once (UTF-8, at most ``MAX_SCRIPT_BYTES``) and its SHA-256 taken.
+2. Static check (``python_findings``, AST) plus the tool's extra checks: an ``error`` finding
+   refuses the run before any prompt. Denied: starting programs, signalling processes, native
+   code, evaluating strings, deleting files, network modules.
+3. Approval every run (class ``check``): interpreter, script, SHA-256, run folder, findings. The
+   fingerprint covers the hash (``note``).
+4. The file is read again: another SHA-256 refuses the run. The checked bytes are copied into a
+   new run folder ``<working folder>/<execution.scripts.runs_folder>/<date-time>-<name>-<sha8>``.
+5. The backend's interpreter runs a small guard first (Python audit hook: no new processes, no
+   sockets unless the backend allows them, no write, delete or rename outside the run folder;
+   bytecode writing off, ``TMPDIR`` inside the run folder), then the script (``runpy``), with the
+   4a executor: no shell, clean environment plus the backend's names, limits, group kill.
+6. ``run.log`` (output) and ``run.json`` (hash, command, exit code, time, files) are written; the
+   result lists the files written with the line count and first lines of text files.
+
+Limits (documented in PLAN M3a): the guard does not limit reads, and an audit hook is not a sandbox
+(native code could pass it; the static check refuses ctypes and cffi). The reviewer agent is M3b.
+"""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import json
+import os
+import shutil
+import re
+import shlex
+import sys
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable, Iterable
+
+from agents import RunContextWrapper, function_tool
+
+from champion.core.context import ChampionContext
+from champion.execution.approval import ApprovalRequest, ask
+from champion.execution.commands import Limits, run_steps
+from champion.policy.scope import PolicyDenied, check_path
+from champion.tools.guard import ToolError
+
+MAX_SCRIPT_BYTES = 1024 * 1024
+PREVIEW_SUFFIXES = (".csv", ".txt", ".tsv", ".dat", ".json", ".log", ".k", ".key", ".dyn", ".inc")
+PREVIEW_LINES, PREVIEW_MAX_BYTES, MAX_LISTED = 5, 200 * 1024 * 1024, 50
+RUN_FILES = ("run.log", "run.json")
+NAME = re.compile(r"[^A-Za-z0-9_.-]+")
+
+DENIED_MODULES = {"subprocess", "pty", "ctypes", "cffi", "socket", "multiprocessing", "importlib", "urllib",
+                  "http", "requests", "ftplib", "smtplib", "telnetlib", "paramiko", "asyncio.subprocess"}
+DENIED_CALLS = {"eval", "exec", "compile", "__import__", "breakpoint"}
+DENIED_ATTRIBUTES = {  # module -> functions
+    "os": {"system", "popen", "fork", "forkpty", "kill", "killpg", "remove", "unlink", "rmdir", "removedirs",
+           "execv", "execve", "execl", "execle", "execlp", "execlpe", "execvp", "execvpe", "spawnl", "spawnle",
+           "spawnlp", "spawnlpe", "spawnv", "spawnve", "spawnvp", "spawnvpe", "posix_spawn", "posix_spawnp",
+           "startfile", "putenv"},
+    "shutil": {"rmtree"},
+}
+DENIED_METHODS = {"unlink", "rmdir"}  # Path.unlink() / Path.rmdir() on any object
+
+
+@dataclass(frozen=True)
+class Finding:
+    level: str  # error | warning
+    line: int
+    message: str
+
+    def __str__(self) -> str:
+        return f"{self.level.upper()} line {self.line}: {self.message}"
+
+
+@dataclass(frozen=True)
+class ExecutionBackend:
+    """How a script of one language runs (M3a: host Python; M3d: ANSA, META, PRIMER)."""
+    name: str
+    suffixes: tuple[str, ...]
+    interpreter: str  # absolute path
+    env_names: tuple[str, ...] = ()
+    allow_network: bool = False
+
+    def describe(self) -> str:
+        return f"{self.name} ({self.interpreter})"
+
+
+def host_python(context: ChampionContext, interpreter: str | None = None, env_names: Iterable[str] | None = None,
+                allow_network: bool = False, name: str = "host Python") -> ExecutionBackend:
+    """The host Python backend: ``execution.scripts.python`` (empty: Champion's Python)."""
+    python = interpreter or context.config.get("execution.scripts.python") or sys.executable
+    if not os.path.isabs(python) or not os.access(python, os.X_OK):
+        raise ToolError(f"the Python for script runs must be an absolute path to an executable: {python}")
+    names = tuple(env_names if env_names is not None else (context.config.get("execution.scripts.env") or []))
+    return ExecutionBackend(name, (".py",), python, names, allow_network)
+
+
+# ------------------------------------------------------------------ static check
+
+def _dotted(node: ast.AST) -> str:
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name):
+        parts.append(node.id)
+        return ".".join(reversed(parts))
+    return ""
+
+
+def python_findings(text: str, allow_network: bool = False) -> list[Finding]:
+    """Static check of a Python script (nothing is run)."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError as exc:
+        return [Finding("error", exc.lineno or 0, f"syntax error: {exc.msg}")]
+    denied = DENIED_MODULES - ({"socket", "urllib", "http", "requests"} if allow_network else set())
+    found: list[Finding] = []
+    aliases: dict[str, str] = {}  # local name -> module.function for "from os import system as s"
+
+    def module_denied(name: str) -> bool:
+        return any(name == m or name.startswith(m + ".") for m in denied)
+
+    for node in ast.walk(tree):
+        line = getattr(node, "lineno", 0)
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if module_denied(alias.name):
+                    found.append(Finding("error", line, f"import {alias.name} is not allowed in a script run"))
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if module_denied(module):
+                found.append(Finding("error", line, f"from {module} import ... is not allowed in a script run"))
+            for alias in node.names:
+                if module in DENIED_ATTRIBUTES and alias.name in DENIED_ATTRIBUTES[module] | {"*"}:
+                    found.append(Finding("error", line, f"from {module} import {alias.name} is not allowed"))
+                aliases[alias.asname or alias.name] = f"{module}.{alias.name}"
+        elif isinstance(node, ast.Call):
+            name = _dotted(node.func)
+            name = aliases.get(name, name)
+            module, _, function = name.rpartition(".")
+            if name in DENIED_CALLS:
+                found.append(Finding("error", line, f"{name}() is not allowed in a script run"))
+            elif module in DENIED_ATTRIBUTES and function in DENIED_ATTRIBUTES[module]:
+                found.append(Finding("error", line, f"{name}() is not allowed in a script run"))
+            elif isinstance(node.func, ast.Attribute) and node.func.attr in DENIED_METHODS:
+                found.append(Finding("error", line, f".{node.func.attr}() deletes files; not allowed in a script run"))
+            elif name in ("getattr", "builtins.getattr") and len(node.args) >= 2 and \
+                    isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str) and \
+                    (node.args[1].value in DENIED_CALLS or any(node.args[1].value in f for f in DENIED_ATTRIBUTES.values())):
+                found.append(Finding("error", line, f"getattr(..., {node.args[1].value!r}) is not allowed"))
+    return sorted(set(found), key=lambda f: (f.line, f.message))
+
+
+# ------------------------------------------------------------------ runtime guard
+
+GUARD = r"""
+import os, sys, runpy
+run, script, network = os.path.realpath(sys.argv[1]), sys.argv[2], sys.argv[3] == "1"
+prelude = sys.argv[4] if len(sys.argv) > 4 else ""  # M3e.5: Champion's own code, run under this guard
+sys.dont_write_bytecode = True
+WRITE = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+DEVICES = {"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"}
+PROCESSES = {"subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.fork", "os.forkpty",
+             "pty.spawn", "os.kill", "os.killpg", "os.startfile"}
+NETWORK = {"socket.connect", "socket.bind", "socket.sendto", "socket.getaddrinfo"}
+
+def inside(path):
+    try:
+        real = os.path.realpath(os.fsdecode(path))
+    except (TypeError, ValueError):
+        return False
+    return real == run or real.startswith(run + os.sep) or real in DEVICES
+
+def deny(what):
+    raise PermissionError(f"Champion guard: {what} is not allowed in a script run (only inside the run folder {run})")
+
+def hook(event, args):
+    if event in PROCESSES:
+        deny(event)
+    if event in NETWORK and not network:
+        deny(event)
+    if event == "open" and args and not isinstance(args[0], int):
+        flags = args[2] if len(args) > 2 and isinstance(args[2], int) else 0
+        mode = args[1] if len(args) > 1 and isinstance(args[1], str) else ""
+        if (flags & WRITE or any(c in mode for c in "wax+")) and not inside(args[0]):
+            deny(f"writing {args[0]}")
+    elif event in ("os.remove", "os.rmdir", "shutil.rmtree", "os.truncate", "os.mkdir", "os.chmod", "os.chown",
+                   "os.utime", "os.symlink", "os.link"):
+        if args and not isinstance(args[0], int) and not inside(args[0]):
+            deny(f"{event} of {args[0]}")
+    elif event in ("os.rename", "shutil.move", "shutil.copyfile", "shutil.copytree") and len(args) > 1:
+        if not inside(args[1]) or (event in ("os.rename", "shutil.move") and not inside(args[0])):
+            deny(f"{event} of {args[0]} to {args[1]}")
+
+sys.addaudithook(hook)
+sys.argv = [script]
+sys.path.insert(0, run)
+if prelude:
+    exec(compile(prelude, "<Champion prelude>", "exec"), {"__name__": "__champion_prelude__"})
+runpy.run_path(script, run_name="__main__")
+"""
+
+
+# ------------------------------------------------------------------ run
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _read(path: Path) -> bytes:
+    if not path.is_file():
+        raise ToolError(f"{path} is not a file")
+    size = path.stat().st_size
+    if size > MAX_SCRIPT_BYTES:
+        raise ToolError(f"{path.name} is {size} bytes; a script run takes at most {MAX_SCRIPT_BYTES} bytes")
+    return path.read_bytes()
+
+
+def preview(file: Path) -> str:
+    """Line count and first lines of a written text file, as they are."""
+    try:
+        if file.suffix.lower() not in PREVIEW_SUFFIXES or file.stat().st_size > PREVIEW_MAX_BYTES:
+            return ""
+        first, count = [], 0
+        with open(file, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                count += 1
+                if count <= PREVIEW_LINES:
+                    first.append(line.rstrip("\n")[:300])
+    except OSError:
+        return ""
+    return f"{file.name}: {count} lines; first {len(first)}:\n" + "\n".join(first)
+
+
+def _written(run: Path, script_name: str) -> list[Path]:
+    skip = {script_name, *RUN_FILES}
+    return [p for p in sorted(run.rglob("*")) if p.is_file() and not (p.parent == run and p.name in skip)]
+
+
+@dataclass
+class ScriptRun:
+    tool: str
+    backend: ExecutionBackend
+    extra_checks: tuple[Callable[[str], list[Finding]], ...] = ()
+    runs_folder: str | None = None
+    note: str = ""
+    reviewer: Any = None  # M3b: callable(context, request_text, script_text, findings) -> Verdict
+    details: dict = field(default_factory=dict)
+    # M3e.5 (DPF runs on M3): note may also be callable(context) -> str (shown in the prompt; raising
+    # ToolError refuses before the reviewer); prepare(context) -> Prepared after the approval (for example
+    # obtain the DPF server); prelude: Champion's code run under the guard before the script; limits(context).
+    prepare: Any = None
+    prelude: str = ""
+    prelude_label: str = ""
+    limits: Any = None
+    review_notes: Any = ""  # m3b-2: str or callable(context, script_text) -> str: Champion's facts for the reviewer
+
+
+@dataclass
+class Prepared:
+    """M3e.5: what ``ScriptRun.prepare`` gives the run: environment, result lines, and ``finish`` (always called)."""
+    env: dict = field(default_factory=dict)
+    lines: tuple = ()
+    finish: Any = None
+
+
+def runs_root(context: ChampionContext, runs_folder: str | None = None) -> Path:
+    name = runs_folder or context.config.get("execution.scripts.runs_folder") or "champion_runs"
+    if os.path.isabs(name) or ".." in Path(name).parts:
+        raise ToolError("execution.scripts.runs_folder must be a folder name inside the working folder")
+    return check_path(context.level, context.working_directory, name, "edit")
+
+
+def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict | None = None) -> str:
+    audit = audit if audit is not None else {}
+    if not context.level.allows("edit"):
+        raise PolicyDenied(f"access level {context.level.name} does not allow script runs (they run code and "
+                           "write a run folder); a folder with edit access is needed")
+    backend = spec.backend
+    file = check_path(context.level, context.working_directory, path, "read")
+    if file.suffix.lower() not in backend.suffixes:
+        raise ToolError(f"{file.name}: {backend.name} runs {', '.join(backend.suffixes)} files only")
+    data = _read(file)
+    digest = _sha(data)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ToolError(f"{file.name} is not UTF-8 (byte {exc.start})") from None
+    findings = python_findings(text, backend.allow_network)
+    for check in spec.extra_checks:
+        findings += list(check(text))
+    audit.update({"path": str(file), "sha256": digest, "backend": backend.name,
+                  "findings": [str(f) for f in findings][:20]})
+    errors = [f for f in findings if f.level == "error"]
+    if errors:
+        return "\n".join([f"Not run: the static check found {len(errors)} error(s) in {file.name} "
+                          f"(SHA-256 {digest[:16]}...); fix them and ask again. Nothing was run.",
+                          *map(str, findings)])
+    note = spec.note(context) if callable(spec.note) else spec.note  # M3e.5: may refuse (ToolError)
+    root = runs_root(context, spec.runs_folder)
+    stem = NAME.sub("_", file.stem)[:40] or "script"
+    run = root / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{stem}-{digest[:8]}"
+    number = 2
+    while os.path.lexists(run):  # the same script twice in one second: a new folder each time
+        run = run.with_name(f"{run.name.rsplit('~', 1)[0]}~{number}")
+        number += 1
+    env = {n: os.environ[n] for n in backend.env_names if n in os.environ}
+    env["TMPDIR"] = str(run / "tmp")
+    box = None
+    if context.config.get("execution.scripts.sandbox") == "bwrap":  # M3e: fail closed before any model or prompt
+        from champion.execution import sandbox
+
+        try:
+            box = sandbox.plan(context, backend.interpreter, str(run), env, network=backend.allow_network)
+        except sandbox.SandboxError as exc:
+            return (f"Not run: {file.name} would run in the OS sandbox (execution.scripts.sandbox: bwrap), but {exc}. "
+                    "Nothing was run. Fix bwrap, or set execution.scripts.sandbox: none to run without an OS "
+                    "sandbox (the approval prompt then says so).")
+        audit["sandbox"] = {"read": list(box.read), "write": list(box.write), "network": box.network}
+    review = None
+    if spec.reviewer is not None:  # M3b
+        notes = spec.review_notes(context, text) if callable(spec.review_notes) else spec.review_notes
+        extra = {"notes": notes} if notes else {}
+        review = spec.reviewer(context, context.user_request, text, findings, digest, **extra)
+        audit["review"] = review.as_dict()
+        if review.decision != "allow":
+            return "\n".join([f"Not run: the script reviewer refused {file.name} (SHA-256 {digest[:16]}...). "
+                              "Nothing was run.", *[f"- {r}" for r in review.reasons]])
+    warnings = [f for f in findings if f.level == "warning"]
+    summary = f"static check: {len(warnings)} warning(s)" if warnings else "static check: clean"
+    if review is not None:
+        summary += (f"; reviewer{' (earlier review of this code and request)' if review.reused else ''}: "
+                    f"allow ({'; '.join(review.reasons)[:300]})")
+    label = f"<Champion guard, {spec.prelude_label}, then the script>" if spec.prelude else "<Champion guard, then the script>"
+    argv = (backend.interpreter, "-c", label, str(run / file.name))
+    ask(context, ApprovalRequest(spec.tool, backend.interpreter, argv, "check", str(run), context.level.name,
+                                 (str(file), str(run)),
+                                 note=f"runs {file.name} (SHA-256 {digest[:16]}...) with {backend.describe()} in a "
+                                      f"new run folder; it may write only there; "
+                                      f"{box.describe() if box else 'NO OS sandbox (execution.scripts.sandbox: none)'}; "
+                                      f"{summary}"
+                                      f"{'; ' + note if note else ''}"))
+    again = _read(file)
+    if _sha(again) != digest:
+        raise ToolError(f"not run: {file.name} changed after the check and approval; ask again")
+    (run / "tmp").mkdir(parents=True)
+    script = run / file.name
+    script.write_bytes(data)
+    limits = spec.limits(context) if spec.limits is not None else Limits.from_config(context.config)
+    try:
+        prepared = spec.prepare(context) if spec.prepare is not None else Prepared()  # M3e.5
+    except BaseException:
+        shutil.rmtree(run, ignore_errors=True)  # nothing ran: no run folder is left
+        raise
+    for name, value in prepared.env.items():
+        env.setdefault(name, value)
+    audit.update({"run_folder": str(run), "env": sorted(env)})
+    started = time.time()
+    inner = [backend.interpreter, "-c", GUARD, str(run), str(script), "1" if backend.allow_network else "0"]
+    if spec.prelude:
+        inner.append(spec.prelude)
+    try:
+        if box is not None:  # M3e
+            result = run_steps([box.argv(inner, str(run))], str(run), limits, env, executables=[box.program],
+                               home=str(run / "tmp"))
+        else:
+            result = run_steps([inner], str(run), limits, env, executables=[backend.interpreter],
+                               home=str(run / "tmp"))  # HOME = TMPDIR = run/tmp, as in the sandbox
+    finally:
+        if prepared.finish is not None:
+            prepared.finish()  # M3e.5: for example the DPF server lease ends
+    # Linux 4 Dec 2026: matplotlib built its font cache in HOME (run/tmp) and it was listed and previewed as a
+    # result. tmp is the run's HOME and TMPDIR scratch space, not a result: it is removed after the run.
+    shutil.rmtree(run / "tmp", ignore_errors=True)
+    written = _written(run, file.name)
+    (run / "run.log").write_text((result.stdout or "") + ("\n[stderr]\n" + result.stderr if result.stderr else ""),
+                                 encoding="utf-8")
+    passed = result.exit_code == 0 and not result.timed_out
+    record = {"tool": spec.tool, "script": str(file), "sha256": digest, "backend": backend.name,
+              "interpreter": backend.interpreter, "run_folder": str(run), "exit_code": result.exit_code,
+              "timed_out": result.timed_out, "seconds": round(result.seconds, 2), "started": started,
+              "passed": passed, "findings": [str(f) for f in findings],
+              "review": review.as_dict() if review is not None else None,
+              "sandbox": box.as_dict() if box is not None else None,  # M3e
+              "files": [str(p.relative_to(run)) for p in written]}
+    (run / "run.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
+    number = _record_change(context, spec.tool, run, result.exit_code, len(written))  # M3c
+    audit.update({"exit_code": result.exit_code, "timed_out": result.timed_out, "files": record["files"][:20]})
+    lines = [f"Ran {file.name} (SHA-256 {digest[:16]}...) with {backend.describe()} in {run}",
+             *prepared.lines, f"exit code {result.exit_code}, {result.seconds:.1f} s"]
+    if result.stdout:
+        lines.append(result.stdout.rstrip("\n"))
+    if result.stderr:
+        lines += ["[stderr]", result.stderr.rstrip("\n")]
+    if result.truncated:
+        lines.append(f"[output cut: first {limits.output_chars} characters shown; all of it in run.log]")
+    if result.timed_out:
+        lines.append(f"[stopped at the time limit of {limits.timeout_seconds:.0f} s]")
+    if result.redacted:
+        lines.append("[private keys or tokens in the output were hidden by Champion]")
+    if warnings:
+        lines += ["Static check warnings:", *map(str, warnings)]
+    lines.append("Files written in the run folder: " +
+                 (", ".join(str(p.relative_to(run)) for p in written[:MAX_LISTED]) or "none") +
+                 (f" ... and {len(written) - MAX_LISTED} more" if len(written) > MAX_LISTED else ""))
+    lines += [shown for shown in (preview(p) for p in written[:MAX_LISTED]) if shown]
+    lines.append(f"Run: {'PASSED' if passed else 'FAILED'} (run.log and run.json in the run folder)")
+    if number:
+        lines.append(f"Change #{number}: the run folder; /undo removes it while its files are unchanged")
+    return "\n".join(lines)
+
+
+def _record_change(context: ChampionContext, tool: str, run: Path, exit_code: int, count: int) -> int:
+    """M3c: the run folder is one change-list entry; /undo removes it while its files are unchanged."""
+    from champion.tools import changes
+
+    files = {str(p.relative_to(run)): _sha(p.read_bytes()) for p in sorted(run.rglob("*")) if p.is_file()}
+    return changes.record(context, tool=tool, action="created", path=run,
+                          detail=f"run folder, {count} file(s) written by the script, exit code {exit_code}",
+                          undo={"kind": "run_folder", "path": str(run), "files": files})
+
+
+# ------------------------------------------------------------------ tools
+
+def make_script_tool(name: str, backend: Callable[[ChampionContext], ExecutionBackend], description: str,
+                     extra_checks: Iterable[Callable[[str], list[Finding]]] = (), note: str = "",
+                     reviewer: Callable[[ChampionContext], Any] | None = None):
+    """A tool ``name(path)`` for an agent (tracks); right ``edit``, approval every run."""
+    from champion.policy.tool_policy import ToolRule, has_rule, register
+    from champion.tools.guard import requires, run_guarded
+
+    if not has_rule(name):
+        register(ToolRule(name, "edit", description.split(".")[0][:120], approval="always"))
+    checks = tuple(extra_checks)
+
+    async def tool(ctx: RunContextWrapper[ChampionContext], path: str) -> str:
+        audit: dict = {"path": path}
+
+        def action() -> str:
+            spec = ScriptRun(name, backend(ctx.context), checks, note=note,
+                             reviewer=reviewer(ctx.context) if reviewer is not None else None)
+            return run_script(ctx.context, path, spec, audit)
+
+        return await run_guarded(ctx, name, audit, action)
+
+    tool.__name__ = name
+    tool.__doc__ = f"""{description}
+
+    Args:
+        path: The saved script; relative paths start at the working folder.
+    """
+    return function_tool(tool, name_override=name, is_enabled=requires("edit"))
+
+
+def default_reviewer(context: ChampionContext):
+    """M3b: the reviewer when execution.scripts.review is true (tracks pass this to make_script_tool)."""
+    if not context.config.get("execution.scripts.review"):
+        return None
+    from champion.execution.review import model_reviewer  # M3b
+    return model_reviewer(context)
+
+
+run_python_script = make_script_tool(
+    "run_python_script", lambda context: host_python(context),
+    "Run a saved Python script (M3): Champion checks it, the user approves every run, and it runs in a new "
+    "run folder in the working folder, where it may write; the result lists the files it wrote. Use it when "
+    "the user asks to run a script that is saved in the working folder.",
+    reviewer=default_reviewer)

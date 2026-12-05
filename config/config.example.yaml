@@ -96,6 +96,14 @@ execution:
   max_cpu_seconds: 300
   max_output_file_bytes: 104857600  # 100 MiB largest file generated code may write
   max_command_file_bytes: 8589934592  # 8 GiB largest file a shell command may write (cp of a model)
+  scripts:                      # M3: generated scripts run in run folders after a check and your approval
+    python: null                 # host Python for script runs; null = Champion's Python
+    env: [LD_LIBRARY_PATH]       # copied into a run (a shared-library Python needs it)
+    runs_folder: champion_runs   # inside the working folder
+    review: true                 # M3b: a reviewer agent checks policy and intent first (fail closed)
+    reviews_folder: ~/.champion/reviews  # M3b: one record per script hash and request
+    sandbox: bwrap               # M3e: OS sandbox (bubblewrap); none = without one (the prompt says so)
+    bwrap: null                  # M3e: absolute path of bwrap; null = bwrap on PATH
 
 edit:
   full_backup: false                # true = full copy before editing a large deck
@@ -116,6 +124,8 @@ coder:
 storage:
   audit_db: champion.db
   log_dir: logs
+  # CR-18: seconds a session waits for another session's lock on the audit database (shared file)
+  lock_timeout_seconds: 30
 
 agents:
   linux_coder:

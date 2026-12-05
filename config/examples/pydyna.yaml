@@ -1,0 +1,20 @@
+# Empty paths use knowledge/pydyna under the project root.
+# Set knowledge_root to relocate all four collections together.
+# Legacy path keys may stay only when they match that layout.
+pydyna:
+  knowledge_root: ''
+  database_path: ''
+  keyword_reference_path: ''
+  dpf_core_database_path: ''
+  # T1.4a: run_dpf_script starts this DPF server once per chat and reads its ip and port
+  dpf_server_command: ''        # e.g. /.../aisol/bin/linx64/Ans.Dpf.Grpc.sh
+  dpf_server_env: []            # server only, NAME=value, e.g. ['ANSYS_DPF_ACCEPT_LA=Y']
+  dpf_grpc_mode: mtls           # insecure for a server without certificates (DPF_DEFAULT_GRPC_MODE)
+  dpf_python: ''                # empty: the Python running Champion
+  dpf_start_timeout_seconds: 600
+  dpf_run_timeout_seconds: 600
+  dpf_max_memory_bytes: 0       # 0: execution.max_memory_bytes
+  dpf_server_idle_minutes: 120  # the server stays after /exit; stopped after this idle time (0: at exit)
+  dpf_server_state_dir: ''      # server.json and server.log; empty: ~/.champion/dpf_server
+  dpf_run_env: [LD_LIBRARY_PATH]  # copied from Champion's environment into the run
+  dpf_server_adopt: true        # use your own running server of the same install (never stopped by Champion)

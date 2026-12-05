@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import time
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -67,21 +68,118 @@ ACTIONS = ("created", "modified", "moved", "renamed", "copied", "permissions", "
            "extracted", "undone")
 
 
+BUSY_WARNING = "audit database busy (another Champion session?); change count not shown"
+START_WARNING = ("audit database busy at start (another Champion session?); Champion goes on, and each tool "
+                 "call first waits for it")
+START_WAIT = 1.0  # CR-18.1: seconds the start waits before going on without the tables
+
+
+class AuditBusy(RuntimeError):
+    """CR-18: the audit database stayed locked (another Champion session on the same file)."""
+
+
+def _locked(exc: BaseException) -> bool:
+    text = str(exc).lower()
+    return isinstance(exc, sqlite3.OperationalError) and ("locked" in text or "busy" in text)
+
+
 class AuditLog:
-    def __init__(self, path: str | Path = ":memory:") -> None:
+    """CR-18 (Linux 2 Dec 2026: chat and TUI crashed with "database is locked" on the shared NFS database):
+    lock wait ``lock_timeout`` s (``storage.lock_timeout_seconds``, default 30; WAL stays off: not safe on
+    NFS); writes retry ``retries`` times, then raise AuditBusy; ``writable()`` checks before an action;
+    display reads never raise for a lock: last known value and ``warning`` (``take_warning()``)."""
+
+    def __init__(self, path: str | Path = ":memory:", lock_timeout: float = 30.0, retries: int = 3,
+                 pause: float = 0.5) -> None:
         self.path = str(path)
         if self.path != ":memory:":
             file = Path(self.path)
             file.parent.mkdir(parents=True, exist_ok=True)
             if not file.exists():
                 os.close(os.open(file, os.O_CREAT | os.O_WRONLY, 0o600))
-        self._db = sqlite3.connect(self.path, check_same_thread=False)
+        self.lock_timeout, self.retries, self.pause = float(lock_timeout), max(int(retries), 1), float(pause)
+        self._db = sqlite3.connect(self.path, check_same_thread=False, timeout=self.lock_timeout)
         self._lock = threading.Lock()
         self.session_id = uuid.uuid4().hex
-        with self._lock:
+        self.warning = ""
+        self._last_changes: list[dict] = []
+        self._last_count = 0
+        self._ready = False  # CR-18.1 (Linux 5 Dec 2026: champion chat crashed at start while the file was locked)
+        if not self._try_ready(START_WAIT):
+            self.warning = START_WARNING
+
+    def _create(self) -> None:
+        """The tables (caller holds ``_lock``); later writes do it when the start could not."""
+        if not self._ready:
             self._db.execute(SCHEMA)
             self._db.execute(CHANGES_SCHEMA)
             self._db.commit()
+            self._ready = True
+
+    def _try_ready(self, wait: float | None = None) -> bool:
+        """CR-18.1: create the tables once (``wait`` s, default the lock wait); False if locked, never raises
+        for a lock."""
+        if self._ready:
+            return True
+        with self._lock:
+            try:
+                if wait is not None:
+                    self._db.execute(f"PRAGMA busy_timeout = {int(wait * 1000)}")
+                self._create()
+            except sqlite3.OperationalError as exc:
+                try:
+                    self._db.rollback()
+                except sqlite3.Error:
+                    pass
+                if not _locked(exc):
+                    raise
+            finally:
+                if wait is not None:
+                    self._db.execute(f"PRAGMA busy_timeout = {int(self.lock_timeout * 1000)}")
+        return self._ready
+
+    def _read(self, query: str, params: tuple, wait: float | None):
+        """CR-18.2: one read; ``wait`` (s) instead of the lock wait for display reads that must not block."""
+        with self._lock:
+            if wait is not None:
+                self._db.execute(f"PRAGMA busy_timeout = {int(wait * 1000)}")
+            try:
+                return self._db.execute(query, params).fetchall()
+            finally:
+                if wait is not None:
+                    self._db.execute(f"PRAGMA busy_timeout = {int(self.lock_timeout * 1000)}")
+
+    def _write(self, work):
+        """Run ``work`` under the lock; a lock error is retried, then AuditBusy (fail closed)."""
+        for attempt in range(self.retries):
+            try:
+                with self._lock:
+                    self._create()
+                    return work()
+            except sqlite3.OperationalError as exc:
+                with self._lock:
+                    try:
+                        self._db.rollback()
+                    except sqlite3.Error:
+                        pass
+                if not _locked(exc):
+                    raise
+                if attempt + 1 == self.retries:
+                    raise AuditBusy(f"audit database {self.path} is locked (another Champion session?); "
+                                    f"tried {self.retries} times with a {self.lock_timeout:g} s wait") from exc
+                time.sleep(self.pause)
+
+    def writable(self) -> None:
+        """CR-18: before an action - raises AuditBusy if no audit row could be written now."""
+        def check() -> None:
+            self._db.execute("BEGIN IMMEDIATE")
+            self._db.rollback()
+        self._write(check)
+
+    def take_warning(self) -> str:
+        """The display warning of the last reads (once), or ""."""
+        warning, self.warning = self.warning, ""
+        return warning
 
     def record(self, *, tool: str, arguments: dict, access_level: str, decision: str,
                reason: str = "", result_chars: int = 0, seconds: float = 0.0, agent: str = "") -> int | None:
@@ -89,11 +187,12 @@ class AuditLog:
         args = json.dumps(arguments, default=str, ensure_ascii=False)[:MAX_ARGUMENT_CHARS]
         row = (self.session_id, datetime.now(timezone.utc).isoformat(timespec="milliseconds"), agent, tool,
                args, access_level, decision, reason[:MAX_ARGUMENT_CHARS], result_chars, round(seconds, 4))
-        with self._lock:
+        def insert() -> int | None:
             cursor = self._db.execute(
                 f"INSERT INTO tool_events ({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))})", row)
             self._db.commit()
             return cursor.lastrowid
+        return self._write(insert)
 
     def recent(self, limit: int = 20, *, this_session: bool = True) -> list[dict]:
         query = f"SELECT {', '.join(COLUMNS)} FROM tool_events"
@@ -102,6 +201,8 @@ class AuditLog:
             query += " WHERE session_id = ?"
             params = (self.session_id,)
         query += " ORDER BY id DESC LIMIT ?"
+        if not self._try_ready():
+            return []
         with self._lock:
             rows = self._db.execute(query, params + (limit,)).fetchall()
         return [dict(zip(COLUMNS, row)) for row in reversed(rows)]
@@ -117,39 +218,65 @@ class AuditLog:
         row = (self.session_id, datetime.now(timezone.utc).isoformat(timespec="milliseconds"), agent, tool,
                action, str(path), None if new_path is None else str(new_path), size_before, size_after,
                detail[:MAX_ARGUMENT_CHARS], None if undo is None else json.dumps(undo), group_id)
-        with self._lock:
+        def insert() -> int:
             self._db.execute("INSERT INTO changes (session_id, ts, agent, tool, action, path, new_path, "
                              "size_before, size_after, detail, undo, group_id) VALUES "
                              "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", row)
             self._db.commit()
             (count,) = self._db.execute("SELECT COUNT(*) FROM changes WHERE session_id = ?",
                                         (self.session_id,)).fetchone()
-        return count
+            return count
+        return self._write(insert)
 
-    def session_changes(self) -> list[dict]:
-        """This session's changes, oldest first, each with its ``number`` and decoded ``undo``."""
-        with self._lock:
-            rows = self._db.execute(f"SELECT {', '.join(CHANGE_COLUMNS)} FROM changes WHERE session_id = ? "
-                                    "ORDER BY id", (self.session_id,)).fetchall()
+    def session_changes(self, strict: bool = False, wait: float | None = None) -> list[dict]:
+        """This session's changes, oldest first, each with its ``number`` and decoded ``undo``. CR-18: a lock
+        returns the last known list and sets ``warning`` (display); ``strict`` (/undo) raises AuditBusy. ``wait``: seconds
+        to wait for a lock (default the lock wait; the TUI refresh uses a short one, CR-18.2)."""
+        if not self._try_ready(wait):
+            if strict:
+                raise AuditBusy(f"audit database {self.path} is locked (another Champion session?)")
+            self.warning = BUSY_WARNING
+            return [dict(c) for c in self._last_changes]
+        try:
+            rows = self._read(f"SELECT {', '.join(CHANGE_COLUMNS)} FROM changes WHERE session_id = ? ORDER BY id",
+                              (self.session_id,), wait)
+        except sqlite3.OperationalError as exc:
+            if not _locked(exc):
+                raise
+            if strict:
+                raise AuditBusy(f"audit database {self.path} is locked (another Champion session?)") from exc
+            self.warning = BUSY_WARNING
+            return [dict(c) for c in self._last_changes]
         result = []
         for number, row in enumerate(rows, start=1):
             item = dict(zip(CHANGE_COLUMNS, row))
             item["number"] = number
             item["undo"] = json.loads(item["undo"]) if item["undo"] else None
             result.append(item)
+        self._last_changes, self._last_count = result, len(result)
         return result
 
-    def change_count(self) -> int:
-        with self._lock:
-            (count,) = self._db.execute("SELECT COUNT(*) FROM changes WHERE session_id = ?",
-                                        (self.session_id,)).fetchone()
+    def change_count(self, wait: float | None = None) -> int:
+        """CR-18: for display; a lock gives the last known count and sets ``warning``."""
+        if not self._try_ready(wait):
+            self.warning = BUSY_WARNING
+            return self._last_count
+        try:
+            ((count,),) = self._read("SELECT COUNT(*) FROM changes WHERE session_id = ?", (self.session_id,), wait)
+        except sqlite3.OperationalError as exc:
+            if not _locked(exc):
+                raise
+            self.warning = BUSY_WARNING
+            return self._last_count
+        self._last_count = count
         return count
 
     def mark_undone(self, change_id: int, by_number: int) -> None:
-        with self._lock:
+        def update() -> None:
             self._db.execute("UPDATE changes SET undone_by = ? WHERE id = ? AND session_id = ?",
                              (by_number, change_id, self.session_id))
             self._db.commit()
+        self._write(update)
 
     def close(self) -> None:
         with self._lock:

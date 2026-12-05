@@ -49,12 +49,12 @@ def test_model_class_follows_the_provider(tmp_path):
 
     openai_config = make_config(tmp_path)
     client = build_client(openai_config, env={"OPENAI_API_KEY": SECRET})
-    assert isinstance(build_model(openai_config, client), OpenAIResponsesModel)
+    assert isinstance(build_model(openai_config, client).inner, OpenAIResponsesModel)  # CR-20 wrapper
     gateway = make_config(tmp_path, "  provider: DATABRICKS\n  api_key_env: DATABRICKS_TOKEN\n"
                                     "  base_url: https://adb-1.azuredatabricks.net/ai-gateway/mlflow/v1\n")
     client = build_client(gateway, env={"DATABRICKS_TOKEN": SECRET})
     assert str(client.base_url).startswith("https://adb-1.azuredatabricks.net/ai-gateway/mlflow/v1")
-    assert isinstance(build_model(gateway, client), OpenAIChatCompletionsModel)
+    assert isinstance(build_model(gateway, client).inner, OpenAIChatCompletionsModel)
 
 
 def test_tracing_off_by_default(tmp_path):

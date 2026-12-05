@@ -32,6 +32,8 @@ from typing import Any, Iterable
 
 import yaml
 
+from champion.core import yaml_unique  # CR-19
+
 from champion.policy.sensitive import sensitive_reason
 
 RIGHTS = ("none", "read", "edit")
@@ -277,7 +279,10 @@ def load_saved(path: Path | None) -> dict | None:
         raise AccessError(f"{path} is a symbolic link; not used")
     if os.stat(path).st_mode & 0o022:
         raise AccessError(f"{path} can be changed by other users (chmod 600 it); not used")
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    try:
+        data = yaml_unique.load(Path(path).read_text(encoding="utf-8")) or {}
+    except yaml_unique.DuplicateKeyError as exc:  # CR-19
+        raise AccessError(f"{path}: {exc.short()}") from None
     if not isinstance(data, dict):
         raise AccessError(f"{path} must contain a mapping")
     return data

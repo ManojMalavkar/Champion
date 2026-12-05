@@ -29,7 +29,10 @@ def make_config(tmp_path, llm):
 
 
 def model_class(config):
-    return type(build_model(config, build_client(config, env=ENV)))
+    model = build_model(config, build_client(config, env=ENV))
+    from champion.core.tool_names import ToolNameRepair
+    assert isinstance(model, ToolNameRepair)  # CR-20: every built model repairs tool names
+    return type(model.inner)
 
 
 def test_default_auto_keeps_each_providers_api(tmp_path):
