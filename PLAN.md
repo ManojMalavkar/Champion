@@ -2195,6 +2195,23 @@ duplicate-key check, as it should be); kb status all OK; "Explain *MAT_024." fro
 lookup_keyword, sources, units only from the record, verbatim. Main's pydyna section lacks the DPF server keys
 (dpf_server_command, dpf_server_env, dpf_grpc_mode, dpf_server_idle_minutes): add them for DPF runs from main.
 
+Linux 7 Dec 2026 (b01ea8c; main == track/pydyna): both checkouts 1093 passed. Main config: the four DPF server keys
+copied from the pydyna checkout (one pydyna section; both pydyna sections identical, checked with diff); the
+legacy keys cleaned (large_file_bytes, max_model_bytes, model_timeout_seconds moved to a top-level files: section;
+python_path, max_include_files, max_include_depth, max_memory_bytes removed from pydyna); `champ main doctor`:
+Config file OK, no WARN (the pydyna checkout's config still has the legacy keys). DPF run FROM MAIN PASSED:
+"Run energies.py" (energies.py copied into the main checkout) -> Champion started the DPF server
+(10.106.20.128:44203) with main's config, reviewer allow, bwrap; 468 s with the server start, script 4.1 s, exit 0,
+energies.csv 1002 lines, row 2 time 0.09971999377012253. (The message carried a pasted "rm ..." line, so it went
+the model route; the model ran only the script and refused the rm.) T1.3.4a PASSED in part: the chunk title is gone,
+but the first text line is often a fragment from the chunk split ("+00", "######", "number") -> T1.3.4b proposed:
+show the first line with real words. DPF-Post scores about 0.24 for "section force from binout" (no such content;
+data limit). TUI from main's config starts with `cd $MAIN && PYTHONPATH=$TUI python -P -m champion.tui` (without -P
+the cwd's champion package, without tui, is found first). Not done: CR-18.2 and CR-18 TUI lock test (the lock
+command ran without the venv: no sqlite3). Found: champion_runs/ is not in .gitignore (untracked in the checkout).
+Still open: lock test (chat + TUI); T1.3.4b; CR-20 seen only if gpt-oss sends a junk tool name; .gitignore
+champion_runs/; legacy keys in the pydyna checkout's config; DPF-Post run (optional); then merge track/tui to main.
+
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).
 2. "Show the fields of *MAT_024 with their units and source." -> as on 29 Nov (CR-15, 0 model calls).
