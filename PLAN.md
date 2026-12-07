@@ -2212,6 +2212,22 @@ command ran without the venv: no sqlite3). Found: champion_runs/ is not in .giti
 Still open: lock test (chat + TUI); T1.3.4b; CR-20 seen only if gpt-oss sends a junk tool name; .gitignore
 champion_runs/; legacy keys in the pydyna checkout's config; DPF-Post run (optional); then merge track/tui to main.
 
+Built 7 Dec 2026 (user: "whatever pending ... complete today"): T1.3.4b docs hit line = first line with at least two
+words of 3+ letters, else the first line as before (main 7da6dae, 7 cases; serverless 1093 passed, 7 skipped);
+.gitignore champion_runs/ (7da6dae). track/tui merged: main merged into track/tui without conflicts (64ab5cc, only
+champion/tui, tests/tui, docs/steps/t9-*, docs/tracks/tui.md, the T9 line of PLAN.md), serverless 1138 passed,
+7 skipped; main fast-forwarded to it, so main now has the TUI (`python -m champion.tui` from the main checkout,
+no PYTHONPATH). track/pydyna and track/tui set to main. Linux check on main (Linux pending):
+1. `cd $MAIN && git pull --ff-only` -> this commit; `python -m pytest -q` -> about 1145 passed, 0 failed
+   (the pydyna checkout: the same after its pull). `git status --short` -> no champion_runs/.
+2. `champ main chat`: "Search the PyDPF-Post docs for section force from binout." -> 0 model calls; no hit line is
+   only "+00", "######" or "number".
+3. Lock (CR-18.2 + CR-18 TUI part): terminal B with the venv on holds BEGIN EXCLUSIVE on $MAIN/champion.db for
+   120 s; chat "Say hello." -> answer + "Note: audit database busy ..."; TUI (`cd $MAIN && python -m champion.tui`)
+   "Say hello." -> footer "Audit DB busy (another Champion session?)", no crash; after the lock the footer clears.
+4. "Run energies.py" (plain words only) -> direct run, 0 model calls, energies.csv 1002 lines.
+5. Pydyna checkout config: same legacy-key cleanup as main (doctor without WARN).
+
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).
 2. "Show the fields of *MAT_024 with their units and source." -> as on 29 Nov (CR-15, 0 model calls).
