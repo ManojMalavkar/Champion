@@ -69,7 +69,7 @@ def call(tmp_path, name):
 
 def test_the_tool_gives_the_list_with_what_is_not_available_and_one_template(tmp_path):
     listing = json.loads(call(tmp_path, ""))
-    assert [t["name"] for t in listing["templates"]] == ["binout_global_energies"]
+    assert [t["name"] for t in listing["templates"]] == ["binout_global_energies", "d3plot_max_displacement"]  # T1.4k
     assert "section force" in listing["not_available"]
     one = json.loads(call(tmp_path, "binout_global_energies"))
     assert one["code"] == ENERGIES.code and one["sha256"] == ENERGIES.sha256

@@ -88,7 +88,60 @@ print(f"wrote {OUTPUT}")
                "ops.result.global_total_energy"),
 )
 
-TEMPLATES = MappingProxyType({t.name: t for t in (BINOUT_GLOBAL_ENERGIES,)})
+D3PLOT_MAX_DISPLACEMENT = DpfTemplate(
+    name="d3plot_max_displacement",
+    title="Largest nodal displacement per output set of a d3plot",
+    description=("Max nodal displacement and its node for every output set of a d3plot, read with the DPF-Core "
+                 "result reader and computed with numpy (no licensed operator); writes one CSV next to the script."),
+    code='''"""PyDPF template: largest nodal displacement per output set of an LS-DYNA d3plot (ansys-dpf-core readers).
+
+Reads the nodal displacement of every output set with the DPF-Core result reader (Model.results.displacement)
+and writes one CSV next to this script: set, time, max_displacement, node_id. The norm is computed with
+numpy on a copy of the field data: no PyDPF-Post result call and no DPF math operator, so no DPF licence is
+needed. Change D3PLOT before use. Champion runs it with run_dpf_script (the user approves; Champion connects
+to its DPF server); run by hand it needs a DPF server.
+"""
+import csv
+from pathlib import Path
+
+import numpy as np
+from ansys.dpf import core as dpf
+
+D3PLOT = Path("d3plot")  # the d3plot file of the run
+OUTPUT = Path(__file__).with_suffix(".csv")
+
+data_sources = dpf.DataSources()
+data_sources.set_result_file_path(str(D3PLOT), "d3plot")
+model = dpf.Model(data_sources)
+support = model.metadata.time_freq_support
+times = support.time_frequencies.data
+
+with OUTPUT.open("w", newline="", encoding="utf-8") as handle:
+    writer = csv.writer(handle)
+    writer.writerow(["set", "time", "max_displacement", "node_id"])
+    for set_id in range(1, support.n_sets + 1):
+        fields = model.results.displacement(time_scoping=[set_id]).eval()
+        best, node = 0.0, None
+        for k in range(len(fields)):
+            field = fields[k]
+            # Copy at once (Linux 7 Dec 2026: numpy on a view of the DPF data crashed, segmentation fault).
+            data = np.array(field.data, dtype=float, copy=True).reshape(-1, 3)
+            if data.size == 0:
+                continue
+            norms = np.sqrt((data * data).sum(axis=1))
+            i = int(np.argmax(norms))
+            if norms[i] >= best:
+                best, node = float(norms[i]), int(field.scoping.ids[i])
+        writer.writerow([set_id, float(times[set_id - 1]), best, node])
+print(f"wrote {OUTPUT}")
+''',
+    sha256="f1dabf896d6450af8c9c8b015054dffb9e4e64a5f186aafb2e2df534fa323916",  # T1.4k, 7 Dec 2026
+    operators=("ops.result.displacement",),
+    provenance=("Written for Champion T1.4k (7 Dec 2026) from d3plot_disp.py, run on Linux 7 Dec 2026 on a real "
+                "d3plot (201110 nodes, 10 sets): Run PASSED with DPF Server 2026 R1 without a DPF licence."),
+)
+
+TEMPLATES = MappingProxyType({t.name: t for t in (BINOUT_GLOBAL_ENERGIES, D3PLOT_MAX_DISPLACEMENT)})
 NOT_AVAILABLE = {"section force": "ansys-dpf-core 0.16.3 has no LS-DYNA reader for section forces (SECFORC)"}
 
 

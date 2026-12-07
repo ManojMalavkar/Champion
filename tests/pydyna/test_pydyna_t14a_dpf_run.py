@@ -168,7 +168,7 @@ def test_the_script_runs_on_the_server_champion_started_with_ip_and_port_from_it
     args = json.loads(row["arguments"]) if isinstance(row["arguments"], str) else row["arguments"]
     assert args["server"] == address and len(args["sha256"]) == 64 and args["exit_code"] == 0
     assert args["env"] == ["CHAMPION_DPF_IP", "CHAMPION_DPF_PORT", "DPF_DEFAULT_GRPC_MODE", "LD_LIBRARY_PATH",
-                           "TMPDIR"]  # names only, never values (not LD_PRELOAD)
+                           "PYTHONUNBUFFERED", "TMPDIR"]  # names only, never values (not LD_PRELOAD)
 
 
 def test_the_server_outlives_the_chat_and_the_next_chat_reuses_it(setup):

@@ -354,6 +354,7 @@ class ChampionRuntime:
         self.context.user_request = text  # CR-12: specialists get it word for word (without notes)
         self.context.relay = {}
         self.context.turn_results = []  # CR-13
+        self.context.specialist_failures = []  # CR-22
         changes_before = self.audit.change_count() if self.audit is not None else 0
         text = self.pending_notes() + text
         recorder = ToolEventRecorder(on_tool_event)

@@ -277,6 +277,15 @@ DPF_POST = SpecialistSpec(
   change only what the request asks, check it with check_dpf_script (code=...), give it with its sources.
 - Section forces (SECFORC): the installed DPF has no reader (dpf_template "" lists what is not
   available); say so and do not invent an operator.
+- dpf_template d3plot_max_displacement for nodal displacement of a d3plot (largest value and node per
+  output set): change only what the request asks, check it with check_dpf_script (code=...) (T1.4k).
+- Field data: copy it at once, np.array(field.data, dtype=float, copy=True), and do the maths in numpy on
+  the copy; never np.asarray(field.data) or a kept view (T1.4k, Linux 7 Dec 2026: segmentation fault).
+- Licence (Linux 7 Dec 2026): Champion's DPF server refused licensed operators ("License check failed"):
+  PyDPF-Post result calls (displacement, stress ... build norm_fc / sweeping_phase_fc) and DPF math
+  operators (norm, min_max ...). Use DPF-Core result readers (Model.results.<name>, dpf.operators.result)
+  and numpy; PyDPF-Post may load a d3plot but its results need a DPF licence. If a run fails with
+  "License check failed", say a DPF licence is needed; do not try other licensed operators (T1.4k).
 - check_dpf_script (code=...) on every script before you give it; fix every error and check again.
   To review a user's script, check_dpf_script (path=...) and report the issues with their lines.
 - If no operator or method exists for a result (for example a binout file the installed DPF cannot
@@ -338,6 +347,15 @@ DPF_CORE = SpecialistSpec(
   change only what the request asks, check it with check_dpf_script (code=...), give it with its sources.
 - Section forces (SECFORC): the installed DPF has no reader (dpf_template "" lists what is not
   available); say so and do not invent an operator.
+- dpf_template d3plot_max_displacement for nodal displacement of a d3plot (largest value and node per
+  output set): change only what the request asks, check it with check_dpf_script (code=...) (T1.4k).
+- Field data: copy it at once, np.array(field.data, dtype=float, copy=True), and do the maths in numpy on
+  the copy; never np.asarray(field.data) or a kept view (T1.4k, Linux 7 Dec 2026: segmentation fault).
+- Licence (Linux 7 Dec 2026): Champion's DPF server refused licensed operators ("License check failed"):
+  PyDPF-Post result calls (displacement, stress ... build norm_fc / sweeping_phase_fc) and DPF math
+  operators (norm, min_max ...). Use DPF-Core result readers (Model.results.<name>, dpf.operators.result)
+  and numpy; PyDPF-Post may load a d3plot but its results need a DPF licence. If a run fails with
+  "License check failed", say a DPF licence is needed; do not try other licensed operators (T1.4k).
 - check_dpf_script (code=...) on every script before you give it; fix every error and check again.
   To review a user's script, check_dpf_script (path=...) and report the issues with their lines.
 - If no operator exists for a result (or the installed DPF cannot read the file type), say so;

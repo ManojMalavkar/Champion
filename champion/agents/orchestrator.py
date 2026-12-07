@@ -258,12 +258,31 @@ DECLINED_ANSWER = ("Not done: you answered no at the approval prompt, so nothing
                    "Champion stopped this request here. Ask again if you want it; the prompt will appear again.")
 
 
+SPECIALIST_FAILURE_LIMIT = 2
+FAILURES_ANSWER = ("Not done: specialists failed {count} times in this request, so Champion stopped here instead "
+                   "of answering without them (no own analysis, no more model calls):\n{lines}\n"
+                   "Try again later; if it keeps failing, check the model service (for example "
+                   "`champion doctor --online`).")
+
+
+def failures_answer(failures: list[str]) -> str:
+    """CR-22: the fixed answer after SPECIALIST_FAILURE_LIMIT specialist failures in one turn."""
+    lines = "\n".join(f"- {line.split(' Do not retry')[0][len('ERROR: '):]}" for line in failures)
+    return FAILURES_ANSWER.format(count=len(failures), lines=lines)
+
+
 def stop_after_decline(ctx: RunContextWrapper[ChampionContext], results: list) -> ToolsToFinalOutputResult:
     """A "no" at the approval prompt ends the turn with a fixed answer; the model is not called again.
     Local 4d check: after a no the model asked the specialist again, then claimed the prompt "did not
-    come through" and asked the user to confirm. Rules in the prompt did not stop that."""
+    come through" and asked the user to confirm. Rules in the prompt did not stop that.
+    CR-22 (Linux 7 Dec 2026: PyDyna/DPF-Core failed twice with InternalServerError, then the orchestrator went
+    on with its own analysis: 27 model calls, 648865 tokens, a wrong cause): after
+    SPECIALIST_FAILURE_LIMIT specialist failures in one turn the turn ends with a fixed answer as well."""
     if getattr(ctx.context, "declined", None):
         return ToolsToFinalOutputResult(is_final_output=True, final_output=DECLINED_ANSWER)
+    failures = getattr(ctx.context, "specialist_failures", None) or []
+    if len(failures) >= SPECIALIST_FAILURE_LIMIT:
+        return ToolsToFinalOutputResult(is_final_output=True, final_output=failures_answer(failures))
     return ToolsToFinalOutputResult(is_final_output=False)
 
 
@@ -561,6 +580,9 @@ def build_specialist_tool(spec: SpecialistSpec, model: Model, config: Config | N
             result = routed if routed is not None else await invoke_specialist(ctx, sent)
             if isinstance(result, str) and result.startswith(FAILED_PREFIX):  # CR-11
                 result += changes_note(context, count_before)
+                failures = getattr(context, "specialist_failures", None)
+                if failures is not None:
+                    failures.append(result)  # CR-22
             verbatim = None
             if spec.members:
                 result, verbatim = single_answer(spec, relay.pop(spec.tool_name, None), result)

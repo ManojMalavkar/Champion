@@ -206,6 +206,22 @@ runpy.run_path(script, run_name="__main__")
 
 # ------------------------------------------------------------------ run
 
+# CR-21 (Linux 7 Dec 2026: a PyDPF run ended with "exit code 139" and no word of a crash): a program killed
+# by a signal ends with -N (no sandbox) or 128+N (bwrap reports its child's signal so).
+SIGNAL_NAMES = {4: "illegal instruction", 6: "aborted", 7: "bus error", 8: "floating point exception",
+                9: "killed (for example out of memory)", 11: "segmentation fault", 15: "terminated"}
+
+
+def crash_note(exit_code: int | None) -> str:
+    """`` (crashed: segmentation fault, signal 11)`` for an exit code that means a signal, else ``""``."""
+    if exit_code is None:
+        return ""
+    number = -exit_code if exit_code < 0 else exit_code - 128 if exit_code > 128 else 0
+    if number not in SIGNAL_NAMES:
+        return ""
+    return f" (crashed: {SIGNAL_NAMES[number]}, signal {number})"
+
+
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -309,6 +325,7 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
         number += 1
     env = {n: os.environ[n] for n in backend.env_names if n in os.environ}
     env["TMPDIR"] = str(run / "tmp")
+    env["PYTHONUNBUFFERED"] = "1"  # CR-21: output printed before a crash is kept (Linux 7 Dec 2026: lost)
     box = None
     if context.config.get("execution.scripts.sandbox") == "bwrap":  # M3e: fail closed before any model or prompt
         from champion.execution import sandbox
@@ -381,6 +398,7 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
     passed = result.exit_code == 0 and not result.timed_out
     record = {"tool": spec.tool, "script": str(file), "sha256": digest, "backend": backend.name,
               "interpreter": backend.interpreter, "run_folder": str(run), "exit_code": result.exit_code,
+              "crash": crash_note(result.exit_code).strip(" ()") or None,  # CR-21
               "timed_out": result.timed_out, "seconds": round(result.seconds, 2), "started": started,
               "passed": passed, "findings": [str(f) for f in findings],
               "review": review.as_dict() if review is not None else None,
@@ -390,7 +408,7 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
     number = _record_change(context, spec.tool, run, result.exit_code, len(written))  # M3c
     audit.update({"exit_code": result.exit_code, "timed_out": result.timed_out, "files": record["files"][:20]})
     lines = [f"Ran {file.name} (SHA-256 {digest[:16]}...) with {backend.describe()} in {run}",
-             *prepared.lines, f"exit code {result.exit_code}, {result.seconds:.1f} s"]
+             *prepared.lines, f"exit code {result.exit_code}{crash_note(result.exit_code)}, {result.seconds:.1f} s"]
     if result.stdout:
         lines.append(result.stdout.rstrip("\n"))
     if result.stderr:

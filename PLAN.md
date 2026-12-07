@@ -2264,7 +2264,7 @@ server started by Champion (10.106.20.128:40605), exit 0, 9.7 s; d3plot_displace
 nodes moved at t 0 by initial penetration removal), set 10 (t 0.080001) 1125.77 at node 166413 (units not given by
 the file). Champion's 27-call answer on the crash: cause 1 (DPF memory) plausible; cause 2 wrong (numpy runs in
 the client, not on the server, and norm with axis uses no BLAS); field.max() would need a licensed operator.
-Proposed (not built):
+Proposed then (all three BUILT 7 Dec 2026, see "Built 7 Dec 2026 (CR-21, CR-22, T1.4k)"):
 * CR-21 script runs: report exit code 139 / signal 11 as "crashed (segmentation fault)"; run scripts unbuffered
   (python -u / PYTHONUNBUFFERED=1) so output before a crash is kept.
 * CR-22 orchestrator: stop after a specialist fails twice (InternalServerError) instead of going on with own
@@ -2272,6 +2272,14 @@ Proposed (not built):
 * T1.4k DPF-Core rule + template: copy field data at once (np.array(field.data, copy=True)) and do maths in numpy;
   no PyDPF-Post result calls or DPF math operators unless a DPF licence is available (licensed operators refused
   here); a d3plot max-displacement template from d3plot_disp.py.
+Built 7 Dec 2026 (CR-21, CR-22, T1.4k; user: "Build CR-21, CR-22 and T1.4k"; Linux pending): CR-21 crash_note
+(exit -N / 128+N named, run.json "crash") + PYTHONUNBUFFERED=1 for every script run (docs/steps/cr-21-crash-report.md);
+CR-22 specialist_failures per turn, the turn ends with a fixed answer after 2 (docs/steps/cr-22-failure-stop.md);
+T1.4k template d3plot_max_displacement + DPF-Core/DPF-Post rules for copying field data and licensed operators
+(docs/steps/pydyna-18-d3plot.md). Serverless: 1156 passed, 7 skipped (1138 + 18 new). Linux check: (1) pytest about
+1163 passed; (2) a crash run shows "(crashed: segmentation fault, signal 11)" and the lines printed before it;
+(3) "Show the DPF template d3plot_max_displacement" -> the template; (4) a run of it on the Crash d3plot (D3PLOT
+changed) -> PASSED, same numbers as d3plot_disp.py.
 
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).

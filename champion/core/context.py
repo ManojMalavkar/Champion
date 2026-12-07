@@ -61,6 +61,8 @@ class ChampionContext:
     relay: dict[str, Any] = field(default_factory=dict)  # CR-12: group tool -> {"task", "answers"} of its run
     # CR-13: one entry per top-level specialist call of the turn: tool, agent, response_mode, content
     turn_results: list[dict[str, Any]] = field(default_factory=list)
+    # CR-22: the "ERROR: specialist ..." results of this turn; at SPECIALIST_FAILURE_LIMIT the turn stops
+    specialist_failures: list[str] = field(default_factory=list)
 
     @property
     def access_level(self) -> str:
