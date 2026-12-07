@@ -2238,6 +2238,18 @@ CR-18.2 chat ACCEPTED: while another process held BEGIN EXCLUSIVE, "Say hello" -
 answers, no crash; footer showed "Audit DB busy (another Champion session?)" (user) -> CR-18 TUI part ACCEPTED.
 CR-18 is complete (core, CR-18.1, CR-18.2, TUI) on main.
 
+Linux 7 Dec 2026, DPF-Post run (item 6) on main: "Run pydpf-post script post_check.py" -> PyDyna/DPF-Post direct
+run_dpf_script, 0 model calls, static check clean, reviewer allow, server reused (10.106.20.128:45151), bwrap.
+ansys-dpf-post 0.12.0 TransientMechanicalSimulation(DataSources d3plot) LOADS the LS-DYNA d3plot
+(results/training_material/Crash/d3plot: 201110 nodes, 193546 elements, solid/shell/beam, 10 sets 0.0-0.080001,
+results incl. displacement, stress, plastic_strain_eqv, beam forces, shell resultants). Champion part ACCEPTED.
+displacement() FAILED in the DPF server: "License check failed" when PyDPF-Post creates its workflow operators
+(norm_fc with norm=True; sweeping_phase_fc without). The binout energies runs use no such operator, so this is the
+first licensed operator used. Champion passes pydyna.dpf_server_env into the server start ({**os.environ, **env}).
+Open: check the server process environment (/proc/<pid>/environ) and the licence (licence increments for DPF;
+ANSYSLMD_LICENSE_FILE is comma-separated in the config); if no licence: PyDPF-Post results need one, DPF-Core
+reader operators (no workflow helpers) are the licence-free path.
+
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).
 2. "Show the fields of *MAT_024 with their units and source." -> as on 29 Nov (CR-15, 0 model calls).
