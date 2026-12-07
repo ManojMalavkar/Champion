@@ -711,6 +711,19 @@ register(ToolRule("docs_hits", "none", "Search hits of one PyDyna knowledge coll
                                        "only Champion's knowledge root"))
 
 
+WORD = re.compile(r"[A-Za-z]{3,}")
+
+
+def _first_text_line(document: str) -> str:
+    """The line shown under a hit. T1.3.4a (Linux 5 Dec 2026): skip the record title
+    "<label> source.<path>#chunk-<n>" and the "Source: " line. T1.3.4b (Linux 7 Dec 2026: hits showed "+00",
+    "######", "number" - the rest of a line cut by the chunk split): the first line with at least two words of
+    three letters or more; if no line has that, the first non-empty line as before."""
+    lines = [line.strip() for line in document.splitlines()
+             if line.strip() and not CHUNK_TITLE.search(line) and not line.strip().startswith("Source: ")]
+    return next((line for line in lines if len(WORD.findall(line)) >= 2), lines[0] if lines else "")
+
+
 def docs_hits_text(config: Config, docs: str, query: str, n_results: int = 8) -> str:
     """T1.3.4 (Linux 4 Dec 2026: DPF-Post searched, then listed no hit and called Champion's template list
     "the PyDPF-Post documentation"): the hits of one search, best first, as Champion found them."""
@@ -729,10 +742,7 @@ def docs_hits_text(config: Config, docs: str, query: str, n_results: int = 8) ->
     lines = [f'{label} docs search for "{query.strip()}" (collection {collection}): {len(hits)} hit(s), best '
              "first. Champion ran the search on your words; no model chose, dropped or summarised the hits."]
     for number, hit in enumerate(hits, 1):
-        # T1.3.4a (Linux 5 Dec 2026: every hit showed only its title "PyDPF-Post source.<path>#chunk-13")
-        first = next((line.strip() for line in hit.document.splitlines()
-                      if line.strip() and not CHUNK_TITLE.search(line)
-                      and not line.strip().startswith("Source: ")), "")
+        first = _first_text_line(hit.document)
         if len(first) > DOCS_HIT_LINE:
             first = first[:DOCS_HIT_LINE] + "..."
         where = (hit.source or hit.id) + (f" chunk {hit.chunk}" if hit.chunk else "")
