@@ -2228,6 +2228,15 @@ no PYTHONPATH). track/pydyna and track/tui set to main. Linux check on main (Lin
 4. "Run energies.py" (plain words only) -> direct run, 0 model calls, energies.csv 1002 lines.
 5. Pydyna checkout config: same legacy-key cleanup as main (doctor without WARN).
 
+Linux 7 Dec 2026 on main 153971a: 1145 passed, 0 failed (as expected); git status shows no champion_runs/.
+T1.3.4b ACCEPTED: every hit line readable ("# Extract the displacement field ...", "# Perform required imports",
+"# or the project homepage."); 0 model calls. Direct DPF run from main ACCEPTED: "Run energies.py" -> 0 model calls,
+reviewer reused (earlier review of this code), DPF server started by Champion (10.106.20.128:45151; the 09:02 server
+had stopped after 120 min idle), exit 0, 3.3 s, energies.csv 1002 lines, row 2 time 0.09971999377012253, change #1.
+CR-18.2 chat ACCEPTED: while another process held BEGIN EXCLUSIVE, "Say hello" -> answer + "Note: audit database busy
+(another Champion session?); change count not shown", no hang. CR-18 TUI part: "Say hello." twice while locked ->
+answers, no crash; the footer text ("Audit DB busy") was not reported yet -> to confirm.
+
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).
 2. "Show the fields of *MAT_024 with their units and source." -> as on 29 Nov (CR-15, 0 model calls).
