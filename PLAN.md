@@ -2249,6 +2249,11 @@ first licensed operator used. Champion passes pydyna.dpf_server_env into the ser
 Open: check the server process environment (/proc/<pid>/environ) and the licence (licence increments for DPF;
 ANSYSLMD_LICENSE_FILE is comma-separated in the config); if no licence: PyDPF-Post results need one, DPF-Core
 reader operators (no workflow helpers) are the licence-free path.
+Checked 7 Dec 2026: the Champion-started server (pid 168189, Ans.Dpf.Grpc) and its licensing client child
+(pid 168293) both have ANSYSLMD_LICENSE_FILE (the three flexlm servers, comma-separated) and ANSYS_DPF_ACCEPT_LA=Y
+-> Champion passes the licence environment correctly (ACCEPTED); the refusal is the licence itself (no DPF
+increment granted, or the server list format). No lmutil in the DPF install. Not a Champion change; user to ask
+the licence admin. Meanwhile d3plot results through DPF-Core readers only.
 
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).
