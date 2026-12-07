@@ -2235,7 +2235,8 @@ reviewer reused (earlier review of this code), DPF server started by Champion (1
 had stopped after 120 min idle), exit 0, 3.3 s, energies.csv 1002 lines, row 2 time 0.09971999377012253, change #1.
 CR-18.2 chat ACCEPTED: while another process held BEGIN EXCLUSIVE, "Say hello" -> answer + "Note: audit database busy
 (another Champion session?); change count not shown", no hang. CR-18 TUI part: "Say hello." twice while locked ->
-answers, no crash; the footer text ("Audit DB busy") was not reported yet -> to confirm.
+answers, no crash; footer showed "Audit DB busy (another Champion session?)" (user) -> CR-18 TUI part ACCEPTED.
+CR-18 is complete (core, CR-18.1, CR-18.2, TUI) on main.
 
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).
