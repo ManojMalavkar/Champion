@@ -155,3 +155,17 @@ def test_a_hit_shows_its_first_text_line_not_the_record_title(monkeypatch):
     monkeypatch.setattr(ksearch, "search", lambda *a, **k: [Hit("a", doc.text, doc.metadata, 0.7)])
     lines = pt.docs_hits_text(None, "pydpf_post", "mesh elements").splitlines()
     assert lines[2] == "    def elements(self) -> ElementList:"
+
+
+@pytest.mark.parametrize("text, shown", [
+    # T1.3.4b (Linux 7 Dec 2026): the first lines of real hits were cut by the chunk split
+    ("PyDPF-Post source.src/m.py#chunk-12\nSource: src/m.py\n+00\n    modal frequencies of the simulation", "modal frequencies of the simulation"),
+    ("PyDPF-Post source.src/m.py#chunk-11\n14e+00  7.5043e-01\nreturns the mode shapes", "returns the mode shapes"),
+    ("t#chunk-1\n######\n# Get the cyclic results\nmore", "# Get the cyclic results"),
+    ("t#chunk-7\nnumber\nhtml_theme = 'pydata'", "html_theme = 'pydata'"),  # one word is not enough
+    (">> from ansys.dpf.post import StaticMechanicalSimulation", ">> from ansys.dpf.post import StaticMechanicalSimulation"),
+    ("t#chunk-2\n+00\n######", "+00"),                                  # no line with words: the first line, as before
+    ("t#chunk-3\nSource: x", ""),
+])
+def test_a_hit_skips_fragment_lines_and_shows_the_first_line_with_words(text, shown):
+    assert pt._first_text_line(text) == shown

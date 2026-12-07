@@ -24,3 +24,6 @@ build/
 dist/
 .pytest_cache/
 .vscode/
+
+# Champion run folders (M3a: <working folder>/champion_runs/<run>), written by script runs
+champion_runs/
