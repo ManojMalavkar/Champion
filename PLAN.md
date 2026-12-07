@@ -2254,6 +2254,24 @@ Checked 7 Dec 2026: the Champion-started server (pid 168189, Ans.Dpf.Grpc) and i
 -> Champion passes the licence environment correctly (ACCEPTED); the refusal is the licence itself (no DPF
 increment granted, or the server list format). No lmutil in the DPF install. Not a Champion change; user to ask
 the licence admin. Meanwhile d3plot results through DPF-Core readers only.
+d3plot through DPF-Core (7 Dec 2026, d3plot_disp.py: model.results.displacement per set, maths in numpy):
+first two runs exit 139 (segmentation fault) after 2-3 s, no output shown (stdout buffered, lost in the crash);
+with faulthandler and flushed prints the crash was in np.linalg.norm on np.asarray(field.data) (Champion's own
+reading of run.log). With np.array(field.data, dtype=float, copy=True) and sqrt((d*d).sum(1)) (both changed at once;
+the copy is the likely fix: numpy read DPF client memory) -> Run PASSED, licence-free: direct run, 0 model calls,
+server started by Champion (10.106.20.128:40605), exit 0, 9.7 s; d3plot_displacement.csv 11 lines, 10 sets,
+1 field of 201110 nodes each; max displacement set 1 (t 0) 4.21 at node 28008 (not 0: to check in the model, e.g.
+nodes moved at t 0 by initial penetration removal), set 10 (t 0.080001) 1125.77 at node 166413 (units not given by
+the file). Champion's 27-call answer on the crash: cause 1 (DPF memory) plausible; cause 2 wrong (numpy runs in
+the client, not on the server, and norm with axis uses no BLAS); field.max() would need a licensed operator.
+Proposed (not built):
+* CR-21 script runs: report exit code 139 / signal 11 as "crashed (segmentation fault)"; run scripts unbuffered
+  (python -u / PYTHONUNBUFFERED=1) so output before a crash is kept.
+* CR-22 orchestrator: stop after a specialist fails twice (InternalServerError) instead of going on with own
+  analysis (one crash question used 648865 tokens, 27 model calls); say the specialist is down and stop.
+* T1.4k DPF-Core rule + template: copy field data at once (np.array(field.data, copy=True)) and do maths in numpy;
+  no PyDPF-Post result calls or DPF math operators unless a DPF licence is available (licensed operators refused
+  here); a d3plot max-displacement template from d3plot_disp.py.
 
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).
