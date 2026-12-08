@@ -2283,8 +2283,7 @@ changed) -> PASSED, same numbers as d3plot_disp.py.
 
 ### T1.5a PyDyna model analysis: autonomous sandbox runs, validation, reuse, recovery (plan, 8 Dec 2026)
 
-Status: PLANNED (user requirements 8 Dec 2026, sections 1-14; section 14 arrived cut off after "2. Identify
-reusable functionality"). Nothing built yet. Goal: Champion answers arbitrary questions about LS-DYNA model files
+Status: PLAN FOR REVIEW (user requirements 8 Dec 2026, sections 1-14 and the final objective). Nothing built yet. Goal: Champion answers arbitrary questions about LS-DYNA model files
 by reusing or writing a script, checking it, running it in the M3 sandbox without a prompt when trusted code
 finds it inside existing permissions, repairing it at most twice, and answering only from validated result.json.
 Not a deck_counts feature; no template per question; no separate execution framework.
@@ -2399,6 +2398,82 @@ Test areas A-J as in the user's section 11.
 Future (not T1.5a): Champion Doctor v2 - installation diagnostics, dependencies, Python, environment, LLM and
 auth checks, tool availability, startup failures, guided and safe automatic environment repair; must work without
 the LLM. T6 LS-DYNA library can later be imported by model scripts.
+T1.5a plan update (8 Dec 2026, user section 14 complete): review before code; no rebuild of what exists; minimal,
+tested changes. Status: PLAN FOR REVIEW - no code until the user has reviewed it.
+
+Proposed file changes:
+* Shared, CR-23 (main): NEW champion/execution/run_policy.py (decide(context, facts) -> AUTO / ASK / DENY + reasons,
+  pure function, no model). CHANGED execution/scripts.py (ScriptRun.inputs, after_run, max_runs_per_task; policy
+  before ask(); authorization in run.json and the audit row; GUARD: read log of Python-level opens, optional socket
+  allow-list; CHAMPION_INPUTS; shared literal-path check from T1.4j), execution/sandbox.py (extra read-only folders
+  from the run spec: Champion test decks), execution/approval.py (class "permission": scope, lifetime),
+  policy/access.py (grant "until", session grants; expired grants ignored with a warning), policy/scope.py
+  (resolve_input: realpath, no link in the chain, regular file, size cap, then check_path), core/config.py
+  (execution.scripts.autonomous false by default, autonomous_tools, max_runs_per_task 3), core/context.py (run
+  counter per task, recent model files), core/runtime.py (reset per turn, follow-up model-file note),
+  agents/orchestrator.py (model-question rule), chat.py + tui/commands.py (/accept, /library), doctor.py (one line:
+  autonomy mode and sandbox). Tests tests/test_cr23_*.py; docs/steps/cr-23-*.md.
+* PyDyna, T1 (champion/specialists/pydyna/): CHANGED __init__.py (Model member, routes, description, group rules),
+  dpf_run.py (uses the shared path check; DPF autonomy rules); NEW model_run.py (run_model_script via
+  make_script_tool, trial runs), results.py (result.json v1.0), test_models.py (generator, manifests, reference
+  decks, comparison), library.py (entries, states, reuse checks, read-only tools), test_decks/v1/ (generated decks
+  and manifest in git, SHA-256 per file). Tests tests/pydyna/test_t15a_*.py; docs/steps/pydyna-19-*.md.
+* Library store: ~/.champion/pydyna/library/ (mode 0700, links refused, written only by library.py).
+
+Acceptance criteria (T1.5a done when all hold, serverless and Linux):
+* AC1 With autonomous on, a model question on an authorized deck runs end to end with no prompt; with it off
+  (default) the same run asks once, as today.
+* AC2 Any path outside the grants, an expired grant, a write outside the run folder, a program, extra network or
+  a sandbox that is "none" or not usable -> ASK (permission class) or refused; never AUTO.
+* AC3 The decision is made by run_policy from computed facts; no model output (agent, reviewer) can turn ASK into
+  AUTO; a reviewer refusal or error -> ASK.
+* AC4 Every run (AUTO or ASK) has an audit row and run.json with authorization, inputs (resolved), read log
+  (labelled partial), exit code, contract result.
+* AC5 result.json v1.0 is validated (version, required fields, types, operation schema, size); missing / invalid
+  -> Run FAILED with the reason; the answer uses only validated values.
+* AC6 At most 1 run + 2 repairs per task per turn, every repair fully re-checked; a 4th run is refused by code;
+  after 2 failed repairs: stop, logs kept, cause and next action given; CR-22 unchanged.
+* AC7 The status block is built by code and always lists Static check, Sandbox test (NOT PERFORMED + reason),
+  Reference values, Model execution, Engineering correctness, Script acceptance, File reads (partial).
+* AC8 ENGINEERING_VERIFIED only with recorded evidence (user reference values matched, or an accepted procedure);
+  generated decks never set it; ACCEPTED only through /accept by the user at the terminal; another SHA voids it.
+* AC9 Linux: the node question on the 302 MiB deck answers with the count from result.json, the status block, no
+  prompt, a few model calls; a forced error repairs within 2 attempts; an unauthorized include path asks.
+
+Regression (must stay green): the full suite (1156 serverless, about 1163 Linux) unchanged except intended test
+updates; M3 tests (static refusals, guard writes / processes / sockets, SHA change after approval, decline);
+M3e sandbox probes; CR-11 failure text; CR-18 audit lock fail-closed; CR-21; CR-22; T1.4a/e/g/i/j DPF and PyDyna run
+routes; CR-16 routes; non-interactive (-q, no approver) never runs anything that needs a yes.
+
+Security risks and mitigations:
+* S1 Generated code is untrusted: static check + guard + bwrap stay; autonomy never relaxes a check; native code
+  refused statically; residual: C code in allowed packages bypasses the audit hook (bwrap still bounds files and
+  namespaces).
+* S2 Path traversal / links / swapped files: resolve_input on the real path, links refused in the whole chain,
+  only grant folders are bound in bwrap (a later link to outside is unreadable for host-Python runs).
+* S3 *INCLUDE files outside grants: unreadable in the sandbox -> run error -> reported; never auto-granted.
+* S4 Untrusted output and model text (part titles, result strings) may carry prompt injection: result.json
+  validated and capped; status block from code; values passed as labelled data.
+* S5 Repair loops and cost: per-task run cap, CR-22, run time limit, orchestration.max_steps.
+* S6 Library poisoning: only library.py writes, owner-only folder, links refused, SHA per version, acceptance by
+  the user only.
+* S7 Test-data tampering: decks in git with SHA-256 in the manifest, checked before every trial run.
+* S8 Audit unavailable (CR-18): a run whose audit row cannot be written does not run (fail closed, unchanged).
+* S9 Other users: autonomy off by default; doctor shows the mode.
+
+Unresolved security concerns (user decision needed before CR-23b):
+* U1 DPF network: bwrap shares the host network for DPF runs; the guard can limit Python sockets to the DPF
+  server, but native code in a DPF script could reach any host. Options: (a) DPF runs stay ASK; (b) AUTO with the
+  Python-level limit (residual risk); (c) later: only the server reachable (a loopback proxy in the sandbox network
+  namespace), then AUTO.
+* U2 DPF server reads files outside the sandbox with the user's rights; AUTO only if every DataSources path is a
+  bound input or a checked literal and the script uses only the public ansys.dpf.core / post API (no
+  ansys.dpf.gate or low-level calls); a computed path -> ASK. Residual: time-of-check vs time-of-use on the server.
+* U3 What counts as an approved verification procedure and an independent calculation (proposal: user reference
+  values, or an ACCEPTED second library script with a different method).
+* U4 Grant lifetime defaults (proposal: session grants end with the chat; saved grants without "until" stay as
+  today; a new "until" option).
+* U5 Default of execution.scripts.autonomous (proposal: false; true in the user's own config).
 
 
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
