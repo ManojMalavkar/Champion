@@ -2281,6 +2281,126 @@ T1.4k template d3plot_max_displacement + DPF-Core/DPF-Post rules for copying fie
 (3) "Show the DPF template d3plot_max_displacement" -> the template; (4) a run of it on the Crash d3plot (D3PLOT
 changed) -> PASSED, same numbers as d3plot_disp.py.
 
+### T1.5a PyDyna model analysis: autonomous sandbox runs, validation, reuse, recovery (plan, 8 Dec 2026)
+
+Status: PLANNED (user requirements 8 Dec 2026, sections 1-14; section 14 arrived cut off after "2. Identify
+reusable functionality"). Nothing built yet. Goal: Champion answers arbitrary questions about LS-DYNA model files
+by reusing or writing a script, checking it, running it in the M3 sandbox without a prompt when trusted code
+finds it inside existing permissions, repairing it at most twice, and answering only from validated result.json.
+Not a deck_counts feature; no template per question; no separate execution framework.
+
+User decisions (8 Dec 2026): (1) autonomous runs inside the sandbox, no approval per run, decided by trusted code,
+never by the LLM; approval only for permission expansion, edits of original files, writes outside run folders,
+installs / system changes, HPC submit / modify / cancel, programs outside policy, extra network, wider sandbox;
+granted permissions reused within scope and lifetime; every run audited; /undo is not isolation. (2) Test data:
+generated small decks with known facts AND user reference decks, same authorization, Champion-owned data versioned.
+(3) Script states GENERATED, STATIC_CHECKED, TESTED, EXECUTION_PASSED, ENGINEERING_VERIFIED, ACCEPTED (only a user,
+/accept; acceptance never means correctness; evidence and acceptance kept apart). (4) Library with full metadata,
+reuse through input binding, a changed SHA voids acceptance of that version. (5) result.json schema-versioned,
+untrusted until validated, missing / invalid = FAILED. (6) At most 2 automatic repairs per task, each fully
+re-checked, never wider permissions, no nested loops with CR-22. (7) Status block always (NOT PERFORMED with a
+reason, never skipped). Champion Doctor (install / environment self-healing, works without the LLM) is separate.
+
+Review of main 004bf27 (what exists, reused as is):
+* M3 run_script (execution/scripts.py): static check python_findings (no processes, network modules, native
+  code, eval, deletes) + per-tool extra checks; SHA-256 bound, file hashed again before the run; run folder
+  champion_runs/<date-time>-<name>-<sha8>; guard audit hook (writes, deletes, renames only in the run folder,
+  no processes, sockets only when the backend allows); bwrap plan (execution/sandbox.py): read = system,
+  interpreter, working folder, granted folders; write = run folder only; limits, clean env, run.log, run.json,
+  change record (/undo), audit rows; CR-21 crash named, unbuffered. M3b reviewer (LLM, fail closed).
+* Paths: policy.scope.check_path refuses symbolic links (find_symlink) and checks the access level; T1.4j
+  input_paths (dpf_run.py) checks literal paths in DPF scripts before the prompt.
+* PyDyna: Code sub-agent (pydyna_template, lookup_api, search_pydyna_api, docs_hits, lookup_keyword,
+  check_pydyna_script, guarded file_create / file_edit / file_write with both validators, run_pydyna_script);
+  DPF-Post / DPF-Core (catalog, dpf_template, check_dpf_script, run_dpf_script); Keyword sub-agent; CR-14 route
+  patterns, CR-12 / CR-16 / CR-16.1 word-for-word routing, CR-11 failure reasons, CR-22 stop after 2 failures.
+* Approval (execution/approval.py): ApprovalRequest fingerprint, ask() every run for class "check"; no approver =
+  refused; declined fingerprints kept per turn. Access (policy/access.py): saved folder list, no lifetime.
+
+Findings that shape the design (limits of today's code):
+* F1 Every M3 run asks (class check); the reviewer is an LLM: under decision (1) it may only veto, never allow.
+* F2 bwrap is the read boundary for host-Python runs; with execution.scripts.sandbox "none" (or bwrap not usable)
+  reads are not confined, so autonomous runs need a working sandbox; otherwise the run keeps the prompt.
+* F3 DPF runs: the DPF server (started outside the sandbox) reads the result files itself, so bwrap does not
+  confine DPF reads; the script also has the network on (guard allow_network, bwrap shares the network).
+  Autonomous DPF runs therefore need: sockets only to the DPF server ip:port (guard), and every DataSources path
+  a bound input or a checked literal (static check); a computed DPF path keeps the prompt.
+* F4 The guard sees Python-level open() (read and write); reads by native code (C extensions) and by the DPF
+  server are not seen: read logging is partial and must be reported as such.
+* F5 Access grants have no lifetime; "reuse within scope and lifetime" needs an optional expiry per grant.
+* F6 run_pydyna_script refuses scripts without ansys.dyna.core; plain-Python model analysis needs its own tool
+  on the same M3 code (make_script_tool), not a weaker check.
+* F7 Routing sees only the current message; "how many nodes are there" after a question about X.key had no
+  model word, so the orchestrator model chose the Linux agent (and invented a "NODO" field).
+* F8 PyDyna's description still says it does not read model files (stale since T1.4g).
+
+Design (shared parts = CR-23 on main; PyDyna parts = T1 in champion/specialists/pydyna/):
+* CR-23a Run policy (execution/run_policy.py, trusted code): for each M3 run, facts computed by code -> AUTO or
+  ASK with the reasons: no error finding; sandbox active (probe OK); every input (bound and literal) resolved,
+  no link (check_path), inside a read grant that has not expired; writes only the run folder; network none, or
+  only the DPF server address; limits set; tool in execution.scripts.autonomous_tools. Config
+  execution.scripts.autonomous (default false: other users keep today's prompt; true on the user's machine).
+  AUTO runs: no prompt, audit row decision "auto" with the policy facts, run.json "authorization". Reviewer veto
+  -> ASK (never silently run, never silently drop). Permission expansions use ApprovalRequest with a new class
+  "permission" (scope, lifetime); a yes is a session grant or a saved grant with "until".
+* CR-23b Input binding: ScriptRun inputs {name: path} from the tool call; each path checked by trusted code
+  (realpath, no link anywhere in the chain, inside a read grant, a regular file, size <= files.max_model_bytes);
+  given to the script as CHAMPION_INPUTS (JSON) and read-only in the sandbox; T1.4j literal check moved to shared
+  code for every script tool; DPF: DataSources paths must be bound or checked literals; guard: sockets only to the
+  DPF server; guard logs Python-level opens to run.json "read_files" (labelled partial, F4).
+* CR-23c After-run hook: ScriptRun.after_run(context, run_folder) -> (ok, lines); used for the result.json
+  contract; the status block is built by code from run facts (never by the model).
+* CR-23d Commands /accept <script_id> <sha8> and /library (chat + TUI), only the user at the terminal
+  (config pydyna.library.acceptors, default the OS user).
+* CR-23e Routing: orchestrator rule (LS-DYNA model-content questions go to PyDyna with the user's words, no
+  method of its own); runtime keeps the model file named in the last turns (code) so a follow-up ("how many
+  nodes are there") routes with a Champion note naming that file.
+* T1.5a-1 Model sub-agent (pydyna_model) in the PyDyna group: interprets the requirement, searches
+  (lookup_api, search_pydyna_api, lookup_keyword, docs, DPF catalog, library), reuses an entry or writes PyDyna /
+  plain-Python / DPF code, checks it, runs it. New operations = library entries, not agents. Route patterns: a
+  model file (.k .key .dyn .inc, d3plot, binout) or "this model / deck" together with model content (nodes,
+  elements, parts, materials, sections, contacts, include, keyword ...); file operations (copy, move, zip, list,
+  delete, rename) do not route. PyDyna description corrected.
+* T1.5a-2 run_model_script (make_script_tool, host Python; DPF scripts keep run_dpf_script): extra checks =
+  python_findings + PyDyna API check when imported + result contract declared; inputs bound (CR-23b).
+* T1.5a-3 result.json contract v1.0 (pydyna/results.py, no new dependency): envelope schema_version (supported
+  list), script_id, status, inputs, method, results, verification; types checked; operation schema per library
+  entry (required keys and types); size cap; finite numbers; a script may not set engineering_verified true
+  (only Champion's verification step); invalid / missing -> Run FAILED with the reason.
+* T1.5a-4 Test data: generator (trusted code) writes small decks with a manifest of known facts (nodes, elements
+  per type, parts, materials, includes, keywords) to a versioned Champion folder (generator version + SHA-256);
+  user reference decks with expected values in a manifest (pydyna.reference_models), checked by the same grants.
+  Trial run = the same run_model_script with inputs bound to a test deck; compares with the manifest.
+* T1.5a-5 Library (Champion-owned folder, written only by trusted code; agents read it through a tool): entry
+  per script version with the metadata of requirement 5; states as separate records (checks, tests, executions,
+  verification evidence, acceptance); reuse re-checks SHA, dependencies (installed versions vs recorded),
+  static checks, input grants, sandbox, contract; another SHA = a new version, not accepted.
+* T1.5a-6 Repair: per turn per task at most 1 run + 2 repairs (counter in ChampionContext, enforced by the run
+  tool: a 4th run is refused); each repair re-runs every check and the policy; never wider permissions (ASK or
+  stop); after 2 failed repairs: stop, keep logs, explain, next action. CR-22 unchanged (it counts specialist
+  failures, a FAILED run is a tool result); the group / orchestrator do not call Model again for the same task.
+* Status block (code): Static check, Sandbox test (PASSED / FAILED / NOT PERFORMED + reason), Reference values
+  (MATCHED / DIFFERENT / NONE), Model execution, Engineering correctness (VERIFIED only with evidence: user
+  reference values or an approved procedure; generated decks never verify engineering correctness), Script
+  acceptance (ACCEPTED by, date / NOT ACCEPTED), File reads logged (partial, F4).
+
+Build order (each step: tests first where possible, full suite, docs/steps file, Linux check list):
+1 CR-23a run policy + permission class + grant lifetime (tests D, C, J).
+2 CR-23b input binding, path checks, DPF network / DataSources rules, read log (tests C, E).
+3 CR-23c after-run hook + T1.5a-3 contract (tests F).
+4 T1.5a-4 test decks + reference decks (tests I).
+5 T1.5a-1/-2 Model sub-agent, run_model_script, routes, CR-23e (tests A, B).
+6 T1.5a-6 repair counter (tests G, J with CR-11 / CR-22).
+7 T1.5a-5 library + CR-23d /accept (tests H).
+8 Linux checks: the node question on the 302 MiB deck without a prompt, status block, a forced repair, an
+  unauthorized path asking, a reference deck verified.
+Test areas A-J as in the user's section 11.
+
+Future (not T1.5a): Champion Doctor v2 - installation diagnostics, dependencies, Python, environment, LLM and
+auth checks, tool availability, startup failures, guided and safe automatic environment repair; must work without
+the LLM. T6 LS-DYNA library can later be imported by model scripts.
+
+
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).
 2. "Show the fields of *MAT_024 with their units and source." -> as on 29 Nov (CR-15, 0 model calls).
