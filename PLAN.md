@@ -2507,6 +2507,9 @@ Security risks and mitigations (revised 9 Dec 2026):
 * S13 Expired or session grants reused after their end: checked on every policy decision (fail closed).
 
 Final CR-23 implementation sequence (each a separate commit with its tests; review before start):
+Progress (9 Dec 2026, serverless): step 1 CR-23.1 DONE 37778f7 (8 tests; 2 fail with the fail-closed filter off;
+suite 1164 passed, 7 skipped); step 2 CR-23.2 DONE 6db2426 (13 tests; 1 fails with the shared literal check off;
+suite 1177 passed, 7 skipped). Steps 3-16 open; Linux checks of 1-2 pending; autonomy not enabled anywhere.
 Shared (main):
 1 CR-23.1 Grants and permission class: session grants, optional "until", expired = fail closed, lifetime in
   /access list and champion access list, revoke via remove; approval class "permission" (policy/access.py,
