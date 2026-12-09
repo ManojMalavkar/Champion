@@ -104,9 +104,9 @@ def test_pydyna_group_has_five_sub_agents_and_every_tool_a_policy_entry():  # T1
     used = {name for spec in walk_specs(PYDYNA) for name in spec.tool_names}
     assert used == set(TOOL_NAMES) | set(CORE_TOOL_RIGHTS) | {"run_dpf_script", "run_pydyna_script",
                                                               "model_files", "run_model_script",  # T1.5a-M0
-                                                              "model_edit"}  # T1.5a-MC5
+                                                              "model_edit", "file_hash"}  # T1.5a-MC5
     assert rule_for("model_files").right == "read" and rule_for("run_model_script").right == "edit"
-    assert rule_for("model_edit").right == "write"
+    assert rule_for("model_edit").right == "edit"  # as file_edit (ToolRule stores write as edit)
     assert rule_for("run_model_script").approval == "always"  # approval as the run policy decides (CR-23.3)
     deck_run = rule_for("run_pydyna_script")  # T1.4g: M3 script run, edit and approval every time
     assert deck_run.right == "edit" and deck_run.approval == "always" and not deck_run.sends_data_out
