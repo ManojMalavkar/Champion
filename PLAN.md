@@ -2660,6 +2660,9 @@ Steps (each a separate commit with its tests; full suite after each):
   MemoryHook after the run; errors only go to /memory problems. `/memory checks [model]` lists runs.
   Tests: memory off -> no file, check unchanged; memory on -> rows; broken database -> check still PASSED
   and the run folder complete.
+Progress (9 Dec 2026, serverless, branch work/model-check, walkthrough docs/steps/pydyna-22-mc-model-check-flow.md):
+MC1 validated (1253 passed, 7 skipped); MC2 7e6b295; MC3 19cbda8; MC4 20a4624; MC5 ceb12e5 + c1f110d; MC6 40dae01;
+suite 1279 passed, 7 skipped. Not yet merged into main; Linux checks pending; memory.enabled stays false.
 Linux checks after MC6 (user): a real deck with a known missing material reference: check, proposal,
 "no" (nothing changed), then "yes" (one approval per change), recheck clean, /undo restores the deck;
 with memory on, /memory checks lists both runs with different fingerprints.
