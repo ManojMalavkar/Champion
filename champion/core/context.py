@@ -60,6 +60,12 @@ class ChampionContext:
     user_request: str = ""  # CR-12: the user's message of the current turn, word for word
     task_request: str = ""  # CR-24.2: the request being worked on (kept when the message only confirms it)
     review_refusals: dict[str, list[str]] = field(default_factory=dict)  # CR-24.2: tool|sha|task -> reasons
+    # CR-24.4 (AM5 round 1: 29 model calls, 410499 tokens in one turn): per-turn activity and the stop reason
+    turn_refused: dict[str, dict[str, Any]] = field(default_factory=dict)  # repeat key -> {"count", "first"}
+    turn_specialist_calls: int = 0
+    turn_tokens: int = 0
+    turn_model_calls: int = 0
+    turn_stop: str = ""  # set: every agent ends its run with this text
     relay: dict[str, Any] = field(default_factory=dict)  # CR-12: group tool -> {"task", "answers"} of its run
     # CR-13: one entry per top-level specialist call of the turn: tool, agent, response_mode, content
     turn_results: list[dict[str, Any]] = field(default_factory=list)

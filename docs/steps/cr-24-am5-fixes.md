@@ -34,3 +34,17 @@ without it.
 * The original request on follow-ups: CR-24.2 (confirmations) and CR-23.7 (model notes).
 * Tests `tests/pydyna/test_cr24_3_model_routing.py` (7); with the routes, the read block and the refusal removed,
   5 fail (checked).
+
+## CR-24.4 Activity limits per message
+* `champion/core/limits.py`; settings (config.example.yaml): `orchestration.max_specialist_calls` (12),
+  `orchestration.max_turn_tokens` (300000), `orchestration.prevent_repeated_action` (true, was unused). Separate
+  from `execution.scripts.max_runs_per_task` (3).
+* Repeated refused call (guard.py, every tool): the key is agent + tool + arguments + access + size/time of every
+  file named. The second identical call after a BLOCKED / ERROR / "Not run" result is not run ("STOPPED: this exact
+  ... call was refused before"); the third ends the turn. Not counted: specialist failures (CR-22), audit-lock waits.
+* Every model call's tokens are counted (orchestrator and nested runs); a nested run stops before its next model
+  call when the limit is used up (TurnLimitReached -> "STOPPED: ..."); a specialist call over either limit is
+  refused. `context.turn_stop` then ends every agent's run with "Champion stopped this turn: <which limit, how
+  much> ... raise the limit in config.yaml"; counts restart with each message.
+* `run_model_script` & co. put the requested inputs in the call record (`requested_inputs`).
+* Tests `tests/test_cr24_4_activity_limits.py` (8); with the old guard / orchestrator / hooks 4 fail (checked).

@@ -40,6 +40,8 @@ def begin_turn(context, text: str) -> bool:
     earlier = getattr(context, "task_request", "") or ""
     confirming = bool(earlier) and is_confirmation(text)
     context.user_request = text
+    context.turn_refused, context.turn_stop = {}, ""  # CR-24.4: per turn
+    context.turn_specialist_calls = context.turn_tokens = context.turn_model_calls = 0
     if not confirming:
         context.task_request = text
         context.task_runs = []  # CR-23.6: a new task starts a new count

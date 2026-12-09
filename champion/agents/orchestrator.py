@@ -285,6 +285,8 @@ def stop_after_decline(ctx: RunContextWrapper[ChampionContext], results: list) -
     SPECIALIST_FAILURE_LIMIT specialist failures in one turn the turn ends with a fixed answer as well."""
     if getattr(ctx.context, "declined", None):
         return ToolsToFinalOutputResult(is_final_output=True, final_output=DECLINED_ANSWER)
+    if getattr(ctx.context, "turn_stop", ""):  # CR-24.4: a limit or a no-progress loop ends every agent's run
+        return ToolsToFinalOutputResult(is_final_output=True, final_output=ctx.context.turn_stop)
     failures = getattr(ctx.context, "specialist_failures", None) or []
     if len(failures) >= SPECIALIST_FAILURE_LIMIT:
         return ToolsToFinalOutputResult(is_final_output=True, final_output=failures_answer(failures))
@@ -357,6 +359,10 @@ def specialist_failure(spec: SpecialistSpec, max_turns: int, parent: SpecialistS
     name = display_name(spec, parent)
 
     def failure(ctx, error: Exception) -> str:
+        from champion.core.limits import TurnLimitReached
+
+        if isinstance(error, TurnLimitReached):  # CR-24.4: not a failure of the specialist
+            return f"STOPPED: {error}"
         if isinstance(error, MaxTurnsExceeded):
             return (f"ERROR: specialist {name} used all {max_turns} max turns without a final "
                     "answer. Do not retry the same task unchanged; tell the user.")
@@ -581,6 +587,11 @@ def build_specialist_tool(spec: SpecialistSpec, model: Model, config: Config | N
             return answer
 
         async def run() -> str:
+            from champion.core.limits import check_specialist_call
+
+            limited = check_specialist_call(context, display_name(spec, parent))  # CR-24.4
+            if limited:
+                return f"STOPPED: {limited}"
             routed = await member_route() if spec.members else None
             result = routed if routed is not None else await invoke_specialist(ctx, sent)
             if isinstance(result, str) and result.startswith(FAILED_PREFIX):  # CR-11

@@ -100,6 +100,8 @@ DEFAULTS: dict[str, Any] = {
         "direct_answers": True,  # CR-15: a matching request is answered by its tool, no model call
         "route_mode": "direct",  # CR-16: direct (Champion calls the specialist) or tool_choice (CR-14)
         "member_routes": True,  # CR-16.1: inside a group, the one matching sub-agent gets the user's words
+        "max_specialist_calls": 12,  # CR-24.4: specialist + sub-agent calls per user message
+        "max_turn_tokens": 300000,  # CR-24.4: model tokens per user message, all agents
     },
     "policy": {
         "default_level": "1.1",
@@ -568,6 +570,8 @@ def validate(data: dict) -> list[str]:
     boolean("orchestration.route_first_call")
     boolean("orchestration.direct_answers")
     boolean("orchestration.member_routes")
+    positive_int("orchestration.max_specialist_calls", 100)  # CR-24.4
+    positive_int("orchestration.max_turn_tokens", 10_000_000)
     if get("orchestration.route_mode") not in ("direct", "tool_choice"):  # CR-16
         errors.append("orchestration.route_mode must be direct or tool_choice")
 

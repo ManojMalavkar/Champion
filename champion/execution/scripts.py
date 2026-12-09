@@ -699,6 +699,8 @@ def make_script_tool(name: str, backend: Callable[[ChampionContext], ExecutionBa
 
     def run(ctx, path: str, inputs) -> Any:
         audit: dict = {"path": path}
+        if inputs:
+            audit["requested_inputs"] = list(inputs)  # CR-24.4: part of what makes two calls the same
 
         def action() -> str:
             spec = ScriptRun(name, backend(ctx.context), checks, note=note,

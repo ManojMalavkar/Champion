@@ -71,6 +71,8 @@ orchestration:
   route_mode: direct                # CR-16: direct = Champion calls the matched specialist with your words;
                                     #   tool_choice = CR-14 (only for servers that honour tool_choice)
   member_routes: true               # CR-16.1: inside a group (PyDyna), the one matching sub-agent gets your words
+  max_specialist_calls: 12          # CR-24.4: specialist + sub-agent calls per message (the turn stops with the reason)
+  max_turn_tokens: 300000           # CR-24.4: model tokens per message, all agents (separate from the 3 script runs)
 
 policy:
   default_level: "1.1"              # 1.1, 1.2, 2.1, 2.2 or custom (quote the number)

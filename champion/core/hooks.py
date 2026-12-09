@@ -46,6 +46,13 @@ class ToolEventRecorder(RunHooks):
         arguments = getattr(context, "tool_arguments", None) or "{}"
         return call_id, arguments
 
+    async def on_llm_end(self, context, agent, response) -> None:  # CR-24.4: the orchestrator's own calls
+        from champion.core.limits import count_model_call
+
+        inner = getattr(context, "context", None)
+        if inner is not None and hasattr(inner, "turn_tokens"):
+            count_model_call(inner, response)
+
     async def on_tool_start(self, context, agent, tool) -> None:
         call_id, arguments = self._call_info(context)
         self._started[call_id] = time.monotonic()
@@ -77,7 +84,22 @@ class ToolEventRecorder(RunHooks):
 
 
 class SpecialistHooks(RunHooks):
-    """Hooks of a specialist's nested run: pass tool calls on to the turn's recorder."""
+    """Hooks of a specialist's nested run: pass tool calls on to the turn's recorder; CR-24.4: count the model's
+    tokens and stop before a model call when the turn's token limit is used up."""
+
+    async def on_llm_start(self, context, agent, system_prompt, input_items) -> None:
+        from champion.core.limits import check_tokens
+
+        inner = getattr(context, "context", None)
+        if inner is not None and getattr(inner, "config", None) is not None:
+            check_tokens(inner)
+
+    async def on_llm_end(self, context, agent, response) -> None:
+        from champion.core.limits import count_model_call
+
+        inner = getattr(context, "context", None)
+        if inner is not None and hasattr(inner, "turn_tokens"):
+            count_model_call(inner, response)
 
     @staticmethod
     def _recorder(context: Any) -> ToolEventRecorder | None:
