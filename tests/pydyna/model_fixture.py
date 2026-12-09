@@ -6,7 +6,7 @@ from champion.policy.access import make
 
 
 def build(tmp: Path):
-    model, secret, work = tmp / "model", tmp / "secret", tmp / "work"
+    model, secret, work = tmp / "model", tmp / "restricted", tmp / "work"
     for d in (model / "sub", model / "lib", secret, work):
         d.mkdir(parents=True, exist_ok=True)
     (secret / "hidden.k").write_text("*KEYWORD\n*MAT_ELASTIC\n6,7.8e-9,2.1e5,0.3\n*END\n")

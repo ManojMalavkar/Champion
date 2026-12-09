@@ -335,13 +335,13 @@ def parse_inputs(values) -> dict:
     return found
 
 
-def bind_inputs(context: ChampionContext, inputs: dict | None) -> dict:
+def bind_inputs(context: ChampionContext, inputs: dict | None, limit_count: int = MAX_INPUTS) -> dict:
     from champion.policy.scope import resolve_input
 
     if not inputs:
         return {}
-    if len(inputs) > MAX_INPUTS:
-        raise PolicyDenied(f"at most {MAX_INPUTS} inputs")
+    if len(inputs) > limit_count:
+        raise PolicyDenied(f"at most {limit_count} inputs")
     limit = context.config.get("files.max_model_bytes")
     bound = {}
     for name, path in inputs.items():
@@ -435,6 +435,11 @@ class ScriptRun:
     # result.json contract); not ok -> the run is FAILED
     after_run: Any = None
     reads_only_inputs: bool = False  # CR-23.9: the guard refuses reads outside the bound inputs (and system files)
+    # T1.5a-M0.3 (shared part): expand_inputs(context, inputs) -> (inputs, run_files {name: text}, lines): trusted
+    # code that adds inputs (for example a deck's include files), files Champion writes into the run folder before
+    # the run, and Champion's own result lines; PolicyDenied refuses the run before any prompt
+    expand_inputs: Any = None
+    max_inputs: int = 20
 
 
 @dataclass
@@ -474,8 +479,11 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
         findings += list(check(text))
     audit.update({"path": str(file), "sha256": digest, "backend": backend.name,
                   "findings": [str(f) for f in findings][:20]})
+    run_files, champion_lines = {}, []
     try:
-        bound = bind_inputs(context, inputs)  # CR-23.4: before any prompt or run folder
+        if spec.expand_inputs is not None:  # T1.5a-M0.3
+            inputs, run_files, champion_lines = spec.expand_inputs(context, dict(inputs or {}))
+        bound = bind_inputs(context, inputs, spec.max_inputs)  # CR-23.4: before any prompt or run folder
     except PolicyDenied as exc:
         return f"Not run: an input of {file.name} is not allowed: {exc}. Nothing was run."
     if bound:
@@ -560,6 +568,10 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
     (run / "tmp").mkdir(parents=True)
     script = run / file.name
     script.write_bytes(data)
+    for name, content in run_files.items():  # T1.5a-M0.3: Champion's own files for the run (e.g. model_files.json)
+        if "/" in name or name in (file.name, *RUN_FILES) or not name.strip(". "):
+            raise ToolError(f"internal: bad run file name {name!r}")
+        (run / name).write_text(content, encoding="utf-8")
     limits = spec.limits(context) if spec.limits is not None else Limits.from_config(context.config)
     try:
         prepared = spec.prepare(context) if spec.prepare is not None else Prepared()  # M3e.5
@@ -586,7 +598,7 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
     # Linux 4 Dec 2026: matplotlib built its font cache in HOME (run/tmp) and it was listed and previewed as a
     # result. tmp is the run's HOME and TMPDIR scratch space, not a result: it is removed after the run.
     shutil.rmtree(run / "tmp", ignore_errors=True)
-    written = _written(run, file.name)
+    written = [p for p in _written(run, file.name) if not (p.parent == run and p.name in run_files)]
     reads = read_log(run)  # CR-23.5
     (run / "run.log").write_text((result.stdout or "") + ("\n[stderr]\n" + result.stderr if result.stderr else ""),
                                  encoding="utf-8")
@@ -601,7 +613,8 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
               "passed": passed, "findings": [str(f) for f in findings],
               "review": review.as_dict() if review is not None else None,
               "sandbox": box.as_dict() if box is not None else None,  # M3e
-              "files": [str(p.relative_to(run)) for p in written]}
+              "files": [str(p.relative_to(run)) for p in written],
+              "champion_lines": champion_lines}
     after = []
     if passed and spec.after_run is not None:  # CR-23.6
         try:
@@ -635,6 +648,7 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
                  (f" ... and {len(written) - MAX_LISTED} more" if len(written) > MAX_LISTED else ""))
     lines += [shown for shown in (preview(p) for p in written[:MAX_LISTED]) if shown]
     lines += after
+    lines += champion_lines  # T1.5a-M0.3: from Champion's code, not from the script
     if done is not None:
         lines.append(f"Script runs in this task: {len(done)} of {cap}")
     lines.append(f"Run: {'PASSED' if passed else 'FAILED'} (run.log and run.json in the run folder)")
@@ -657,7 +671,8 @@ def _record_change(context: ChampionContext, tool: str, run: Path, exit_code: in
 
 def make_script_tool(name: str, backend: Callable[[ChampionContext], ExecutionBackend], description: str,
                      extra_checks: Iterable[Callable[[str], list[Finding]]] = (), note: str = "",
-                     reviewer: Callable[[ChampionContext], Any] | None = None, with_inputs: bool = False):
+                     reviewer: Callable[[ChampionContext], Any] | None = None, with_inputs: bool = False,
+                     spec_options: dict | None = None):
     """A tool ``name(path)`` for an agent (tracks); right ``edit``; approval as the run policy decides (CR-23.3).
     CR-23.4: ``with_inputs`` adds ``inputs`` (a list of name=path) bound to the run."""
     from champion.policy.tool_policy import ToolRule, has_rule, register
@@ -672,7 +687,8 @@ def make_script_tool(name: str, backend: Callable[[ChampionContext], ExecutionBa
 
         def action() -> str:
             spec = ScriptRun(name, backend(ctx.context), checks, note=note,
-                             reviewer=reviewer(ctx.context) if reviewer is not None else None)
+                             reviewer=reviewer(ctx.context) if reviewer is not None else None,
+                             **(spec_options or {}))
             try:
                 given = parse_inputs(inputs)
             except PolicyDenied as exc:

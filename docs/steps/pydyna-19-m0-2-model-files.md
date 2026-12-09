@@ -11,4 +11,4 @@ missing or not authorized.
 
 Tests `tests/pydyna/test_t15a_m0_model_files.py` (4, AM1) with `tests/pydyna/model_fixture.py` (a deck tree with
 nested relative includes, an include-path folder, *INCLUDE_TRANSFORM, a continued name, a repeat, a missing and an
-unauthorized include). With the access checks removed, 2 fail (checked).
+unauthorized include). With the access checks removed, 3 fail (checked). The restricted folder is named "restricted" (not "secret", which the sensitive-name rule would block anyway).
