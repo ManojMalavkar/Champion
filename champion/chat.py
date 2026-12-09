@@ -79,9 +79,12 @@ def format_event(event: ToolEvent, orchestrator: str = "Champion") -> str:
     prefix = "  " if event.agent in (orchestrator, "") else f"      {'    ' * depth}[{event.agent}] "
     if event.phase == "start":
         return f"{prefix}-> {event.tool}({event.arguments})"
-    for marker in ("BLOCKED", "ERROR"):
+    for marker in ("BLOCKED", "ERROR", "STOPPED"):
         if event.result_preview.startswith(marker + ":"):
-            return f"{prefix}<- {event.tool}: {event.result_preview[:160]}"
+            # CR-24.1: whole first line only (AM5 round 1 showed a header cut after "passed on unchanged by")
+            first = event.result_preview.split("\n", 1)[0][:300]
+            rest = event.result_chars - len(first)
+            return f"{prefix}<- {event.tool}: {first}" + (f" [+{rest} more chars]" if rest > 0 else "")
     return f"{prefix}<- {event.tool}: {event.result_chars} chars in {event.seconds:.2f} s"
 
 
@@ -160,10 +163,16 @@ def pending_terminal_input(stream: TextIO | None = None, settle: float = 0.05) -
     return b"".join(chunks).decode("utf-8", errors="replace")
 
 
+APPROVAL_YES = ("y", "yes")
+APPROVAL_NO = ("n", "no", "")  # empty = the default (N)
+APPROVAL_ASKS = 3  # CR-24.1: a malformed answer is asked again, at most this many prompts in all, then no
+
+
 def make_approver(read_line: Callable[[str], str], write: Callable[[str], None],
                   pending: Callable[[], str] | None = None) -> Callable:
-    """y/N prompt for deletes; anything but y/yes (or no answer) is no. Input typed or pasted
-    before the prompt is discarded: only an answer typed after it counts."""
+    """y/N prompt for runs, edits, deletes: y/yes approves; n/no or an empty answer is no. CR-24.1 (AM5 round 1,
+    9 Dec 2026: "^[[Cy" counted as no): any other answer is asked again, at most APPROVAL_ASKS prompts, then no.
+    Input typed or pasted before the prompt is discarded: only an answer typed after it counts."""
     def approve(request) -> bool:
         write(request.describe())
         early = pending() if pending else ""
@@ -171,11 +180,18 @@ def make_approver(read_line: Callable[[str], str], write: Callable[[str], None],
             lines = len(early.strip().splitlines())
             write(f"  (ignored {lines} line(s) typed or pasted before this prompt; "
                   "only an answer typed now counts)")
-        try:
-            reply = read_line("Approve? [y/N] ")
-        except (EOFError, KeyboardInterrupt):
-            return False
-        approved = reply.strip().lower() in ("y", "yes")
+        approved = False
+        for ask in range(APPROVAL_ASKS):
+            try:
+                reply = read_line("Approve? [y/N] ")
+            except (EOFError, KeyboardInterrupt):
+                reply = "n"
+            answer = reply.strip().lower()
+            if answer in APPROVAL_YES + APPROVAL_NO:
+                approved = answer in APPROVAL_YES
+                break
+            if ask < APPROVAL_ASKS - 1:
+                write(f"  {reply.strip()!r} is not a valid answer: type y (yes) or n (no), then Enter")
         write("  approved" if approved else "  not approved; nothing was run")
         return approved
     return approve
