@@ -2283,7 +2283,7 @@ changed) -> PASSED, same numbers as d3plot_disp.py.
 
 ### T1.5a PyDyna model analysis: autonomous sandbox runs, validation, reuse, recovery (plan, 8 Dec 2026)
 
-Status: PLAN FOR REVIEW (user requirements 8 Dec 2026, sections 1-14 and the final objective). Nothing built yet. Goal: Champion answers arbitrary questions about LS-DYNA model files
+Status: FINAL PLAN FOR REVIEW (requirements 8 Dec 2026; decisions U1-U5 9 Dec 2026). Nothing built yet. Goal: Champion answers arbitrary questions about LS-DYNA model files
 by reusing or writing a script, checking it, running it in the M3 sandbox without a prompt when trusted code
 finds it inside existing permissions, repairing it at most twice, and answering only from validated result.json.
 Not a deck_counts feature; no template per question; no separate execution framework.
@@ -2420,60 +2420,118 @@ Proposed file changes:
   and manifest in git, SHA-256 per file). Tests tests/pydyna/test_t15a_*.py; docs/steps/pydyna-19-*.md.
 * Library store: ~/.champion/pydyna/library/ (mode 0700, links refused, written only by library.py).
 
-Acceptance criteria (T1.5a done when all hold, serverless and Linux):
-* AC1 With autonomous on, a model question on an authorized deck runs end to end with no prompt; with it off
-  (default) the same run asks once, as today.
-* AC2 Any path outside the grants, an expired grant, a write outside the run folder, a program, extra network or
-  a sandbox that is "none" or not usable -> ASK (permission class) or refused; never AUTO.
-* AC3 The decision is made by run_policy from computed facts; no model output (agent, reviewer) can turn ASK into
-  AUTO; a reviewer refusal or error -> ASK.
-* AC4 Every run (AUTO or ASK) has an audit row and run.json with authorization, inputs (resolved), read log
-  (labelled partial), exit code, contract result.
-* AC5 result.json v1.0 is validated (version, required fields, types, operation schema, size); missing / invalid
-  -> Run FAILED with the reason; the answer uses only validated values.
-* AC6 At most 1 run + 2 repairs per task per turn, every repair fully re-checked; a 4th run is refused by code;
-  after 2 failed repairs: stop, logs kept, cause and next action given; CR-22 unchanged.
-* AC7 The status block is built by code and always lists Static check, Sandbox test (NOT PERFORMED + reason),
-  Reference values, Model execution, Engineering correctness, Script acceptance, File reads (partial).
-* AC8 ENGINEERING_VERIFIED only with recorded evidence (user reference values matched, or an accepted procedure);
-  generated decks never set it; ACCEPTED only through /accept by the user at the terminal; another SHA voids it.
-* AC9 Linux: the node question on the 302 MiB deck answers with the count from result.json, the status block, no
-  prompt, a few model calls; a forced error repairs within 2 attempts; an unauthorized include path asks.
+User decisions on U1-U5 (9 Dec 2026), recorded:
+* U1 DPF network: option (a) now - DPF runs that need the host network keep explicit approval; no autonomous DPF
+  run based on Python-level socket limits. Option (c) later: isolate DPF networking so the sandbox reaches only
+  the authorized DPF server; autonomous DPF only after that is built and security-tested.
+* U2 DPF server file access: autonomy only when all server-side file access is constrained to authorized inputs;
+  bound inputs and checked literals are required but not sufficient while native DPF operations can open other
+  files, so DPF keeps approval; an approval never authorizes unrestricted file access (computed DataSources paths
+  are refused even with a yes); record server-side reads where possible; never claim complete read auditing.
+* U3 Verification: reference values with documented provenance; numeric comparison with stated tolerances; an
+  independent script must use a genuinely different method and have its own recorded validation evidence;
+  accepting a second script does not establish correctness; method-level verification (on reference decks) is
+  kept apart from verification of results for a specific model; method, evidence, inputs, tolerances and outcome
+  recorded; the LLM can never set ENGINEERING_VERIFIED.
+* U4 Grants: session grants end with the session; saved grants keep today's behaviour; optional expiry date/time;
+  expired grants fail closed; expansion needs fresh authorization; users can list and revoke grants (/access list,
+  /access remove, champion access list|remove, with the lifetime shown); enforced in code.
+* U5 execution.scripts.autonomous = false by default; enabled in the user's own config only after the CR-23
+  security tests pass on Linux; later a controlled option for other users; never bypasses the sandbox.
+* Clarifications: reuse make_script_tool; shared security checks only in shared code; every generated script is
+  untrusted, also when accepted; two repairs maximum; reviewer refusal, error or no clear verdict -> fail closed
+  (approval when interactive, else stop); non-interactive runs never perform anything needing approval; CR-23 in
+  small separately tested steps; M3, CR-11, CR-18, CR-21, CR-22 behaviour preserved. "Doctor line" = one
+  script-execution line in champion doctor (autonomy on/off, sandbox usable, why DPF runs ask); the wider Champion
+  Doctor v2 (installation, environment, dependencies, startup, repair) stays a separate future item.
 
-Regression (must stay green): the full suite (1156 serverless, about 1163 Linux) unchanged except intended test
-updates; M3 tests (static refusals, guard writes / processes / sockets, SHA change after approval, decline);
-M3e sandbox probes; CR-11 failure text; CR-18 audit lock fail-closed; CR-21; CR-22; T1.4a/e/g/i/j DPF and PyDyna run
-routes; CR-16 routes; non-interactive (-q, no approver) never runs anything that needs a yes.
+Acceptance criteria (revised 9 Dec 2026):
+* AC1 With autonomous on, a host-Python model run (PyDyna or plain Python) on authorized inputs runs end to end
+  without a prompt; with it off (default) it asks once as today. DPF runs always ask until DPF isolation (U1 c)
+  is built and tested.
+* AC2 Paths outside grants, expired grants, writes outside the run folder, programs, extra network, a sandbox
+  "none" or unusable -> ASK (permission class) or refused, never AUTO; a DPF script with a computed DataSources
+  path is refused, also with a yes (U2).
+* AC3 run_policy decides from facts computed by code; no model output (agent, reviewer) turns ASK into AUTO; a
+  reviewer refusal, error or unclear verdict -> ASK when interactive, refused when not.
+* AC4 Every run has an audit row and run.json: authorization decision and facts, resolved inputs, Python-level
+  read log labelled partial, DPF DataSources paths requested (server-side reads labelled not observed), exit code,
+  contract result.
+* AC5 result.json v1.0 validated (version, required fields, types, operation schema, size); missing / invalid ->
+  Run FAILED with the reason; answers use only validated values.
+* AC6 At most 1 run + 2 repairs per task per turn, enforced by code; each repair re-runs every check and the
+  policy; no repair widens permissions; after 2 failed repairs: stop, logs kept, cause and next action; CR-22
+  unchanged.
+* AC7 Status block built by code: Static check, Sandbox test (with NOT PERFORMED + reason), Reference values
+  (with tolerance), Model execution, Engineering correctness, Script acceptance, File reads (partial).
+* AC8 ENGINEERING_VERIFIED only with recorded evidence: reference values with provenance and tolerance, or an
+  independent method with its own evidence; method-level and model-level verification reported apart; generated
+  decks never verify; ACCEPTED only by /accept from the user at the terminal; another SHA voids acceptance.
+* AC9 Linux: the node question on the 302 MiB deck answers from result.json with the status block, no prompt, a
+  few model calls; a forced error repairs within 2 attempts; an unauthorized include path asks; a DPF run asks.
+* AC10 Grants: session grants end with the chat; an expired "until" grant fails closed; /access list shows the
+  lifetime; /access remove revokes at once.
+* AC11 autonomy is switched on in the user's config only after the CR-23 security tests pass on Linux.
 
-Security risks and mitigations:
-* S1 Generated code is untrusted: static check + guard + bwrap stay; autonomy never relaxes a check; native code
-  refused statically; residual: C code in allowed packages bypasses the audit hook (bwrap still bounds files and
-  namespaces).
+Regression (must stay green): full suite (1156 serverless, about 1163 Linux) except intended test updates; M3
+static refusals, guard writes / processes / sockets, SHA change after approval, decline; M3e sandbox probes;
+CR-11, CR-18 fail-closed, CR-21, CR-22; T1.4a/e/g/i/j DPF and PyDyna run routes; CR-16 routes; non-interactive
+(-q, no approver) never runs anything that needs a yes.
+
+Security risks and mitigations (revised 9 Dec 2026):
+* S1 Generated code is untrusted, also when accepted: every check runs on every run; native code refused
+  statically; residual: C code in allowed packages bypasses the audit hook (bwrap bounds files and namespaces).
 * S2 Path traversal / links / swapped files: resolve_input on the real path, links refused in the whole chain,
-  only grant folders are bound in bwrap (a later link to outside is unreadable for host-Python runs).
+  only grant folders bound in bwrap.
 * S3 *INCLUDE files outside grants: unreadable in the sandbox -> run error -> reported; never auto-granted.
-* S4 Untrusted output and model text (part titles, result strings) may carry prompt injection: result.json
-  validated and capped; status block from code; values passed as labelled data.
+* S4 Prompt injection through result.json strings or deck text: contract validation and caps; status block from
+  code; values passed as labelled data.
 * S5 Repair loops and cost: per-task run cap, CR-22, run time limit, orchestration.max_steps.
-* S6 Library poisoning: only library.py writes, owner-only folder, links refused, SHA per version, acceptance by
-  the user only.
-* S7 Test-data tampering: decks in git with SHA-256 in the manifest, checked before every trial run.
-* S8 Audit unavailable (CR-18): a run whose audit row cannot be written does not run (fail closed, unchanged).
-* S9 Other users: autonomy off by default; doctor shows the mode.
+* S6 Library poisoning: only library.py writes; owner-only folder; links refused; SHA per version; user-only
+  acceptance.
+* S7 Test-data tampering: decks in git with SHA-256 in the manifest, checked before each trial run; reference
+  values need provenance.
+* S8 Audit unavailable (CR-18): the run does not run (fail closed, unchanged).
+* S9 Other users: autonomy off by default; the doctor line shows the mode.
+* S10 DPF network (U1): DPF runs keep approval; isolation is future work.
+* S11 DPF server-side reads (U2): DPF keeps approval; DataSources paths must be bound inputs or checked literals,
+  also with approval; requested paths recorded, server reads not observed (stated).
+* S12 Approval is not unrestricted access: a yes covers the shown run only; it never widens read or write rights
+  beyond the shown grants.
+* S13 Expired or session grants reused after their end: checked on every policy decision (fail closed).
 
-Unresolved security concerns (user decision needed before CR-23b):
-* U1 DPF network: bwrap shares the host network for DPF runs; the guard can limit Python sockets to the DPF
-  server, but native code in a DPF script could reach any host. Options: (a) DPF runs stay ASK; (b) AUTO with the
-  Python-level limit (residual risk); (c) later: only the server reachable (a loopback proxy in the sandbox network
-  namespace), then AUTO.
-* U2 DPF server reads files outside the sandbox with the user's rights; AUTO only if every DataSources path is a
-  bound input or a checked literal and the script uses only the public ansys.dpf.core / post API (no
-  ansys.dpf.gate or low-level calls); a computed path -> ASK. Residual: time-of-check vs time-of-use on the server.
-* U3 What counts as an approved verification procedure and an independent calculation (proposal: user reference
-  values, or an ACCEPTED second library script with a different method).
-* U4 Grant lifetime defaults (proposal: session grants end with the chat; saved grants without "until" stay as
-  today; a new "until" option).
-* U5 Default of execution.scripts.autonomous (proposal: false; true in the user's own config).
+Final CR-23 implementation sequence (each a separate commit with its tests; review before start):
+Shared (main):
+1 CR-23.1 Grants and permission class: session grants, optional "until", expired = fail closed, lifetime in
+  /access list and champion access list, revoke via remove; approval class "permission" (policy/access.py,
+  access_commands.py, execution/approval.py). Tests: AC10, U4.
+2 CR-23.2 Safe input paths: policy/scope.resolve_input; the T1.4j literal-path check moved into
+  execution/scripts.py for every script tool (dpf_run.py uses it). Tests: E traversal, links, non-files, size.
+3 CR-23.3 Run policy: execution/run_policy.py (pure); scripts.py asks it before ask(); config
+  execution.scripts.autonomous (false), autonomous_tools (no DPF tool until isolation); reviewer veto / error ->
+  ASK or refuse; audit decision "auto" + run.json authorization; doctor script-execution line. Tests: D, C, J, AC1-3.
+4 CR-23.4 Input binding: ScriptRun.inputs -> CHAMPION_INPUTS, inputs listed in the prompt and run.json. Tests: E.
+5 CR-23.5 Read log: guard records Python-level opens to run.json "read_files" (partial). Tests: C, AC4.
+6 CR-23.6 After-run hook and per-task run cap (ScriptRun.after_run, max_runs_per_task 3, counter in the context,
+  reset per turn). Tests: F hook, G cap, CR-22 regression.
+7 CR-23.7 Routing: orchestrator model-question rule; runtime remembers model files named in recent turns and adds
+  a Champion note on a follow-up. Tests: A.
+8 CR-23.8 /accept and /library (chat + TUI) through a handler the specialist registers. Tests: H (command side).
+PyDyna (champion/specialists/pydyna/, after the shared step it needs):
+9 T1.5a-A results.py: contract v1.0 (after 6). Tests: F.
+10 T1.5a-B test_models.py + test_decks/v1 (generated, manifest with SHA-256) + reference decks (provenance,
+  expected values, tolerances). Tests: I.
+11 T1.5a-C model_run.py: run_model_script (make_script_tool, inputs, after_run contract, trial runs on test
+  decks); Model sub-agent, routes, description, group rules (after 3, 4, 7). Tests: A, B, C, E.
+12 T1.5a-D DPF: DataSources paths must be bound inputs or checked literals, also with approval; requested paths
+  in run.json; DPF stays ASK. Tests: S11, AC2.
+13 T1.5a-E Repair flow on the run cap: failure captured, cause, file_edit, all checks, rerun; stop after 2. Tests: G.
+14 T1.5a-F library.py: entries, states, verification records (method / model level, provenance, tolerance), reuse
+  checks (SHA, dependencies, static, grants, sandbox, contract) (after 8). Tests: H, I.
+15 T1.5a-G status block from run.json and library records. Tests: AC7, AC8.
+16 Linux acceptance (AC9-AC11); then autonomy on in the user's config.
+Future: DPF isolation (U1 c / U2): DPF server and sandbox in one network namespace that reaches only the server,
+server reads limited to the bound inputs; security tests; then DPF tools may enter autonomous_tools.
 
 
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
