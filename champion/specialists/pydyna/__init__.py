@@ -62,7 +62,7 @@ SCRIPT_WORDS = r"scripts?|code|python|\w+\.py|write|create|build|generate|deck"
 KEYWORD_ROUTES_BASE = rf"(?is)^(?!.*\b(?:{SCRIPT_WORDS}|{DPF_WORDS})\b).*\*[A-Za-z][A-Za-z0-9_]{{2,}}"
 # T1.5a-M0.4: a question that names a model file goes to the Model sub-agent, not to Keyword
 KEYWORD_ROUTES = (rf"(?is)^(?!.*{MODEL_FILE_WORDS})" + KEYWORD_ROUTES_BASE[5:],)
-MODEL_ROUTES = (MODEL_QUESTION_ROUTE,)
+MODEL_ROUTES = (MODEL_QUESTION_ROUTE,)  # + MODEL_RUN_ROUTE (CR-24.3), added below once RUN_ROUTE exists
 # T1.4e (Linux 2 Dec 2026: "Run energies.py" matched no route; Champion rewrote it, PyDyna claimed a
 # pending approval): "run <name>.py" goes to DPF-Core (only DPF scripts can run; run_dpf_script refuses others).
 RUN_ROUTE = (r"(?is)\b(?:run|re-?run|execute|launch)\b(?:\s+(?:the|my|this|that))?"
@@ -71,11 +71,16 @@ RUN_ROUTE = (r"(?is)\b(?:run|re-?run|execute|launch)\b(?:\s+(?:the|my|this|that)
 POST_WORDS = r"pydpf-post|dpf-post|dpf post"
 # T1.4g: a run request that names PyDyna or a deck goes to Code (run_pydyna_script); other runs stay with DPF-Core.
 PYDYNA_RUN_WORDS = r"pydyna|deck"
-CODE_ROUTES = (rf"(?is)^(?!.*\b(?:{DPF_WORDS})\b)(?!.*{RUN_ROUTE[5:]}).*\b(?:scripts?|python|\w+\.py)\b",
-               rf"(?is)^(?!.*\b(?:{DPF_WORDS})\b)(?=.*\b(?:{PYDYNA_RUN_WORDS})\b).*{RUN_ROUTE[5:]}")
+# CR-24.3 (AM5 round 1): Model's scripts are named model_<task>.py; running one goes to Model, never Code/DPF
+MODEL_SCRIPT = r"\bmodel_\w+\.py\b"
+NOT_MODEL_SCRIPT = rf"(?!.*{MODEL_SCRIPT})"
+MODEL_RUN_ROUTE = rf"(?is)(?=.*{MODEL_SCRIPT}){RUN_ROUTE[5:]}"
+CODE_ROUTES = (rf"(?is)^{NOT_MODEL_SCRIPT}(?!.*\b(?:{DPF_WORDS})\b)(?!.*{RUN_ROUTE[5:]}).*\b(?:scripts?|python|\w+\.py)\b",
+               rf"(?is)^{NOT_MODEL_SCRIPT}(?!.*\b(?:{DPF_WORDS})\b)(?=.*\b(?:{PYDYNA_RUN_WORDS})\b).*{RUN_ROUTE[5:]}")
+MODEL_ROUTES = MODEL_ROUTES + (MODEL_RUN_ROUTE,)
 DPF_POST_ROUTES = (rf"(?i)\b(?:{POST_WORDS})\b",)
 DPF_CORE_ROUTES = (rf"(?is)^(?!.*\b(?:{POST_WORDS})\b).*\b(?:{DPF_WORDS})\b",
-                   rf"(?is)^(?!.*\b(?:{POST_WORDS})\b)(?!.*\b(?:{PYDYNA_RUN_WORDS})\b).*{RUN_ROUTE[5:]}")
+                   rf"(?is)^{NOT_MODEL_SCRIPT}(?!.*\b(?:{POST_WORDS})\b)(?!.*\b(?:{PYDYNA_RUN_WORDS})\b).*{RUN_ROUTE[5:]}")
 
 
 # T1.4i (Linux 3 Dec 2026: for "Run energies.py" DPF-Core read the file and ran check_dpf_script before
@@ -186,7 +191,8 @@ CODE = SpecialistSpec(
                  "must build and the file name, or the script to check."),
     instructions=f"""You are PyDyna's Code sub-agent. You write PyDyna (ansys-dyna-core) Python scripts that
 build LS-DYNA decks, save them in the working folder and check them. You run a saved script only
-when the user's request asks to run it (T1.4g).
+when the user's request asks to run it (T1.4g). You never analyse the content of the user's LS-DYNA model
+files and never run model_*.py scripts: that is the Model sub-agent's work; say so and stop (CR-24.3).
 API
 - Only the offline API: `from ansys.dyna.core import Deck` and `from ansys.dyna.core import
   keywords as kwd`. Never DynaMech or any other ansys.dyna.core.pre or server API, even if a
@@ -421,13 +427,16 @@ There is no ready-made tool per question: you decide the method each time.
    the request or in a "[Champion note ...]" line. Do not add things the user did not ask for.
 2. Files: call model_files with the root deck. It lists every include file with a status (Champion checked the
    user's access). If the root is not readable, report that and stop.
-3. Method: when you need a card layout, look it up (lookup_keyword, keyword_fields); never guess field positions.
+3. Method: look at the model only with model_preview (size, keyword counts, at most 60 lines of one file or of
+   one keyword block) - never try to read whole model files; your script reads them (decks can be GBs). When you
+   need a card layout, look it up (lookup_keyword, keyword_fields); never guess field positions.
    Use plain Python (keyword text parsing) or PyDyna (lookup_api / search_pydyna_api) - whichever fits.
-4. Script: save it in the working folder (file_create, e.g. model_<task>.py). It must:
+4. Script: save it in the working folder with file_create; its name starts with model_ (model_<task>.py). It must:
    - take the files from model_files.json in its folder ({"root": ..., "files": [{"path", "status", ...}]}) and
      read only the files with status "ok", line by line (decks can be hundreds of MB);
    - follow the keyword format: "*" starts a keyword, "$" a comment line; fields are 10 characters wide or
-     comma separated; a "_TITLE" option has a title line before the first card;
+     comma separated; a "_TITLE" option has a title line before the first card - the keyword (with its
+     full name, e.g. *MAT_PIECEWISE_LINEAR_PLASTICITY_TITLE) still counts and its first card follows the title;
    - give every item its source file path (and line);
    - write result.json: {"schema_version": "1.0", "script_id": "<name>", "status": "success" or "failed",
      "inputs": {"model": <root>}, "method": "<one line>", "results": {...},
@@ -440,7 +449,9 @@ There is no ready-made tool per question: you decide the method each time.
      kept apart from what was observed), "proposed_corrections": [{"file", "line", "old", "new", "reason"}]}].
      "file" is a path from model_files.json; a failed check needs its findings; use "not_verified" when files
      were not read or the check cannot be decided - never "passed".
-5. Run: run_model_script(path=<script>, inputs=["model=<root deck>"]). Only that tool runs model scripts.
+5. Run: run_model_script(path=<script>, inputs=["model=<root deck>"]). Only that tool runs model scripts. When
+   you are asked to run an existing model_*.py, run it this way with the model the request or the Champion note
+   names (CR-24.3).
 6. A FAILED run: read the error, fix the script with file_edit and run it again. Champion allows 3 runs per user
    request in total; when it refuses, stop and report the last error and where run.log is. Never try to read
    other files or to get around a check.
@@ -452,8 +463,9 @@ There is no ready-made tool per question: you decide the method each time.
    corrections marked "proposed, not applied", and Champion's "Check status" lines copied exactly.
 8. Corrections (T1.5a-MC5): a proposed correction is only a proposal. Apply one only when the user asked to
    correct or fix the model (in this message, or by answering yes to your proposal). Then, per correction:
-   filesystem_read the file at the finding's line (file_hash for files of 100 MiB or more) for the exact text
-   and SHA-256, and call model_edit with that expected_sha256 - the only tool that changes a model file;
+   take old_text / new_text exactly from the check result's proposed_corrections (never read the model file
+   yourself, CR-24.5), expected_sha256 from file_hash of that file, and call model_edit - the only tool
+   that changes a model file;
    Champion shows the user the diff and asks every time. A "not approved" answer: stop, report the file as
    unchanged, do not try again. Never write or move model files any other way.
 9. Recheck after applied corrections: run_model_script again with the same script and model (it counts towards
@@ -482,7 +494,8 @@ PYDYNA = register_specialist(SpecialistSpec(
                  "LS-DYNA model file (.k, .key, .dyn, .inc) contains - nodes, elements, parts, materials, include "
                  "files, keyword references - with the user's words and the file path (CR-23.7)."),
     instructions="""You are PyDyna. You lead five sub-agents and send each part of the task to the right one:
-- model: every question about what an LS-DYNA model file and its includes contain (T1.5a-M0).
+- model: every question about what an LS-DYNA model file and its includes contain (T1.5a-M0), and every run of a
+  model_*.py script (CR-24.3). Never send model analysis to code.
 - keyword: LS-DYNA keyword cards, fields, material / contact / section choice, parameter checks.
 - code: PyDyna (ansys-dyna-core) scripts that build or change decks: written into the working
   folder and checked, never run; and checking PyDyna scripts.

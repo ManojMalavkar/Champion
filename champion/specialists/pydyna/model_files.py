@@ -6,8 +6,9 @@ keyword except ``*INCLUDE_PATH`` / ``*INCLUDE_PATH_RELATIVE`` names a file on it
 with `` +`` continues on the next one; ``*INCLUDE_TRANSFORM`` and others have more cards after it, which are not
 names). ``*INCLUDE_PATH`` lists folders to search; ``*INCLUDE_PATH_RELATIVE`` folders relative to the root deck's
 folder. A relative name is looked up in the including file's folder, the root deck's folder, then the include
-paths. Every candidate goes through the access check before Champion looks at it: a file in a folder without
-read access is reported as "not authorized" and never opened; a name found nowhere is "missing".
+paths. Every candidate goes through the access check before Champion looks at it, in that order: the first
+candidate without read access makes the include "not authorized" (LS-DYNA would take that file if it is there;
+Champion cannot look, and never opens it); a name found nowhere is "missing".
 
 The scan reads only keyword lines and the lines right after an include keyword, line by line (large decks are
 fine). Limits: MAX_FILES files, MAX_DEPTH levels; a file included again (or in a cycle) is listed once.
@@ -129,13 +130,15 @@ def model_tree(context, root: str) -> list[ModelFile]:
 
 
 def _resolve(context, name, keyword, line, current, root_dir, folders, depth, listed, limit, queue) -> ModelFile:
-    denied, missing = [], []
+    missing = []
     for candidate in _candidates(name, current, root_dir, folders):
         try:
             check_path(context.level, context.working_directory, str(candidate), "read")
         except PolicyDenied as exc:
-            denied.append(str(exc))
-            continue
+            # AM5 kit (9 Dec 2026): LS-DYNA would use this place if the file is there; Champion cannot look, so
+            # the include is "not authorized" (a later readable match could be the wrong file)
+            return ModelFile(name, DENIED, str(current), line, name, keyword, depth,
+                             f"{exc}" + (f" (looked first in: {', '.join(missing)})" if missing else ""))
         if not os.path.lexists(candidate):
             missing.append(str(candidate))
             continue
@@ -151,10 +154,7 @@ def _resolve(context, name, keyword, line, current, root_dir, folders, depth, li
             queue.append((real, depth))
         reason = "" if depth < MAX_DEPTH else f"its own includes not followed: more than {MAX_DEPTH} levels"
         return ModelFile(str(real), OK, str(current), line, name, keyword, depth, reason, real.stat().st_size)
-    if denied and not missing:
-        return ModelFile(name, DENIED, str(current), line, name, keyword, depth, denied[0])
-    tried = missing + [f"(no read access: {d})" for d in denied]
-    return ModelFile(name, MISSING, str(current), line, name, keyword, depth, "not found; looked for " + "; ".join(tried))
+    return ModelFile(name, MISSING, str(current), line, name, keyword, depth, "not found; looked for " + "; ".join(missing))
 
 
 def _relative(path: str, root_dir: str) -> str:
@@ -256,3 +256,71 @@ def make_model_files_tool():
         return await run_guarded(ctx, "model_files", audit, action)
 
     return function_tool(model_files, is_enabled=requires("read"))
+
+
+# CR-24.5 (AM5 round 1: the Model sub-agent read every model file with filesystem_read before writing its script;
+# for a 302 MiB deck that cannot work): a bounded preview and keyword counts, computed by Champion in one pass.
+PREVIEW_MAX_LINES = 60
+PREVIEW_LINE_CHARS = 120
+PREVIEW_KEYWORDS = 60
+
+
+def preview(context, path: str, keyword: str = "", lines: int = 30) -> str:
+    """Size, line count, keyword counts and at most ``lines`` lines (the start, or the first ``keyword`` block)."""
+    check_path(context.level, context.working_directory, path, "read")
+    target = Path(os.path.realpath(Path(context.working_directory) / os.path.expanduser(path)))
+    if not target.is_file():
+        raise PolicyDenied(f"{path} is not a regular file")
+    lines = max(1, min(int(lines or 30), PREVIEW_MAX_LINES))
+    wanted = keyword.strip().upper().lstrip("*")
+    counts: dict[str, int] = {}
+    shown: list[str] = []
+    start = 0
+    total = 0
+    with open(target, "r", encoding="utf-8", errors="replace") as handle:
+        for number, line in enumerate(handle, start=1):
+            total = number
+            if line.startswith("*"):
+                name = line[1:].split()[0].split(",")[0].upper() if line[1:].split() else ""
+                counts[name] = counts.get(name, 0) + 1
+                if wanted and not start and (name == wanted or name.startswith(wanted + "_")):
+                    start = number
+            if (not wanted and number <= lines) or (start and number < start + lines):
+                shown.append(f"{number:>8}: {line.rstrip()[:PREVIEW_LINE_CHARS]}")
+    top = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:PREVIEW_KEYWORDS]
+    out = [f"Preview of {target} (Champion read it once; only these lines reach you):",
+           f"size {target.stat().st_size} bytes, {total} lines, {sum(counts.values())} keyword lines, "
+           f"{len(counts)} different keywords",
+           "Keyword counts: " + ", ".join(f"*{k} {v}" for k, v in top) + (" ..." if len(counts) > len(top) else "")]
+    if wanted and not start:
+        out.append(f"*{wanted} does not occur in this file.")
+    elif shown:
+        out.append(f"Lines {'from the first *' + wanted if wanted else 'from the start'} (at most {lines}):")
+        out += shown
+    return "\n".join(out)
+
+
+def make_model_preview_tool():
+    """The agent tool ``model_preview(path, keyword, lines)`` (read right)."""
+    from agents import function_tool
+
+    from champion.policy.tool_policy import ToolRule, has_rule, register
+    from champion.tools.guard import requires, run_guarded
+
+    if not has_rule("model_preview"):
+        register(ToolRule("model_preview", "read", "Preview an LS-DYNA model file: a few lines and keyword counts"))
+
+    async def model_preview(ctx: RunContextWrapper, path: str, keyword: str = "", lines: int = 30) -> str:
+        """Look at an LS-DYNA model file without loading it: its size, line count, how often each keyword occurs,
+        and at most 60 lines - the start of the file, or the first block of one keyword (e.g. "*PART", "*MAT").
+        Use it to learn the file's format before writing a script; the script reads the whole model.
+
+        Args:
+            path: A model file (root deck or include) the user may read.
+            keyword: Optional keyword whose first block to show, with or without "*"; "" = the start of the file.
+            lines: How many lines to show (1-60, default 30).
+        """
+        audit = {"path": path, "keyword": keyword, "lines": lines}
+        return await run_guarded(ctx, "model_preview", audit, lambda: preview(ctx.context, path, keyword, lines))
+
+    return function_tool(model_preview, is_enabled=requires("read"))

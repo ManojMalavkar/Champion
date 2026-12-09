@@ -41,7 +41,9 @@ def test_refused_runs_do_not_count(env):
 
 
 def test_a_new_user_task_starts_again():
-    assert "self.context.task_runs = []" in inspect.getsource(ChampionRuntime.ask)
+    from champion.core import requests  # CR-24.2: a new request (not a confirmation) resets the count
+    assert "begin_turn(self.context, text)" in inspect.getsource(ChampionRuntime.ask)
+    assert "context.task_runs = []" in inspect.getsource(requests.begin_turn)
 
 
 def test_the_limit_is_configurable_and_checked(tmp_path):
