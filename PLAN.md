@@ -2506,6 +2506,44 @@ Security risks and mitigations (revised 9 Dec 2026):
   beyond the shown grants.
 * S13 Expired or session grants reused after their end: checked on every policy decision (fail closed).
 
+T1.5a-M0 EARLY END-TO-END MILESTONE (user, 9 Dec 2026; before steps 8-15): the user asks an engineering question
+about an LS-DYNA model and Champion works out how to answer it. First acceptance example: "extract all materials"
+with material ID, keyword type and the source include-file path. A general model-analysis workflow, not a
+material feature: no per-question template or tool. Must follow recursive *INCLUDE and check access for every
+referenced file; a missing or unauthorized include is reported explicitly, never silently skipped. Security
+checks and the 3-run limit stay; autonomy stays off (each run asks) until Linux acceptance. Library, automatic
+repair, verification and the full status block follow later.
+Minimum implementation (each a separate tested commit):
+* M0.1 CR-23.9 (shared): read allow-list for runs with bound inputs (ScriptRun.reads_only_inputs): the guard refuses
+  Python-level reads outside the run folder, Champion's Python and packages, system folders (/usr /lib /lib64 /etc
+  /proc /sys /dev) and the bound inputs. bwrap stays the OS boundary; under sandbox: none (approved runs only) this
+  is the Python-level check.
+* M0.2 T1 pydyna/model_files.py (trusted code): the include tree of a root deck - *INCLUDE, *INCLUDE_PATH,
+  *INCLUDE_PATH_RELATIVE, *INCLUDE_TRANSFORM (file name on the next data line, " +" continuation), relative names
+  from the including file's folder, the root folder and the include paths; recursive with cycle and depth limits;
+  every file through resolve_input -> status ok / missing / not authorized (reason) / cycle; agent tool model_files.
+* M0.3 T1 run_model_script (make_script_tool with inputs): Champion binds the root deck and every authorized include
+  (CHAMPION_INPUTS model=..., CHAMPION_MODEL_FILES = the tree with statuses), reads limited to them (M0.1), static
+  check + PyDyna API check when ansys.dyna is imported, reviewer, result.json minimum check (schema_version "1.0",
+  status, inputs, method, results) via after_run, and Champion's own lines "Include files not read: ... (missing /
+  not authorized)" from the tree (not from the script).
+* M0.4 T1 Model sub-agent (pydyna_model) in the PyDyna group: interprets the question, looks up keyword cards when
+  needed, writes a task-specific plain-Python (or PyDyna) script reading the files from CHAMPION_MODEL_FILES,
+  checks and runs it, answers only from result.json and Champion's lines; route = MODEL_QUESTION_ROUTE; the Keyword
+  sub-agent route no longer takes questions that name a model file.
+Acceptance (M0):
+* AM1 serverless: a generated deck tree (root, nested relative includes, an *INCLUDE_PATH folder, a missing include,
+  an include in a folder without read access) -> model_files lists every file with the right status.
+* AM2 serverless: a script written to the Model instructions extracts materials (ID, keyword, source file) through
+  run_model_script; result.json validated; every material of the authorized files found; the missing and the
+  unauthorized include reported by Champion; no material invented.
+* AM3 serverless: a script that opens the unauthorized include itself is stopped by the guard; a script without
+  result.json fails; the 3-run limit holds.
+* AM4 serverless: "Extract all materials from <deck> ..." routes to PyDyna and to the Model sub-agent word for word.
+* AM5 Linux (user, live model): the materials question on a real deck with includes answers with real IDs, keyword
+  types and include paths after one approval; a second question (parts, nodes or the include hierarchy) works with
+  no change to Champion.
+
 Final CR-23 implementation sequence (each a separate commit with its tests; review before start):
 Progress (9 Dec 2026, serverless): step 1 CR-23.1 DONE 37778f7 (8 tests; 2 fail with the fail-closed filter off;
 suite 1164 passed, 7 skipped); step 2 CR-23.2 DONE 6db2426 (13 tests; 1 fails with the shared literal check off;
@@ -2513,7 +2551,8 @@ suite 1177 passed, 7 skipped); step 3 CR-23.3 DONE 3e961f4 + 46f99aa (20 tests; 
 config.example.yaml, the example test failed, fixed in 46f99aa; 14 fail with an always-auto policy; suite 1197);
 step 4 CR-23.4 DONE dcf515f (13 tests; 5 fail with its checks removed; suite 1210); step 5 CR-23.5 DONE 038aa45
 (2 tests; 1 fails with the read hook off; suite 1212); step 6 CR-23.6 DONE 7a4450b (7 tests; 4 fail with the limit
-and fail switch removed; suite 1219 passed, 7 skipped). Steps 7-16 open; Linux checks of 1-6 pending; autonomy
+and fail switch removed; suite 1219 passed, 7 skipped). step 7 CR-23.7 DONE 12044d6 (13 tests; 6 fail with the route removed; suite 1232 passed, 7
+skipped). Next: T1.5a-M0 (M0.1-M0.4), then steps 8-16; Linux checks of 1-7 pending; autonomy
 not enabled in any configuration (default false).
 Shared (main):
 1 CR-23.1 Grants and permission class: session grants, optional "until", expired = fail closed, lifetime in
