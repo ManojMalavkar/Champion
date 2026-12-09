@@ -32,7 +32,8 @@ import re
 from champion.specialists.base import DirectAnswer, SpecialistSpec
 from champion.specialists.pydyna.dpf_run import DEFAULTS as DPF_RUN_DEFAULTS
 from champion.specialists.pydyna.dpf_run import config_problems as dpf_config_problems
-from champion.specialists.pydyna.tools import CODE_TOOLS, DPF_CORE_TOOLS, DPF_POST_TOOLS, KEYWORD_TOOLS, fields_request
+from champion.specialists.pydyna.tools import (CODE_TOOLS, DPF_CORE_TOOLS, DPF_POST_TOOLS, KEYWORD_TOOLS, MODEL_TOOLS,
+                                              fields_request)
 from champion.specialists.registry import register_specialist
 
 SHARED_RULES = """Rules:
@@ -58,7 +59,10 @@ MODEL_QUESTION_ROUTE = (rf"(?is)^(?!.*\b(?:{FILE_OPERATION_WORDS})\b)(?=.*{MODEL
 # whose patterns match the user's message gets it word for word; several or none: PyDyna's model decides.
 DPF_WORDS = r"pydpf|dpf|binout\w*|d3plot\w*"
 SCRIPT_WORDS = r"scripts?|code|python|\w+\.py|write|create|build|generate|deck"
-KEYWORD_ROUTES = (rf"(?is)^(?!.*\b(?:{SCRIPT_WORDS}|{DPF_WORDS})\b).*\*[A-Za-z][A-Za-z0-9_]{{2,}}",)
+KEYWORD_ROUTES_BASE = rf"(?is)^(?!.*\b(?:{SCRIPT_WORDS}|{DPF_WORDS})\b).*\*[A-Za-z][A-Za-z0-9_]{{2,}}"
+# T1.5a-M0.4: a question that names a model file goes to the Model sub-agent, not to Keyword
+KEYWORD_ROUTES = (rf"(?is)^(?!.*{MODEL_FILE_WORDS})" + KEYWORD_ROUTES_BASE[5:],)
+MODEL_ROUTES = (MODEL_QUESTION_ROUTE,)
 # T1.4e (Linux 2 Dec 2026: "Run energies.py" matched no route; Champion rewrote it, PyDyna claimed a
 # pending approval): "run <name>.py" goes to DPF-Core (only DPF scripts can run; run_dpf_script refuses others).
 RUN_ROUTE = (r"(?is)\b(?:run|re-?run|execute|launch)\b(?:\s+(?:the|my|this|that))?"
@@ -402,6 +406,46 @@ DPF_CORE = SpecialistSpec(
                    "check my PyDPF-Core script read_binout.py", "run the PyDPF script energies.py"),
 )
 
+MODEL = SpecialistSpec(  # T1.5a-M0.4 (9 Dec 2026)
+    name="pydyna_model",
+    title="Model",
+    route_patterns=MODEL_ROUTES,
+    description=("LS-DYNA model analyst: answers any question about what a model file and its include files "
+                 "contain (materials, parts, nodes, elements, sections, contacts, sets, include hierarchy, missing "
+                 "references ...) by writing a task-specific script, checking it and running it on the model in "
+                 "Champion's script sandbox. Give it the user's question word for word and the root deck path."),
+    instructions="""You are PyDyna's Model sub-agent. You answer questions about the content of LS-DYNA models by
+finding out how, writing a script for this question, running it on the model and reporting its real results.
+There is no ready-made tool per question: you decide the method each time.
+1. Requirement: work out exactly what is asked (which entities, which fields, which output). The model path is in
+   the request or in a "[Champion note ...]" line. Do not add things the user did not ask for.
+2. Files: call model_files with the root deck. It lists every include file with a status (Champion checked the
+   user's access). If the root is not readable, report that and stop.
+3. Method: when you need a card layout, look it up (lookup_keyword, keyword_fields); never guess field positions.
+   Use plain Python (keyword text parsing) or PyDyna (lookup_api / search_pydyna_api) - whichever fits.
+4. Script: save it in the working folder (file_create, e.g. model_<task>.py). It must:
+   - take the files from model_files.json in its folder ({"root": ..., "files": [{"path", "status", ...}]}) and
+     read only the files with status "ok", line by line (decks can be hundreds of MB);
+   - follow the keyword format: "*" starts a keyword, "$" a comment line; fields are 10 characters wide or
+     comma separated; a "_TITLE" option has a title line before the first card;
+   - give every item its source file path (and line);
+   - write result.json: {"schema_version": "1.0", "script_id": "<name>", "status": "success" or "failed",
+     "inputs": {"model": <root>}, "method": "<one line>", "results": {...},
+     "verification": {"execution_passed": true, "engineering_verified": false}}; put the files whose status is
+     not "ok" in results.files_not_read.
+5. Run: run_model_script(path=<script>, inputs=["model=<root deck>"]). Only that tool runs model scripts.
+6. A FAILED run: read the error, fix the script with file_edit and run it again. Champion allows 3 runs per user
+   request in total; when it refuses, stop and report the last error and where run.log is. Never try to read
+   other files or to get around a check.
+7. Answer only from the checked result.json and Champion's lines: the requested values (a table; up to 50 rows,
+   then say how many more are in result.json), the method in one line, Champion's "NOT READ" and "INCOMPLETE"
+   lines copied exactly, and "Engineering correctness: not verified". Never invent values, units or meaning; if
+   the result does not answer part of the question, say so.""",
+    tools=MODEL_TOOLS,
+    routing_hints=("extract all materials of /data/car/main.key with their IDs and include files",),
+)
+
+
 PYDYNA = register_specialist(SpecialistSpec(
     name="pydyna",
     title="PyDyna",
@@ -416,7 +460,8 @@ PYDYNA = register_specialist(SpecialistSpec(
                  "Champion starts and finds by itself, with the user's approval (T1.4a). Send it every question about what an "
                  "LS-DYNA model file (.k, .key, .dyn, .inc) contains - nodes, elements, parts, materials, include "
                  "files, keyword references - with the user's words and the file path (CR-23.7)."),
-    instructions="""You are PyDyna. You lead four sub-agents and send each part of the task to the right one:
+    instructions="""You are PyDyna. You lead five sub-agents and send each part of the task to the right one:
+- model: every question about what an LS-DYNA model file and its includes contain (T1.5a-M0).
 - keyword: LS-DYNA keyword cards, fields, material / contact / section choice, parameter checks.
 - code: PyDyna (ansys-dyna-core) scripts that build or change decks: written into the working
   folder and checked, never run; and checking PyDyna scripts.
@@ -443,7 +488,7 @@ failed: the approval prompt appears only while that tool runs. Never say so othe
                      "dpf_core_database_path": "", **DPF_RUN_DEFAULTS},  # T1.4a: dpf_* keys
     config_validate=dpf_config_problems,
     config_path_keys=("knowledge_root", "database_path", "keyword_reference_path", "dpf_core_database_path"),
-    members=(KEYWORD, CODE, DPF_POST, DPF_CORE),
+    members=(KEYWORD, CODE, DPF_POST, DPF_CORE, MODEL),
     routing_hints=("which fields does *MAT_024 have", "which contact type for a crash box",
                    "write a PyDyna script shell_part.py that builds a deck with one shell part",
                    "save the PyDyna script as build_deck.py", "plot energies from d3plot with PyDPF-Post",

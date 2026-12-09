@@ -837,3 +837,13 @@ DPF_FILE_TOOLS = (DPF_CHECKS[0], filesystem_read,
                   run_dpf_script)  # T1.4a: runs a checked script on the DPF server, with the user's approval
 DPF_POST_TOOLS = (search_pydpf_post, docs_hits, dpf_template, lookup_dpf_api, find_dpf_operators, *DPF_FILE_TOOLS)
 DPF_CORE_TOOLS = (search_pydpf_core, docs_hits, dpf_template, lookup_dpf_api, find_dpf_operators, *DPF_FILE_TOOLS)
+
+# T1.5a-M0.4: the Model sub-agent - LS-DYNA model questions answered by a task-specific script run on the model
+from champion.specialists.pydyna.model_files import make_model_files_tool  # noqa: E402
+from champion.specialists.pydyna.model_run import run_model_script  # noqa: E402
+
+model_files = make_model_files_tool()
+MODEL_CHECKS = (guard.validator_tool(code_check),)
+MODEL_TOOLS = (model_files, lookup_keyword, keyword_fields, search_keyword, lookup_api, search_pydyna_api,
+               filesystem_read, *(guard.write_tool(tool, MODEL_CHECKS) for tool in (file_create, file_edit, file_write)),
+               MODEL_CHECKS[0], run_model_script)

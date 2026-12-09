@@ -20,4 +20,4 @@ Tests `tests/pydyna/test_t15a_m0_model_run.py` (7, AM2 + AM3) with the plain-Pyt
 `tests/pydyna/m0_materials_script.py`: all 6 materials of the readable files with ID, keyword and source file
 (the unauthorized include's material absent), NOT READ lines, a script opening the unauthorized include or an
 unbound readable file is stopped by the guard, missing / invalid result.json fails, only `model=`, a root without
-access is refused, the 3-run limit. With reads_only_inputs and the contract check off, 4 fail (checked).
+access is refused, the 3-run limit. With reads_only_inputs and the contract check off, 5 fail (checked).

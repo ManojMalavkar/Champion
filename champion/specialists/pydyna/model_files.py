@@ -19,6 +19,8 @@ import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from agents import RunContextWrapper
+
 from champion.policy.scope import PolicyDenied, check_path, resolve_input
 
 MAX_FILES, MAX_DEPTH = 2000, 30
@@ -167,7 +169,7 @@ def describe(files: list[ModelFile]) -> str:
 
 def make_model_files_tool():
     """The agent tool ``model_files(path)``: the include tree with statuses (read right; nothing is run)."""
-    from agents import RunContextWrapper, function_tool
+    from agents import function_tool
 
     from champion.policy.tool_policy import ToolRule, has_rule, register
     from champion.tools.guard import requires, run_guarded
