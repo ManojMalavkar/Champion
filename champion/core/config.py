@@ -192,7 +192,7 @@ DEFAULTS: dict[str, Any] = {
 OPEN_SECTIONS = {"agents", "mcp.servers", "kb.sources", "coder.checks"}
 # coder.check_env: variables copied from Champion's environment into run_check only
 # (for example LD_LIBRARY_PATH for a Python built with shared libraries). These stay fixed:
-CHECK_ENV_FIXED = {"PATH", "HOME", "LANG", "LC_ALL", "TZ", "LD_PRELOAD", "LD_AUDIT", "PYTHONSTARTUP",
+CHECK_ENV_FIXED = {"CHAMPION_INPUTS", "PATH", "HOME", "LANG", "LC_ALL", "TZ", "LD_PRELOAD", "LD_AUDIT", "PYTHONSTARTUP",
                    "BASH_ENV", "ENV"}
 SECRET_NAME = r"TOKEN|SECRET|PASSW|KEY|CREDENTIAL|AUTH|COOKIE|SESSION"
 

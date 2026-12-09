@@ -261,6 +261,50 @@ def literal_path_findings(context: ChampionContext, text: str) -> list[Finding]:
     return findings
 
 
+# CR-23.4 (T1.5a): inputs bound to a run. The tool call names them (name=path); trusted code resolves each with
+# policy.scope.resolve_input (read right, ended grants, no link, real path, regular file, size) before any prompt,
+# checks the same file again just before the run, and gives them to the script as CHAMPION_INPUTS (JSON
+# {name: path}). The OS sandbox binds only granted folders, so a bound input is readable there and nothing else
+# is added. The same checked script can run on a test deck and on the user's model.
+INPUT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,39}")
+MAX_INPUTS = 20
+
+
+def _identity(path: str) -> tuple:
+    info = os.lstat(path)
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+
+
+def parse_inputs(values) -> dict:
+    """``["model=/data/a.k", ...]`` -> ``{"model": "/data/a.k"}``; a bad entry raises PolicyDenied."""
+    found = {}
+    for value in values or ():
+        name, sep, path = str(value).partition("=")
+        if not sep or not INPUT_NAME.fullmatch(name.strip()) or not path.strip():
+            raise PolicyDenied(f"input {value!r} must be name=path (name: letters, digits, _)")
+        if name.strip() in found:
+            raise PolicyDenied(f"input {name.strip()} is given twice")
+        found[name.strip()] = path.strip()
+    return found
+
+
+def bind_inputs(context: ChampionContext, inputs: dict | None) -> dict:
+    from champion.policy.scope import resolve_input
+
+    if not inputs:
+        return {}
+    if len(inputs) > MAX_INPUTS:
+        raise PolicyDenied(f"at most {MAX_INPUTS} inputs")
+    limit = context.config.get("files.max_model_bytes")
+    bound = {}
+    for name, path in inputs.items():
+        if not INPUT_NAME.fullmatch(str(name)):
+            raise PolicyDenied(f"input name {name!r} must be letters, digits and _")
+        real = resolve_input(context.level, context.working_directory, str(path), max_bytes=limit)
+        bound[name] = {"path": str(real), "identity": _identity(str(real))}
+    return bound
+
+
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -329,7 +373,8 @@ def runs_root(context: ChampionContext, runs_folder: str | None = None) -> Path:
     return check_path(context.level, context.working_directory, name, "edit")
 
 
-def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict | None = None) -> str:
+def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict | None = None,
+               inputs: dict | None = None) -> str:
     audit = audit if audit is not None else {}
     if not context.level.allows("edit"):
         raise PolicyDenied(f"access level {context.level.name} does not allow script runs (they run code and "
@@ -350,6 +395,12 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
         findings += list(check(text))
     audit.update({"path": str(file), "sha256": digest, "backend": backend.name,
                   "findings": [str(f) for f in findings][:20]})
+    try:
+        bound = bind_inputs(context, inputs)  # CR-23.4: before any prompt or run folder
+    except PolicyDenied as exc:
+        return f"Not run: an input of {file.name} is not allowed: {exc}. Nothing was run."
+    if bound:
+        audit["inputs"] = {n: b["path"] for n, b in bound.items()}
     errors = [f for f in findings if f.level == "error"]
     if errors:
         return "\n".join([f"Not run: the static check found {len(errors)} error(s) in {file.name} "
@@ -366,6 +417,8 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
     env = {n: os.environ[n] for n in backend.env_names if n in os.environ}
     env["TMPDIR"] = str(run / "tmp")
     env["PYTHONUNBUFFERED"] = "1"  # CR-21: output printed before a crash is kept (Linux 7 Dec 2026: lost)
+    if bound:  # CR-23.4 (fixed by Champion; config cannot pass this name)
+        env["CHAMPION_INPUTS"] = json.dumps({n: b["path"] for n, b in bound.items()})
     box = None
     if context.config.get("execution.scripts.sandbox") == "bwrap":  # M3e: fail closed before any model or prompt
         from champion.execution import sandbox
@@ -398,17 +451,22 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
     decision = decide(context.config, tool=spec.tool, network=backend.allow_network, sandbox=box,
                       findings=findings, review=review)
     audit["authorization"] = decision.as_dict()
+    inputs_text = ", ".join(f"{n}={b['path']}" for n, b in bound.items())
     if not decision.auto:
         ask(context, ApprovalRequest(spec.tool, backend.interpreter, argv, "check", str(run), context.level.name,
-                                     (str(file), str(run)),
+                                     (str(file), str(run), *(b["path"] for b in bound.values())),
                                      note=f"runs {file.name} (SHA-256 {digest[:16]}...) with {backend.describe()} in a "
                                           f"new run folder; it may write only there; "
                                           f"{box.describe() if box else 'NO OS sandbox (execution.scripts.sandbox: none)'}; "
                                           f"{summary}"
-                                          f"{'; ' + note if note else ''}"))
+                                          f"{'; ' + note if note else ''}"
+                                          f"{'; inputs (read-only): ' + inputs_text if bound else ''}"))
     again = _read(file)
     if _sha(again) != digest:
         raise ToolError(f"not run: {file.name} changed after the check and approval; ask again")
+    for name, entry in bound.items():  # CR-23.4: the same file as checked (no swap after the check)
+        if _identity(entry["path"]) != entry["identity"]:
+            raise ToolError(f"not run: input {name} ({entry['path']}) changed after the check; ask again")
     (run / "tmp").mkdir(parents=True)
     script = run / file.name
     script.write_bytes(data)
@@ -446,6 +504,7 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
               "interpreter": backend.interpreter, "run_folder": str(run), "exit_code": result.exit_code,
               "crash": crash_note(result.exit_code).strip(" ()") or None,  # CR-21
               "authorization": audit.get("authorization"),  # CR-23.3
+              "inputs": {n: {"path": b["path"], "size": b["identity"][2]} for n, b in bound.items()},  # CR-23.4
               "timed_out": result.timed_out, "seconds": round(result.seconds, 2), "started": started,
               "passed": passed, "findings": [str(f) for f in findings],
               "review": review.as_dict() if review is not None else None,
@@ -493,8 +552,9 @@ def _record_change(context: ChampionContext, tool: str, run: Path, exit_code: in
 
 def make_script_tool(name: str, backend: Callable[[ChampionContext], ExecutionBackend], description: str,
                      extra_checks: Iterable[Callable[[str], list[Finding]]] = (), note: str = "",
-                     reviewer: Callable[[ChampionContext], Any] | None = None):
-    """A tool ``name(path)`` for an agent (tracks); right ``edit``, approval every run."""
+                     reviewer: Callable[[ChampionContext], Any] | None = None, with_inputs: bool = False):
+    """A tool ``name(path)`` for an agent (tracks); right ``edit``; approval as the run policy decides (CR-23.3).
+    CR-23.4: ``with_inputs`` adds ``inputs`` (a list of name=path) bound to the run."""
     from champion.policy.tool_policy import ToolRule, has_rule, register
     from champion.tools.guard import requires, run_guarded
 
@@ -502,22 +562,41 @@ def make_script_tool(name: str, backend: Callable[[ChampionContext], ExecutionBa
         register(ToolRule(name, "edit", description.split(".")[0][:120], approval="always"))
     checks = tuple(extra_checks)
 
-    async def tool(ctx: RunContextWrapper[ChampionContext], path: str) -> str:
+    def run(ctx, path: str, inputs) -> Any:
         audit: dict = {"path": path}
 
         def action() -> str:
             spec = ScriptRun(name, backend(ctx.context), checks, note=note,
                              reviewer=reviewer(ctx.context) if reviewer is not None else None)
-            return run_script(ctx.context, path, spec, audit)
+            try:
+                given = parse_inputs(inputs)
+            except PolicyDenied as exc:
+                return f"Not run: {exc}. Nothing was run."
+            return run_script(ctx.context, path, spec, audit, inputs=given)
 
-        return await run_guarded(ctx, name, audit, action)
+        return run_guarded(ctx, name, audit, action)
 
-    tool.__name__ = name
-    tool.__doc__ = f"""{description}
+    if with_inputs:
+        async def tool(ctx: RunContextWrapper[ChampionContext], path: str, inputs: list[str] | None = None) -> str:
+            return await run(ctx, path, inputs)
+
+        tool.__doc__ = f"""{description}
+
+    Args:
+        path: The saved script; relative paths start at the working folder.
+        inputs: Input files for the script as name=path (for example model=/data/car.k); the script reads them
+            from the CHAMPION_INPUTS environment variable (JSON name -> path). Each must be readable for the user.
+    """
+    else:
+        async def tool(ctx: RunContextWrapper[ChampionContext], path: str) -> str:
+            return await run(ctx, path, None)
+
+        tool.__doc__ = f"""{description}
 
     Args:
         path: The saved script; relative paths start at the working folder.
     """
+    tool.__name__ = name
     return function_tool(tool, name_override=name, is_enabled=requires("edit"))
 
 
