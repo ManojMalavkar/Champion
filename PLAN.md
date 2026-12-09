@@ -2552,7 +2552,10 @@ config.example.yaml, the example test failed, fixed in 46f99aa; 14 fail with an 
 step 4 CR-23.4 DONE dcf515f (13 tests; 5 fail with its checks removed; suite 1210); step 5 CR-23.5 DONE 038aa45
 (2 tests; 1 fails with the read hook off; suite 1212); step 6 CR-23.6 DONE 7a4450b (7 tests; 4 fail with the limit
 and fail switch removed; suite 1219 passed, 7 skipped). step 7 CR-23.7 DONE 12044d6 (13 tests; 6 fail with the route removed; suite 1232 passed, 7
-skipped). Next: T1.5a-M0 (M0.1-M0.4), then steps 8-16; Linux checks of 1-7 pending; autonomy
+skipped). T1.5a-M0 built: M0.1 CR-23.9 08d2d29 (2 tests),
+M0.2 f8962df (4 tests, AM1), M0.3 b06fecf incl. shared CR-23.10 expand_inputs hook (7 tests, AM2 + AM3), M0.4
+39a5226 (8 tests, AM4); suite 1253 passed, 7 skipped. AM5 (Linux, live model) pending. Then steps 8-16; Linux
+checks of 1-7 and M0 pending; autonomy
 not enabled in any configuration (default false).
 Shared (main):
 1 CR-23.1 Grants and permission class: session grants, optional "until", expired = fail closed, lifetime in

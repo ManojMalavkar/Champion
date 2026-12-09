@@ -13,6 +13,6 @@ filesystem_read, file_create / file_edit / file_write (code_check on every write
 Routes: MODEL_QUESTION_ROUTE (a model file path + a content word, no file-operation word); the Keyword route no
 longer takes messages that name a model file.
 
-Tests `tests/pydyna/test_t15a_m0_model_agent.py` (9, AM4); `test_pydyna_tools` updated for five sub-agents and the
+Tests `tests/pydyna/test_t15a_m0_model_agent.py` (8, AM4); `test_pydyna_tools` updated for five sub-agents and the
 two new tool rules (intended). With the Model route removed, 5 fail (checked).
 Not tested here: a live model writing the script (needs the LLM): AM5 on Linux.
