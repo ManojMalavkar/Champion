@@ -189,6 +189,30 @@ def status_block(record, checks) -> list[str]:
 
 
 def check_result(context, run, record):
+    """After-run hook: the contract check, then (only with memory on) the check-history row (MC6). The history
+    never changes the outcome: a memory problem adds one line and goes to /memory; the run folder is the evidence."""
+    ok, lines = contract_check(context, run, record)
+    first = lines[0] if lines else ""
+    schema = "valid" if ok or "reports status failed" in first else "missing" if "MISSING" in first else "invalid"
+    return ok, [*lines, *history_lines(context, run, record, schema)]
+
+
+def history_lines(context, run, record, schema) -> list[str]:
+    memory = getattr(context, "memory", None)
+    if memory is None or getattr(memory, "checks", None) is None:
+        return []  # memory off: checking is the same, nothing is stored
+    try:
+        data = json.loads((run / RESULT_FILE).read_text(encoding="utf-8")) if schema == "valid" else None
+        run_id = memory.check_run(record, data, schema)
+    except Exception as exc:  # noqa: BLE001 - a history problem never fails the check
+        memory.problem(f"check history: {type(exc).__name__}: {exc}")
+        run_id = None
+    if run_id is None:
+        return ["Check history (memory): NOT recorded (/memory shows the problem); the evidence is in the run folder"]
+    return [f"Check history (memory): run #{run_id} recorded (/memory checks)"]
+
+
+def contract_check(context, run, record):
     """Contract 1.0 of result.json (untrusted until this passes)."""
     path = run / RESULT_FILE
     if not path.is_file() or path.is_symlink():

@@ -67,6 +67,8 @@ class MemoryHook:
         self.use_summaries = bool(config.get("memory.summaries"))
         self.preferences = PreferenceStore(self.user_root / "preferences.json") \
             if config.get("memory.preferences") else None
+        from champion.memory.checks import CheckHistory  # T8.5a (T1.5a-MC6): model-check history, personal
+        self.checks = CheckHistory(self.user_root / "checks.sqlite3") if config.get("memory.checks") else None
         self.state: RuntimeState | None = None
         self.problems: list[str] = []  # the last MAX_PROBLEMS
         self.problem_count = 0  # all problems so far (the chat shows one note per turn)
@@ -183,6 +185,20 @@ class MemoryHook:
         with self._lock:
             if approval_id and self.state is not None and not self.state.finished:
                 self._safe("runtime state", self.state.resolve_approval, approval_id, approved)
+
+    def check_run(self, record: dict, result: dict | None, schema: str) -> int | None:
+        """T8.5a: one model-check run into the check history (None when off or on a memory problem)."""
+        if self.checks is None:
+            return None
+        from champion.memory.checks import run_entry
+
+        with self._lock:
+            request_id = self.state.request_id if self.state is not None else ""
+        entry = self._safe("check history", run_entry, record, result, schema)
+        if entry is None:
+            return None
+        return self._safe("check history", self.checks.record, entry, request_id=request_id,
+                          session_id=self.session_id)
 
     def unfinished(self) -> list[RuntimeState]:
         """Requests of this working folder that never ended (another chat may still be running them)."""

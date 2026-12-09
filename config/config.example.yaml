@@ -189,5 +189,6 @@ memory:
   keep_archived: 50                 # ended requests kept in runtime/archive/
   summaries: true                   # L2: turns dropped from the history are summarised
   preferences: true                 # L3: /memory set KEY VALUE
+  checks: true                      # T8.5a: model-check history in user_root/checks.sqlite3 (/memory checks)
   user_root: ~/.champion/memory     # ~ = your real home folder
   project: null                     # FOLDER: summaries in FOLDER/.champion/memory

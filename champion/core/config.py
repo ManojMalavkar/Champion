@@ -184,6 +184,7 @@ DEFAULTS: dict[str, Any] = {
         "keep_archived": 50,       # ended requests kept in runtime/archive/
         "summaries": True,         # L2: dropped turns are summarised after the turn
         "preferences": True,       # L3: /memory set ...
+        "checks": True,            # T8.5a (T1.5a-MC6): model-check history, user_root/checks.sqlite3
         "user_root": "~/.champion/memory",  # ~ = the real home folder
         "project": None,           # folder whose .champion/memory keeps the summaries; None = user_root
     },
@@ -716,7 +717,8 @@ def _validate_memory(memory: Mapping[str, Any]) -> list[str]:
     from champion.memory.working import WorkingSettings
 
     errors = [f"memory.{key} must be true or false (got {memory[key]!r})"
-              for key in ("enabled", "runtime_state", "summaries", "preferences") if not isinstance(memory[key], bool)]
+              for key in ("enabled", "runtime_state", "summaries", "preferences", "checks")
+              if not isinstance(memory[key], bool)]
     try:  # the same ranges the library checks
         WorkingSettings(max_turns=memory["max_turns"], max_tokens=memory["max_tokens"],
                         tool_output_chars=memory["tool_output_chars"], full_tool_turns=memory["full_tool_turns"])

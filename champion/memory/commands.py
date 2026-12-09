@@ -23,6 +23,7 @@ HELP = """Memory commands:
   /memory done ID#N           mark a summary item done (also: reject ID#N)
   /memory project [FOLDER|off]  keep summaries in FOLDER/.champion/memory (needs edit access)
   /memory unfinished [close]  requests that never ended; close marks them failed
+  /memory checks [ROOT DECK]  model-check runs, newest first (fingerprint, statuses, evidence folder)
   /memory clear               forget the working memory of this conversation"""
 
 OFF = "Memory is off (memory.enabled: false in config.yaml)."
@@ -154,6 +155,13 @@ def memory_command(runtime: Any, argument: str) -> str:
                      for s in states]
             return "\n".join(lines + ["/memory unfinished close marks them failed (only if no other chat runs "
                                       "in this folder)"])
+        if command == "checks":  # T8.5a (T1.5a-MC6)
+            if getattr(memory, "checks", None) is None:
+                return "Check history is off (memory.checks: false)."
+            from champion.memory.checks import render_runs
+
+            root = str(Path(rest).expanduser().resolve()) if rest else None
+            return render_runs(memory.checks.runs(root))
         if command == "clear":
             memory.working.clear_task()
             return "Working memory of this conversation cleared."
