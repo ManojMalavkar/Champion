@@ -30,7 +30,8 @@ import math
 
 from champion.execution.scripts import Finding, default_reviewer, host_python, make_script_tool
 from champion.policy.scope import PolicyDenied
-from champion.specialists.pydyna.model_files import DENIED, MISSING, NOT_FILE, OK, describe, model_tree
+from champion.specialists.pydyna.model_files import (DENIED, MISSING, NOT_FILE, OK, describe, describe_identity,
+                                                     model_identity, model_tree)
 
 SCHEMA_VERSIONS = ("1.0",)
 OUTCOMES = ("passed", "failed", "not_applicable", "not_verified")
@@ -71,8 +72,15 @@ def expand(context, inputs: dict):
                      f"{': ' + f.reason[:200] if f.reason else ''}")
     if problems:
         lines.append("The results above do not include the content of these files: they are INCOMPLETE.")
-    tree = json.dumps({"root": readable[0].path, "files": [f.as_dict() for f in files]}, indent=1)
-    return bound, {TREE_FILE: tree}, lines
+    try:  # MC3: never blocks the check (D-MC8)
+        identity = model_identity(files, timeout_seconds=float(context.config.get("files.model_timeout_seconds") or 600))
+    except Exception as exc:  # noqa: BLE001
+        identity = {"fingerprint": None, "complete": False, "root": readable[0].path, "files": [],
+                    "incomplete": [f"identity not computed: {type(exc).__name__}: {str(exc)[:200]}"]}
+    lines.append(describe_identity(identity))
+    tree = json.dumps({"root": readable[0].path, "files": [f.as_dict() for f in files],
+                       "identity": {k: identity[k] for k in ("fingerprint", "complete", "incomplete")}}, indent=1)
+    return bound, {TREE_FILE: tree}, lines, {"model_identity": identity}
 
 
 def _finite(value) -> bool:

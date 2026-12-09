@@ -11,11 +11,20 @@ read access is reported as "not authorized" and never opened; a name found nowhe
 
 The scan reads only keyword lines and the lines right after an include keyword, line by line (large decks are
 fine). Limits: MAX_FILES files, MAX_DEPTH levels; a file included again (or in a cycle) is listed once.
+
+T1.5a-MC3 (9 Dec 2026): ``model_identity`` - the content fingerprint of a model. Canonical model identity belongs
+to the Vehicle Model track (T6, PLAN.md D-MC1); until T6 is built it lives here, behind this one function, and
+T6 takes it over without a second scanner. SHA-256 of every readable file; the fingerprint is the SHA-256 of the
+sorted lines "<path relative to the root deck's folder> <SHA-256>", so a copy of the model in another folder
+has the same fingerprint and one changed byte gives a new one. The identity is complete only when every file of
+the tree was read and hashed; otherwise it says "incomplete" and why, and the check goes on (D-MC8).
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
+import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -146,6 +155,56 @@ def _resolve(context, name, keyword, line, current, root_dir, folders, depth, li
         return ModelFile(name, DENIED, str(current), line, name, keyword, depth, denied[0])
     tried = missing + [f"(no read access: {d})" for d in denied]
     return ModelFile(name, MISSING, str(current), line, name, keyword, depth, "not found; looked for " + "; ".join(tried))
+
+
+def _relative(path: str, root_dir: str) -> str:
+    relative = os.path.relpath(path, root_dir)
+    return path if relative.startswith("..") else relative
+
+
+def model_identity(files: list[ModelFile], *, timeout_seconds: float = 600.0) -> dict:
+    """The content identity of a model tree (MC3): fingerprint, complete or not (with the reasons), and the
+    SHA-256 of every file read. Never raises for a file problem: the identity becomes incomplete."""
+    root_dir = os.path.dirname(files[0].path)
+    hashed, incomplete = [], []
+    deadline = time.monotonic() + timeout_seconds
+    for f in files:
+        if f.status == REPEATED:
+            continue  # the same file is already in the list
+        if f.status != OK:
+            incomplete.append(f"{f.name}: {f.status}")
+            continue
+        if time.monotonic() > deadline:
+            incomplete.append(f"{f.name}: not hashed (time limit of {timeout_seconds:.0f} s)")
+            continue
+        digest = hashlib.sha256()
+        try:
+            with open(f.path, "rb") as handle:
+                for block in iter(lambda: handle.read(1 << 20), b""):
+                    digest.update(block)
+        except OSError as exc:
+            incomplete.append(f"{f.name}: not hashed ({exc.strerror or exc})")
+            continue
+        hashed.append({"path": f.path, "relative": _relative(f.path, root_dir), "sha256": digest.hexdigest(),
+                       "size": f.size})
+    if any(f.reason.startswith("its own includes not followed") or f.reason.startswith("not followed") for f in files):
+        incomplete.append("the include tree was cut at Champion's limits")
+    lines = sorted(f"{h['relative']} {h['sha256']}" for h in hashed)
+    fingerprint = hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest() if hashed else None
+    return {"fingerprint": fingerprint, "complete": not incomplete and bool(hashed), "root": files[0].path,
+            "files": hashed, "incomplete": incomplete[:50], "method": "sha256 of sorted 'relative-path sha256' lines"}
+
+
+def describe_identity(identity: dict) -> str:
+    fingerprint = identity["fingerprint"]
+    if not fingerprint:
+        return "Model identity (Champion): no file could be hashed; the identity is INCOMPLETE"
+    if identity["complete"]:
+        return (f"Model identity (Champion): fingerprint {fingerprint[:16]}... (complete: {len(identity['files'])} "
+                "file(s), SHA-256 of each)")
+    return (f"Model identity (Champion): fingerprint {fingerprint[:16]}... INCOMPLETE - it covers the "
+            f"{len(identity['files'])} file(s) read; not covered: " + "; ".join(identity["incomplete"][:5])
+            + (f" ... and {len(identity['incomplete']) - 5} more" if len(identity["incomplete"]) > 5 else ""))
 
 
 def describe(files: list[ModelFile]) -> str:

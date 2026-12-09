@@ -2635,8 +2635,10 @@ Steps (each a separate commit with its tests; full suite after each):
   SHA-256). Acceptance: an invalid outcome, a finding in a file outside the model, a script claiming
   engineering_verified -> Run FAILED with the reason. Tests: tests/pydyna/test_t15a_mc_check_results.py.
 * MC3 Model identity (owner Vehicle Model, implemented in PyDyna model_files.py until T6): SHA-256 per
-  readable file, fingerprint = SHA-256 of the sorted (path, SHA-256) list, complete only when every file was
-  read; else "incomplete" with the files not read. Written into model_files.json and run.json, shown in the
+  readable file, fingerprint = SHA-256 of the sorted "<path relative to the root deck's folder> <SHA-256>"
+  lines (a copy elsewhere has the same fingerprint), complete only when every file was read; else
+  "incomplete" with the files not read. Shared part: expand_inputs may return a 4th item (facts), kept in
+  run.json "input_facts" (execution/scripts.py). Written into model_files.json and run.json, shown in the
   run result. Hashing failure -> identity incomplete, the check still runs. Tests: one changed byte -> new
   fingerprint; same content -> same; missing include -> incomplete; check still runs.
 * MC4 Mandatory approval for model changes (shared, core: champion/policy/models.py; tools/edit.py;

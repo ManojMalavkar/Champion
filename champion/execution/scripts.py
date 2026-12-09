@@ -437,7 +437,9 @@ class ScriptRun:
     reads_only_inputs: bool = False  # CR-23.9: the guard refuses reads outside the bound inputs (and system files)
     # T1.5a-M0.3 (shared part): expand_inputs(context, inputs) -> (inputs, run_files {name: text}, lines): trusted
     # code that adds inputs (for example a deck's include files), files Champion writes into the run folder before
-    # the run, and Champion's own result lines; PolicyDenied refuses the run before any prompt
+    # the run, and Champion's own result lines; PolicyDenied refuses the run before any prompt. T1.5a-MC3: it may
+    # return a fourth item, facts (a JSON-able dict, e.g. the model identity), kept in run.json "input_facts" and
+    # given to after_run in the record (trusted: written by Champion, not by the script)
     expand_inputs: Any = None
     max_inputs: int = 20
 
@@ -479,10 +481,11 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
         findings += list(check(text))
     audit.update({"path": str(file), "sha256": digest, "backend": backend.name,
                   "findings": [str(f) for f in findings][:20]})
-    run_files, champion_lines = {}, []
+    run_files, champion_lines, input_facts = {}, [], None
     try:
         if spec.expand_inputs is not None:  # T1.5a-M0.3
-            inputs, run_files, champion_lines = spec.expand_inputs(context, dict(inputs or {}))
+            inputs, run_files, champion_lines, *more = spec.expand_inputs(context, dict(inputs or {}))
+            input_facts = more[0] if more else None  # T1.5a-MC3
         bound = bind_inputs(context, inputs, spec.max_inputs)  # CR-23.4: before any prompt or run folder
     except PolicyDenied as exc:
         return f"Not run: an input of {file.name} is not allowed: {exc}. Nothing was run."
@@ -615,6 +618,8 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
               "sandbox": box.as_dict() if box is not None else None,  # M3e
               "files": [str(p.relative_to(run)) for p in written],
               "champion_lines": champion_lines}
+    if input_facts is not None:
+        record["input_facts"] = input_facts  # T1.5a-MC3
     after = []
     if passed and spec.after_run is not None:  # CR-23.6
         try:
