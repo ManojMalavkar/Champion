@@ -186,8 +186,10 @@ class MemoryHook:
             if approval_id and self.state is not None and not self.state.finished:
                 self._safe("runtime state", self.state.resolve_approval, approval_id, approved)
 
-    def check_run(self, record: dict, result: dict | None, schema: str) -> int | None:
-        """T8.5a: one model-check run into the check history (None when off or on a memory problem)."""
+    def check_run(self, record: dict, result: dict | None, schema: str, *, context: dict | None = None,
+                  capability: str = "model_check", implementation: str = "") -> int | None:
+        """T8.5a: one model-check run into the check history (None when off or on a memory problem).
+        ``context``: engineering context dimensions Champion knows (champion.engineering.context)."""
         if self.checks is None:
             return None
         from champion.memory.checks import run_entry
@@ -198,7 +200,8 @@ class MemoryHook:
         if entry is None:
             return None
         return self._safe("check history", self.checks.record, entry, request_id=request_id,
-                          session_id=self.session_id)
+                          session_id=self.session_id, context=context, capability=capability,
+                          implementation=implementation)
 
     def unfinished(self) -> list[RuntimeState]:
         """Requests of this working folder that never ended (another chat may still be running them)."""

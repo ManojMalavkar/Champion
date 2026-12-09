@@ -197,13 +197,19 @@ def check_result(context, run, record):
     return ok, [*lines, *history_lines(context, run, record, schema)]
 
 
+# Platform review: only what this implementation knows for certain; program / release / variant / load case
+# are added when the context step (D-MC6) knows them, never guessed.
+HISTORY_CONTEXT = {"solver": "LS-DYNA", "preprocessor": "PyDyna"}
+
+
 def history_lines(context, run, record, schema) -> list[str]:
     memory = getattr(context, "memory", None)
     if memory is None or getattr(memory, "checks", None) is None:
         return []  # memory off: checking is the same, nothing is stored
     try:
         data = json.loads((run / RESULT_FILE).read_text(encoding="utf-8")) if schema == "valid" else None
-        run_id = memory.check_run(record, data, schema)
+        run_id = memory.check_run(record, data, schema, context=HISTORY_CONTEXT, capability="model_check",
+                                  implementation="pydyna.run_model_script")
     except Exception as exc:  # noqa: BLE001 - a history problem never fails the check
         memory.problem(f"check history: {type(exc).__name__}: {exc}")
         run_id = None

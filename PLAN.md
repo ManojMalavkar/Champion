@@ -2663,6 +2663,12 @@ Steps (each a separate commit with its tests; full suite after each):
 Progress (9 Dec 2026, serverless, branch work/model-check, walkthrough docs/steps/pydyna-22-mc-model-check-flow.md):
 MC1 validated (1253 passed, 7 skipped); MC2 7e6b295; MC3 19cbda8; MC4 20a4624; MC5 ceb12e5 + c1f110d; MC6 40dae01;
 suite 1279 passed, 7 skipped. Not yet merged into main; Linux checks pending; memory.enabled stays false.
+Platform review (user requirements 1-24, 9 Dec 2026): docs/platform-architecture.md - requirement matrix,
+interfaces fixed now, stages A-F, open decisions Q1-Q5. Stage A = the rest of T1.5a-MC: Linux checklist,
+D-MC6 context inference into run record + history, non-zero runs in history, correction / recheck links,
+protected file types and orchestrator domain text declared by specialists. Built with the review: context
+vocabulary champion/engineering/context.py; check history with owner, scope, context, capability,
+implementation, schema guard, read-only reads, one transaction per write.
 Linux checks after MC6 (user): a real deck with a known missing material reference: check, proposal,
 "no" (nothing changed), then "yes" (one approval per change), recheck clean, /undo restores the deck;
 with memory on, /memory checks lists both runs with different fingerprints.

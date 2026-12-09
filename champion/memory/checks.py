@@ -24,29 +24,36 @@ history error never fails a check (D-MC3, requirement 10).
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sqlite3
 from pathlib import Path
 from typing import Any
 
+from champion.engineering.context import ContextError, clean_context
 from champion.memory.storage import MemoryRefused, cut, ensure_dir, now_iso, redact
 
-SCHEMA_VERSION = 1
+# Platform review (9 Dec 2026): every record carries owner, scope, engineering context and the capability /
+# implementation that produced it, from the first row on (cheap now, a migration later). Only the personal
+# scope exists; other scopes are refused until their access rules are built (requirements 5, 23, 24).
+SCHEMA_VERSION = 1  # PRAGMA user_version; a newer file is refused, never rewritten
+SCOPES = ("personal",)
 DDL = """
-CREATE TABLE IF NOT EXISTS info (key TEXT PRIMARY KEY, value TEXT);
-CREATE TABLE IF NOT EXISTS check_runs (
+CREATE TABLE check_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     recorded_at TEXT NOT NULL,
+    owner TEXT NOT NULL, scope TEXT NOT NULL, context TEXT NOT NULL,
+    capability TEXT NOT NULL, implementation TEXT NOT NULL,
     request_id TEXT, session_id TEXT,
     model_root TEXT NOT NULL, fingerprint TEXT, identity_complete INTEGER NOT NULL, identity_gaps TEXT,
     script TEXT NOT NULL, script_sha256 TEXT NOT NULL, run_folder TEXT NOT NULL, result_sha256 TEXT,
     execution TEXT NOT NULL, result_schema TEXT NOT NULL, engineering TEXT NOT NULL,
     checks INTEGER NOT NULL, failed INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS check_results (
+CREATE TABLE check_results (
     run_id INTEGER NOT NULL REFERENCES check_runs(id),
     check_id TEXT NOT NULL, description TEXT, source TEXT, reference TEXT, outcome TEXT NOT NULL,
     findings INTEGER NOT NULL, proposed_corrections INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS check_runs_root ON check_runs(model_root, id);
+CREATE INDEX check_runs_root ON check_runs(model_root, id);
 """
 MAX_LISTED = 50
 
@@ -85,59 +92,104 @@ def run_entry(record: dict, result: dict | None, schema: str) -> dict:
             "result_schema": schema, "engineering": "not verified", "checks": checks}
 
 
-class CheckHistory:
-    def __init__(self, path: Path) -> None:
-        self.path = Path(path)
+def _owner() -> str:
+    try:
+        import getpass
+        return getpass.getuser() or "unknown"
+    except Exception:  # noqa: BLE001 - no user name: still record, as unknown
+        return "unknown"
 
-    def _connect(self) -> sqlite3.Connection:
-        ensure_dir(self.path.parent)
+
+class CheckHistory:
+    """The check-history store. Its public methods (``record``, ``runs``) are the storage interface a shared
+    transactional database implements later (requirement 21); callers never see SQL or connections.
+
+    Concurrency (requirements 3-4): SQLite with its rollback journal (WAL is not safe on NFS homes, CR-18).
+    Reads take no write lock; each write is one ``BEGIN IMMEDIATE`` transaction (serialized between terminals
+    by SQLite's file lock, waits up to ``timeout`` s), so two terminals never lose a row; a crash leaves the
+    database as before the transaction."""
+
+    def __init__(self, path: Path, *, timeout: float = 10.0, owner: str | None = None) -> None:
+        self.path = Path(path)
+        self.timeout = float(timeout)
+        self.owner = owner or _owner()
+
+    def _open(self, *, create: bool) -> sqlite3.Connection | None:
         if self.path.is_symlink():
             raise MemoryRefused(f"{self.path} is a symbolic link; the check history must be a real file")
-        new = not self.path.exists()
+        if not self.path.exists():
+            if not create:
+                return None
+            ensure_dir(self.path.parent)
+            os.close(os.open(self.path, os.O_CREAT | os.O_WRONLY, 0o600))
         try:
-            connection = sqlite3.connect(self.path, timeout=5)
-            if new:
-                os.chmod(self.path, 0o600)
-            connection.executescript(DDL)
-            connection.execute("INSERT OR IGNORE INTO info VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
-            return connection
+            connection = sqlite3.connect(self.path, timeout=self.timeout, isolation_level=None)
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
         except sqlite3.Error as exc:
             raise MemoryRefused(f"check history {self.path}: {exc}") from None
+        if version > SCHEMA_VERSION:
+            connection.close()
+            raise MemoryRefused(f"check history {self.path} has schema {version}, newer than this Champion "
+                                f"({SCHEMA_VERSION}); it is left unchanged")
+        return connection
 
-    def record(self, entry: dict, *, request_id: str = "", session_id: str = "") -> int:
-        """Store one run (and its checks); returns its id."""
-        entry = redact(entry)
-        connection = self._connect()
+    def record(self, entry: dict, *, request_id: str = "", session_id: str = "", scope: str = "personal",
+               context: dict | None = None, capability: str = "model_check", implementation: str = "") -> int:
+        """Store one run (and its checks) in one transaction; returns its id."""
+        if scope not in SCOPES:
+            raise MemoryRefused(f"check history scope {scope!r} is not available (only {', '.join(SCOPES)})")
         try:
-            with connection:
-                cursor = connection.execute(
-                    "INSERT INTO check_runs (recorded_at, request_id, session_id, model_root, fingerprint, "
+            context_json = json.dumps(clean_context(context), sort_keys=True)
+        except ContextError as exc:
+            raise MemoryRefused(f"check history: {exc}") from None
+        entry = redact(entry)
+        connection = self._open(create=True)
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            if connection.execute("PRAGMA user_version").fetchone()[0] == 0:  # new file: schema, same transaction
+                for statement in DDL.split(";"):
+                    if statement.strip():
+                        connection.execute(statement)
+                connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            cursor = connection.execute(
+                    "INSERT INTO check_runs (recorded_at, owner, scope, context, capability, implementation, "
+                    "request_id, session_id, model_root, fingerprint, "
                     "identity_complete, identity_gaps, script, script_sha256, run_folder, result_sha256, execution, "
-                    "result_schema, engineering, checks, failed) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (now_iso(), request_id, session_id, entry["model_root"], entry["fingerprint"],
+                    "result_schema, engineering, checks, failed) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (now_iso(), self.owner, scope, context_json, capability, implementation,
+                     request_id, session_id, entry["model_root"], entry["fingerprint"],
                      int(entry["identity_complete"]), entry["identity_gaps"], entry["script"], entry["script_sha256"],
                      entry["run_folder"], entry["result_sha256"], entry["execution"], entry["result_schema"],
                      entry["engineering"], len(entry["checks"]),
                      sum(1 for c in entry["checks"] if c["outcome"] == "failed")))
-                run_id = cursor.lastrowid
-                connection.executemany(
-                    "INSERT INTO check_results VALUES (?,?,?,?,?,?,?,?)",
-                    [(run_id, c["check_id"], c["description"], c["source"], c["reference"], c["outcome"],
-                      c["findings"], c["proposed_corrections"]) for c in entry["checks"]])
+            run_id = cursor.lastrowid
+            connection.executemany(
+                "INSERT INTO check_results VALUES (?,?,?,?,?,?,?,?)",
+                [(run_id, c["check_id"], c["description"], c["source"], c["reference"], c["outcome"],
+                  c["findings"], c["proposed_corrections"]) for c in entry["checks"]])
+            connection.execute("COMMIT")
             return int(run_id)
         except (sqlite3.Error, KeyError, TypeError) as exc:
+            if connection.in_transaction:
+                connection.execute("ROLLBACK")
             raise MemoryRefused(f"check history {self.path}: {exc}") from None
         finally:
             connection.close()
 
     def runs(self, root: str | None = None, limit: int = MAX_LISTED) -> list[dict[str, Any]]:
-        """Runs newest first (of one model root, when given), each with its checks."""
-        if not self.path.exists():
+        """This owner's runs newest first (of one model root, when given), each with its checks. Read only.
+        Retrieval applies the same rule as storage: only the caller's own personal rows (requirement 23)."""
+        connection = self._open(create=False)
+        if connection is None:
             return []
-        connection = self._connect()
         connection.row_factory = sqlite3.Row
         try:
-            where, args = ("WHERE model_root = ?", (root,)) if root else ("", ())
+            if connection.execute("PRAGMA user_version").fetchone()[0] == 0:
+                return []
+            where, args = "WHERE owner = ? AND scope = 'personal'", [self.owner]
+            if root:
+                where, args = where + " AND model_root = ?", [*args, root]
             rows = [dict(r) for r in connection.execute(
                 f"SELECT * FROM check_runs {where} ORDER BY id DESC LIMIT ?", (*args, int(limit)))]
             for row in rows:
