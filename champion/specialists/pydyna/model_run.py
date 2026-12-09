@@ -12,6 +12,15 @@ model, on the existing M3 run (make_script_tool; no other execution framework).
   or not authorized, so an incomplete answer is never silent.
 * Static check: the M3 Python rules, the literal-path check and, when the script imports ansys.dyna, the
   installed PyDyna API check. Reviewer and approval as for every M3 run (run policy CR-23.3; autonomy off).
+* T1.5a-MC2 (9 Dec 2026): structured check results. ``results.checks`` (optional) is a list of checks, each
+  {"id", "description", "source": user_request | checklist | exploratory, "reference" (optional, e.g. the
+  checklist item), "outcome": passed | failed | not_applicable | not_verified, "findings": [{"file", "line",
+  "entity", "observed"}], "interpretation" (the AI's reading, kept apart from the observed data),
+  "proposed_corrections": [{"file", "line", "old", "new", "reason"}]}. Every file named must be one of the
+  files Champion bound to the run (taken from Champion's run record, not from the run folder). A failed check
+  needs at least one finding. Champion then adds its own status block: script execution, result schema,
+  engineering verification (always NOT VERIFIED here: a script never verifies engineering correctness) and
+  the check implementation (script and SHA-256).
 """
 
 from __future__ import annotations
@@ -24,6 +33,9 @@ from champion.policy.scope import PolicyDenied
 from champion.specialists.pydyna.model_files import DENIED, MISSING, NOT_FILE, OK, describe, model_tree
 
 SCHEMA_VERSIONS = ("1.0",)
+OUTCOMES = ("passed", "failed", "not_applicable", "not_verified")
+SOURCES = ("user_request", "checklist", "exploratory")
+MAX_CHECKS, MAX_FINDINGS = 500, 10_000
 RESULT_FILE, RESULT_LIMIT = "result.json", 5_000_000
 TREE_FILE = "model_files.json"
 MAX_MODEL_FILES = 2000
@@ -73,6 +85,101 @@ def _finite(value) -> bool:
     return True
 
 
+def _text(value, *, empty: bool = False) -> bool:
+    return isinstance(value, str) and (empty or bool(value.strip()))
+
+
+def _line(value) -> bool:
+    return value is None or (isinstance(value, int) and not isinstance(value, bool) and value >= 0)
+
+
+def check_problems(checks, model_paths: set[str]) -> list[str]:
+    """Why ``results.checks`` breaks the MC2 rules (empty list = valid)."""
+    if not isinstance(checks, list):
+        return ["results.checks must be a list"]
+    if len(checks) > MAX_CHECKS:
+        return [f"results.checks has more than {MAX_CHECKS} checks"]
+    problems, ids, findings_total = [], set(), 0
+
+    def model_file(where: str, value) -> None:
+        if not _text(value) or value not in model_paths:
+            problems.append(f"{where}: file {str(value)[:120]!r} is not one of the model files Champion bound to the run")
+
+    for n, check in enumerate(checks, 1):
+        where = f"check {n}"
+        if not isinstance(check, dict):
+            problems.append(f"{where} must be an object")
+            continue
+        if not _text(check.get("id")):
+            problems.append(f"{where}: id must be a non-empty string")
+        elif check["id"] in ids:
+            problems.append(f"{where}: id {check['id']!r} is used twice")
+        else:
+            ids.add(check["id"])
+            where = f"check {check['id']!r}"
+        if not _text(check.get("description")):
+            problems.append(f"{where}: description must be a non-empty string")
+        if check.get("source") not in SOURCES:
+            problems.append(f"{where}: source must be one of {', '.join(SOURCES)}")
+        if check.get("outcome") not in OUTCOMES:
+            problems.append(f"{where}: outcome must be one of {', '.join(OUTCOMES)} (got {check.get('outcome')!r})")
+        for key in ("reference", "interpretation"):
+            if key in check and check[key] is not None and not _text(check[key], empty=True):
+                problems.append(f"{where}: {key} must be a string")
+        findings = check.get("findings", [])
+        if not isinstance(findings, list):
+            problems.append(f"{where}: findings must be a list")
+            findings = []
+        findings_total += len(findings)
+        if check.get("outcome") == "failed" and not findings:
+            problems.append(f"{where}: a failed check needs at least one finding (the evidence)")
+        for i, finding in enumerate(findings[:MAX_FINDINGS], 1):
+            if not isinstance(finding, dict):
+                problems.append(f"{where} finding {i} must be an object")
+                continue
+            model_file(f"{where} finding {i}", finding.get("file"))
+            if not _line(finding.get("line")):
+                problems.append(f"{where} finding {i}: line must be a whole number of at least 0")
+        corrections = check.get("proposed_corrections", [])
+        if not isinstance(corrections, list):
+            problems.append(f"{where}: proposed_corrections must be a list")
+            corrections = []
+        for i, fix in enumerate(corrections, 1):
+            if not isinstance(fix, dict):
+                problems.append(f"{where} correction {i} must be an object")
+                continue
+            model_file(f"{where} correction {i}", fix.get("file"))
+            if not _line(fix.get("line")):
+                problems.append(f"{where} correction {i}: line must be a whole number of at least 0")
+            if not (_text(fix.get("old"), empty=True) and _text(fix.get("new"), empty=True)) or fix.get("old") == fix.get("new"):
+                problems.append(f"{where} correction {i}: old and new must be strings and differ")
+            if not _text(fix.get("reason")):
+                problems.append(f"{where} correction {i}: reason must be a non-empty string")
+    if findings_total > MAX_FINDINGS:
+        problems.append(f"more than {MAX_FINDINGS} findings in total")
+    return problems[:20]
+
+
+def status_block(record, checks) -> list[str]:
+    """Champion's own status lines (MC2): from the run record and the checked result, never from the script."""
+    lines = ["Check status (Champion):",
+             f"  Script execution: PASSED (exit code {record.get('exit_code')})",
+             "  Result schema: VALID (result.json contract 1.0)",
+             "  Engineering verification: NOT VERIFIED (a script run does not verify engineering correctness; "
+             "only the user's verification or an approved reference can)",
+             f"  Check implementation: {record.get('script')} (SHA-256 {str(record.get('sha256'))[:16]}...)"]
+    if checks:
+        counts = {o: sum(1 for c in checks if c["outcome"] == o) for o in OUTCOMES}
+        lines.append(f"  Checks: {len(checks)} (" + ", ".join(f"{n} {o.replace('_', ' ')}" for o, n in counts.items())
+                     + ")")
+        for c in checks[:50]:
+            fixes = len(c.get("proposed_corrections") or [])
+            lines.append(f"  - {c['id']} [{c['outcome'].upper()}] {c['source']}"
+                         f"{' ' + c['reference'] if c.get('reference') else ''}: {len(c.get('findings') or [])} "
+                         f"finding(s){f', {fixes} proposed correction(s) (not applied)' if fixes else ''}")
+    return lines
+
+
 def check_result(context, run, record):
     """Contract 1.0 of result.json (untrusted until this passes)."""
     path = run / RESULT_FILE
@@ -96,16 +203,23 @@ def check_result(context, run, record):
             problems.append(f"{key} must be a{'n object' if kind is dict else ' non-empty string'}")
     if not _finite(data):
         problems.append("numbers must be finite (no NaN or Infinity)")
+    checks = data["results"].get("checks") if isinstance(data.get("results"), dict) else None
+    if checks is not None:  # MC2: model files from Champion's run record (the script can write the run folder)
+        bound = {str(item.get("path")) for item in (record.get("inputs") or {}).values() if isinstance(item, dict)}
+        problems += check_problems(checks, bound)
     verification = data.get("verification") or {}
     if isinstance(verification, dict) and verification.get("engineering_verified") is True:
         problems.append("engineering_verified cannot be set by a script (only Champion's verification step can)")
     if problems:
-        return False, ["result.json: INVALID - " + "; ".join(problems)]
+        return False, ["result.json: INVALID - " + "; ".join(problems),
+                       f"Check status (Champion): script execution PASSED (exit code {record.get('exit_code')}); "
+                       "result schema INVALID; engineering verification NOT VERIFIED"]
     if data["status"] == "failed":
         return False, [f"result.json: the script reports status failed: {str(data.get('error', ''))[:300]}"]
     shown = json.dumps(data["results"], ensure_ascii=False)
     return True, ["result.json: valid (contract " + data["schema_version"] + "); results: "
-                  + (shown[:6000] + (" ... (cut; all of it in result.json)" if len(shown) > 6000 else ""))]
+                  + (shown[:6000] + (" ... (cut; all of it in result.json)" if len(shown) > 6000 else "")),
+                  *status_block(record, checks or [])]
 
 
 run_model_script = make_script_tool(

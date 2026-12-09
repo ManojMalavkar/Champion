@@ -432,7 +432,14 @@ There is no ready-made tool per question: you decide the method each time.
    - write result.json: {"schema_version": "1.0", "script_id": "<name>", "status": "success" or "failed",
      "inputs": {"model": <root>}, "method": "<one line>", "results": {...},
      "verification": {"execution_passed": true, "engineering_verified": false}}; put the files whose status is
-     not "ok" in results.files_not_read.
+     not "ok" in results.files_not_read;
+   - for a check (a checklist item, a rule the user names, or something found while investigating) also write
+     results.checks: [{"id", "description", "source": "user_request" | "checklist" | "exploratory",
+     "reference" (the checklist item, if any), "outcome": "passed" | "failed" | "not_applicable" |
+     "not_verified", "findings": [{"file", "line", "entity", "observed"}], "interpretation" (your reading,
+     kept apart from what was observed), "proposed_corrections": [{"file", "line", "old", "new", "reason"}]}].
+     "file" is a path from model_files.json; a failed check needs its findings; use "not_verified" when files
+     were not read or the check cannot be decided - never "passed".
 5. Run: run_model_script(path=<script>, inputs=["model=<root deck>"]). Only that tool runs model scripts.
 6. A FAILED run: read the error, fix the script with file_edit and run it again. Champion allows 3 runs per user
    request in total; when it refuses, stop and report the last error and where run.log is. Never try to read
@@ -440,7 +447,9 @@ There is no ready-made tool per question: you decide the method each time.
 7. Answer only from the checked result.json and Champion's lines: the requested values (a table; up to 50 rows,
    then say how many more are in result.json), the method in one line, Champion's "NOT READ" and "INCOMPLETE"
    lines copied exactly, and "Engineering correctness: not verified". Never invent values, units or meaning; if
-   the result does not answer part of the question, say so.""",
+   the result does not answer part of the question, say so. For checks: each check with its outcome, its
+   findings (file, line, entity, observed), your interpretation marked as interpretation, the proposed
+   corrections marked "proposed, not applied", and Champion's "Check status" lines copied exactly.""",
     tools=MODEL_TOOLS,
     routing_hints=("extract all materials of /data/car/main.key with their IDs and include files",),
 )
