@@ -12,4 +12,4 @@
 
 Tests `tests/test_cr23_4_input_binding.py` (13): same script on two models, outside / traversal / link / missing
 refused before the prompt, swap after approval, bad entries, config, tool schema, no variable without inputs.
-With resolve_input and the identity check removed, 6 fail (checked).
+With resolve_input and the identity check removed, 5 fail (checked).

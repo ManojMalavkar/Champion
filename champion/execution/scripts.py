@@ -48,7 +48,7 @@ from champion.tools.guard import ToolError
 MAX_SCRIPT_BYTES = 1024 * 1024
 PREVIEW_SUFFIXES = (".csv", ".txt", ".tsv", ".dat", ".json", ".log", ".k", ".key", ".dyn", ".inc")
 PREVIEW_LINES, PREVIEW_MAX_BYTES, MAX_LISTED = 5, 200 * 1024 * 1024, 50
-RUN_FILES = ("run.log", "run.json")
+RUN_FILES = (".champion_reads.json", "run.log", "run.json")
 NAME = re.compile(r"[^A-Za-z0-9_.-]+")
 
 DENIED_MODULES = {"subprocess", "pty", "ctypes", "cffi", "socket", "multiprocessing", "importlib", "urllib",
@@ -185,8 +185,11 @@ def hook(event, args):
     if event == "open" and args and not isinstance(args[0], int):
         flags = args[2] if len(args) > 2 and isinstance(args[2], int) else 0
         mode = args[1] if len(args) > 1 and isinstance(args[1], str) else ""
-        if (flags & WRITE or any(c in mode for c in "wax+")) and not inside(args[0]):
-            deny(f"writing {args[0]}")
+        if flags & WRITE or any(c in mode for c in "wax+"):
+            if not inside(args[0]):
+                deny(f"writing {args[0]}")
+        else:
+            note_read(args[0])  # CR-23.5
     elif event in ("os.remove", "os.rmdir", "shutil.rmtree", "os.truncate", "os.mkdir", "os.chmod", "os.chown",
                    "os.utime", "os.symlink", "os.link"):
         if args and not isinstance(args[0], int) and not inside(args[0]):
@@ -195,6 +198,33 @@ def hook(event, args):
         if not inside(args[1]) or (event in ("os.rename", "shutil.move") and not inside(args[0])):
             deny(f"{event} of {args[0]} to {args[1]}")
 
+# CR-23.5 (T1.5a): Python-level read log (partial: not native code, not the DPF server; in the script's own
+# process, so not tamper-proof); Champion's Python and packages are left out
+import atexit, json
+READS = []
+SKIP_READ = tuple(sorted({p for p in (sys.prefix, sys.base_prefix, sys.exec_prefix) if p}))
+
+def note_read(path):
+    if len(READS) >= 2000:
+        return
+    try:
+        real = os.path.realpath(os.fsdecode(path))
+    except (TypeError, ValueError):
+        return
+    if (real == run or real.startswith(run + os.sep) or real in DEVICES or "/site-packages/" in real
+            or "/dist-packages/" in real or any(real.startswith(p.rstrip(os.sep) + os.sep) for p in SKIP_READ)):
+        return
+    if real not in READS:
+        READS.append(real)
+
+def save_reads():
+    try:
+        with open(os.path.join(run, ".champion_reads.json"), "w") as out:
+            json.dump(READS, out)
+    except Exception:
+        pass
+
+atexit.register(save_reads)
 sys.addaudithook(hook)
 sys.argv = [script]
 sys.path.insert(0, run)
@@ -303,6 +333,34 @@ def bind_inputs(context: ChampionContext, inputs: dict | None) -> dict:
         real = resolve_input(context.level, context.working_directory, str(path), max_bytes=limit)
         bound[name] = {"path": str(real), "identity": _identity(str(real))}
     return bound
+
+
+READ_SCOPE = ("Python-level opens seen by the guard in the script's process; not seen: reads by native code "
+              "and by the DPF server; the script could change this log; Champion's Python and packages left out")
+
+
+def read_log(run: Path) -> dict:
+    """CR-23.5: the guard's read log of a run (never claimed complete)."""
+    file = run / ".champion_reads.json"
+    entry = {"complete": False, "scope": READ_SCOPE, "paths": None}
+    try:
+        if file.is_file() and not file.is_symlink() and file.stat().st_size <= 2_000_000:
+            data = json.loads(file.read_text(encoding="utf-8"))
+            if isinstance(data, list) and all(isinstance(p, str) for p in data):
+                entry["paths"] = data[:2000]
+                return entry
+        entry["note"] = "no read log (the script ended before the guard wrote it, or the log was changed)"
+    except (OSError, ValueError):
+        entry["note"] = "the read log could not be read"
+    return entry
+
+
+def read_line(reads: dict) -> str:
+    paths = reads.get("paths")
+    if paths is None:
+        return f"files read: not known ({reads.get('note', 'no log')})"
+    shown = ", ".join(Path(p).name for p in paths[:5]) + (f" and {len(paths) - 5} more" if len(paths) > 5 else "")
+    return f"files read (Python-level log, partial): {len(paths)}{': ' + shown if paths else ''}"
 
 
 def _sha(data: bytes) -> str:
@@ -497,6 +555,7 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
     # result. tmp is the run's HOME and TMPDIR scratch space, not a result: it is removed after the run.
     shutil.rmtree(run / "tmp", ignore_errors=True)
     written = _written(run, file.name)
+    reads = read_log(run)  # CR-23.5
     (run / "run.log").write_text((result.stdout or "") + ("\n[stderr]\n" + result.stderr if result.stderr else ""),
                                  encoding="utf-8")
     passed = result.exit_code == 0 and not result.timed_out
@@ -504,6 +563,7 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
               "interpreter": backend.interpreter, "run_folder": str(run), "exit_code": result.exit_code,
               "crash": crash_note(result.exit_code).strip(" ()") or None,  # CR-21
               "authorization": audit.get("authorization"),  # CR-23.3
+              "read_files": reads,  # CR-23.5
               "inputs": {n: {"path": b["path"], "size": b["identity"][2]} for n, b in bound.items()},  # CR-23.4
               "timed_out": result.timed_out, "seconds": round(result.seconds, 2), "started": started,
               "passed": passed, "findings": [str(f) for f in findings],
@@ -514,7 +574,7 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
     number = _record_change(context, spec.tool, run, result.exit_code, len(written))  # M3c
     audit.update({"exit_code": result.exit_code, "timed_out": result.timed_out, "files": record["files"][:20]})
     lines = [f"Ran {file.name} (SHA-256 {digest[:16]}...) with {backend.describe()} in {run}",
-             *prepared.lines, decision.line(),
+             *prepared.lines, decision.line(), read_line(reads),
              f"exit code {result.exit_code}{crash_note(result.exit_code)}, {result.seconds:.1f} s"]
     if result.stdout:
         lines.append(result.stdout.rstrip("\n"))
