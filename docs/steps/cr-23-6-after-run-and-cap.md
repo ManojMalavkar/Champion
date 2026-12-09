@@ -9,4 +9,4 @@
   refused runs (static check, inputs, limit) do not count. The result shows `Script runs in this task: N of 3`.
   CR-22 (stop after 2 specialist failures) is unchanged and independent: a FAILED run is a tool result.
 
-Tests `tests/test_cr23_6_after_run_and_cap.py` (7); with the limit and the fail switch removed, 3 fail (checked).
+Tests `tests/test_cr23_6_after_run_and_cap.py` (7); with the limit and the fail switch removed, 4 fail (checked).

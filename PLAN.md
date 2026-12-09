@@ -2509,7 +2509,12 @@ Security risks and mitigations (revised 9 Dec 2026):
 Final CR-23 implementation sequence (each a separate commit with its tests; review before start):
 Progress (9 Dec 2026, serverless): step 1 CR-23.1 DONE 37778f7 (8 tests; 2 fail with the fail-closed filter off;
 suite 1164 passed, 7 skipped); step 2 CR-23.2 DONE 6db2426 (13 tests; 1 fails with the shared literal check off;
-suite 1177 passed, 7 skipped). Steps 3-16 open; Linux checks of 1-2 pending; autonomy not enabled anywhere.
+suite 1177 passed, 7 skipped); step 3 CR-23.3 DONE 3e961f4 + 46f99aa (20 tests; the first commit missed
+config.example.yaml, the example test failed, fixed in 46f99aa; 14 fail with an always-auto policy; suite 1197);
+step 4 CR-23.4 DONE dcf515f (13 tests; 5 fail with its checks removed; suite 1210); step 5 CR-23.5 DONE 038aa45
+(2 tests; 1 fails with the read hook off; suite 1212); step 6 CR-23.6 DONE 7a4450b (7 tests; 4 fail with the limit
+and fail switch removed; suite 1219 passed, 7 skipped). Steps 7-16 open; Linux checks of 1-6 pending; autonomy
+not enabled in any configuration (default false).
 Shared (main):
 1 CR-23.1 Grants and permission class: session grants, optional "until", expired = fail closed, lifetime in
   /access list and champion access list, revoke via remove; approval class "permission" (policy/access.py,
