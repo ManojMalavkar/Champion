@@ -6,8 +6,9 @@ keyword except ``*INCLUDE_PATH`` / ``*INCLUDE_PATH_RELATIVE`` names a file on it
 with `` +`` continues on the next one; ``*INCLUDE_TRANSFORM`` and others have more cards after it, which are not
 names). ``*INCLUDE_PATH`` lists folders to search; ``*INCLUDE_PATH_RELATIVE`` folders relative to the root deck's
 folder. A relative name is looked up in the including file's folder, the root deck's folder, then the include
-paths. Every candidate goes through the access check before Champion looks at it: a file in a folder without
-read access is reported as "not authorized" and never opened; a name found nowhere is "missing".
+paths. Every candidate goes through the access check before Champion looks at it, in that order: the first
+candidate without read access makes the include "not authorized" (LS-DYNA would take that file if it is there;
+Champion cannot look, and never opens it); a name found nowhere is "missing".
 
 The scan reads only keyword lines and the lines right after an include keyword, line by line (large decks are
 fine). Limits: MAX_FILES files, MAX_DEPTH levels; a file included again (or in a cycle) is listed once.
@@ -120,13 +121,15 @@ def model_tree(context, root: str) -> list[ModelFile]:
 
 
 def _resolve(context, name, keyword, line, current, root_dir, folders, depth, listed, limit, queue) -> ModelFile:
-    denied, missing = [], []
+    missing = []
     for candidate in _candidates(name, current, root_dir, folders):
         try:
             check_path(context.level, context.working_directory, str(candidate), "read")
         except PolicyDenied as exc:
-            denied.append(str(exc))
-            continue
+            # AM5 kit (9 Dec 2026): LS-DYNA would use this place if the file is there; Champion cannot look, so
+            # the include is "not authorized" (a later readable match could be the wrong file)
+            return ModelFile(name, DENIED, str(current), line, name, keyword, depth,
+                             f"{exc}" + (f" (looked first in: {', '.join(missing)})" if missing else ""))
         if not os.path.lexists(candidate):
             missing.append(str(candidate))
             continue
@@ -142,10 +145,7 @@ def _resolve(context, name, keyword, line, current, root_dir, folders, depth, li
             queue.append((real, depth))
         reason = "" if depth < MAX_DEPTH else f"its own includes not followed: more than {MAX_DEPTH} levels"
         return ModelFile(str(real), OK, str(current), line, name, keyword, depth, reason, real.stat().st_size)
-    if denied and not missing:
-        return ModelFile(name, DENIED, str(current), line, name, keyword, depth, denied[0])
-    tried = missing + [f"(no read access: {d})" for d in denied]
-    return ModelFile(name, MISSING, str(current), line, name, keyword, depth, "not found; looked for " + "; ".join(tried))
+    return ModelFile(name, MISSING, str(current), line, name, keyword, depth, "not found; looked for " + "; ".join(missing))
 
 
 def describe(files: list[ModelFile]) -> str:
