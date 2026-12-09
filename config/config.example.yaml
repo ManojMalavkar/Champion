@@ -104,6 +104,10 @@ execution:
     reviews_folder: ~/.champion/reviews  # M3b: one record per script hash and request
     sandbox: bwrap               # M3e: OS sandbox (bubblewrap); none = without one (the prompt says so)
     bwrap: null                  # M3e: absolute path of bwrap; null = bwrap on PATH
+    # CR-23.3: run without a prompt when the run policy finds every condition (working OS sandbox,
+    # granted folders, clean check, reviewer allow, no network); DPF runs always ask. Off by default.
+    autonomous: false
+    autonomous_tools: [run_pydyna_script, run_model_script]
 
 edit:
   full_backup: false                # true = full copy before editing a large deck

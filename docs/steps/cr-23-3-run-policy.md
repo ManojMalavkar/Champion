@@ -14,6 +14,6 @@ result has the line `authorization: automatic (...)` or `authorization: user app
 `champion doctor`: one line "Script runs" (approval for every run / autonomous for <tools>, DPF runs ask / WARN
 when autonomous is on but the sandbox is none or not usable). Not the wider Champion Doctor v2.
 
-Tests `tests/test_cr23_3_run_policy.py` (20). The automatic path is tested with a sandbox test double (decision
+Tests `tests/test_cr23_3_run_policy.py` (20); config/config.example.yaml documents both keys (fix 2, the example test caught them missing in the first commit). The automatic path is tested with a sandbox test double (decision
 path only); real bwrap enforcement stays covered by the M3e tests on Linux. With a policy that always says auto,
 14 fail (checked). Autonomy is not enabled in any user configuration.
