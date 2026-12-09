@@ -2617,6 +2617,28 @@ Findings:
 Still needed from the user: chat_transcript.txt (Q1 answer of the first turn, Q2, Q3), audit_rows.tsv rows of
 run_model_script (decision, reason), result.json of run01 and run03.
 
+AM5 round-1 analysis completed 9 Dec 2026 from the evidence report + Q1 transcript (the full transcript,
+audit_rows.tsv and result.json files were not received, so Q1 run-1 values, the Q2 answer, the Q3 answer text and
+the cause of the three 274-char run results stay UNVERIFIED).
+Confirmed defects (evidence + code): D1 "^[[Cy" at the prompt = no; D2 a confirmation turn gave specialists and
+reviewer only "sorry ... yes"; D3 the follow-up run went to PyDyna/Code, which read the model files itself (the
+restricted include BLOCKED) and failed after 29 calls / 410499 tokens; D4 three identical run_model_script calls in
+one turn; D5 Model filesystem_read every model file; D6 evidence hints missed record shapes, audit time filter
+UTC vs local; D7 NOT READ reason cut at 200 chars, tool error line cut at 160; D8 the second Q1 script skipped
+*_TITLE blocks (would lose material 2; it never ran). Suspected (not confirmed): the three 274-char results were
+reviewer refusals of the confirmation turn (6.8 s then 0.3 s = cached verdict). Confirmed correct: bwrap, no
+network, writes only the run folder, reviewer allow, ask, 6 inputs, result.json checks, NOT READ + INCOMPLETE in
+every run, restricted file never read; Q3 runs found 13 -> 99 and 14 -> 6.
+Fixes (each with tests failing before, suite after): CR-24.1 49c23d0 approval re-ask + whole error lines (1262);
+CR-24.2 c60492d confirmation keeps task / run count, reviewer gets it, refusals kept per script+task (1277);
+CR-24.3 aa8a564 model_*.py runs to Model, run_pydyna_script refuses model scripts, Code cannot read model files
+(1284); CR-24.4 9cffcd9 per-message limits 12 specialist calls / 300000 tokens, repeated refused calls stopped,
+stop reason shown (1291); CR-24.5 d5c6816 model_preview, Model cannot read model files (1296); CR-24.6 4ae639f
+evidence shapes, times, whole NOT READ lines (1302); CR-24.7 cb0ecc6 _TITLE rule (1303 passed, 7 skipped,
+serverless). M3 restrictions unchanged (all M3 tests pass); autonomy default off.
+AM5 round 2: docs/acceptance/am5-round2.md (new folders am5_r2, checks C1-C10). Steps 8-16 stay paused until
+AM5 passes. Open decision: Q2 may be answered by the trusted model_files tool without a generated script (C3).
+
 Final CR-23 implementation sequence (each a separate commit with its tests; review before start):
 Progress (9 Dec 2026, serverless): step 1 CR-23.1 DONE 37778f7 (8 tests; 2 fail with the fail-closed filter off;
 suite 1164 passed, 7 skipped); step 2 CR-23.2 DONE 6db2426 (13 tests; 1 fails with the shared literal check off;
