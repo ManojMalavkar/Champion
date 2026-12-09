@@ -21,3 +21,16 @@ without it.
   refusal"). A failed reviewer call (no verdict) is not kept.
 * Tests `tests/test_cr24_2_confirmation.py` (15); with the old scripts.py 2 fail (checked). `test_cr23_6` updated
   (the reset moved to begin_turn).
+
+## CR-24.3 Model scripts run on Model; Code does not read model files
+* Routes: `MODEL_SCRIPT` (`model_<name>.py`); a run request naming one goes to Model (`MODEL_RUN_ROUTE`); the Code
+  and DPF-Core routes exclude it. Other runs keep their routes.
+* `run_pydyna_script` refuses a script that reads `model_files.json` before any review or prompt ("runs only with
+  run_model_script on the Model sub-agent").
+* Code's `filesystem_read` (`CODE_READ`) refuses `.k .key .dyn .inc` files outside the script run folders, audited
+  as a block; scripts and decks written by Champion's own runs stay readable.
+* Instructions: Model names scripts `model_*.py` and runs an existing one when asked; PyDyna sends every model_*.py
+  run to Model and never model analysis to Code; Code says so and stops.
+* The original request on follow-ups: CR-24.2 (confirmations) and CR-23.7 (model notes).
+* Tests `tests/pydyna/test_cr24_3_model_routing.py` (7); with the routes, the read block and the refusal removed,
+  5 fail (checked).

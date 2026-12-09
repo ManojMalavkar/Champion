@@ -812,13 +812,26 @@ def pydyna_run_findings(text: str) -> list[Finding]:
                     f"check_pydyna_script {issue['code']}: {issue['message']}") for issue in result["issues"]]
 
 
+MODEL_SCRIPT_MARK = "model_files.json"  # T1.5a-M0.3: every model-analysis script reads it
+
+
+def pydyna_run_findings_cr24(text: str) -> list[Finding]:
+    """CR-24.3 (AM5 round 1: the orchestrator sent "Run the PyDyna script model_extract_materials.py" to Code):
+    a model-analysis script runs only with run_model_script on the Model sub-agent."""
+    if MODEL_SCRIPT_MARK in text:
+        return [Finding("error", 0, "this is a model-analysis script (it reads model_files.json): it runs only "
+                                    "with run_model_script on the Model sub-agent. Do not analyse the model "
+                                    "yourself; tell your leader that the Model sub-agent runs it")]
+    return pydyna_run_findings(text)
+
+
 run_pydyna_script = make_script_tool(
     "run_pydyna_script", lambda context: host_python(context, name="host Python (PyDyna)"),
     "Run a saved PyDyna (ansys-dyna-core) deck script: Champion checks it (Python rules and the installed "
     "PyDyna API), a reviewer checks it against the user's request, the user approves every run, and it runs "
     "in a new run folder in the working folder, where it writes the deck. The result has the exit code, the "
     "output and the files written with their first lines. Only when the user asks to run the script.",
-    extra_checks=(pydyna_run_findings,), note="PyDyna deck script; the deck is written in the run folder",
+    extra_checks=(pydyna_run_findings_cr24,), note="PyDyna deck script; the deck is written in the run folder",
     reviewer=default_reviewer)
 
 # T1.2: the core write tools and both validators through guard.py (Code sub-agent only);
@@ -826,7 +839,48 @@ run_pydyna_script = make_script_tool(
 CODE_CHECKS = (guard.validator_tool(check_pydyna_script), guard.validator_tool(code_check))
 # T1.2.6 (Linux 30 Nov 2026: shell_part.py existed, Code had no read tool and invented the SHA-256 for
 # file_write): filesystem_read gives the file text and its SHA-256
-CODE_TOOLS = (pydyna_template, lookup_api, search_pydyna_api, docs_hits, lookup_keyword, CODE_CHECKS[0], filesystem_read,
+MODEL_FILE_SUFFIXES = (".k", ".key", ".dyn", ".inc")
+
+
+def is_model_file(path) -> bool:
+    return str(path).lower().endswith(MODEL_FILE_SUFFIXES)
+
+
+def without_model_files(tool, who: str, hint: str):
+    """CR-24.3 / CR-24.5: ``filesystem_read`` that refuses LS-DYNA model files (.k .key .dyn .inc) outside the
+    script run folders (decks Champion's own runs wrote stay readable). The refusal is audited as a block."""
+    import dataclasses
+    import json as _json
+    from pathlib import Path as _Path
+
+    from champion.policy.scope import PolicyDenied
+    from champion.tools.guard import run_guarded_async
+
+    async def on_invoke_tool(ctx, raw: str):
+        try:
+            arguments = _json.loads(raw or "{}")
+        except ValueError:
+            arguments = {}
+        path = str(arguments.get("path") or "")
+        context = ctx.context
+        if path and is_model_file(path):
+            work = _Path(context.working_directory)
+            target = _Path(os.path.realpath(work / os.path.expanduser(path)))
+            runs = _Path(os.path.realpath(work / (context.config.get("execution.scripts.runs_folder")
+                                                  or "champion_runs")))
+            if runs not in target.parents:
+                async def refuse():
+                    raise PolicyDenied(f"{who} does not read engineering model files ({path}): {hint}")
+                return await run_guarded_async(ctx, "filesystem_read", arguments, refuse)
+        return await tool.on_invoke_tool(ctx, raw)
+
+    return dataclasses.replace(tool, on_invoke_tool=on_invoke_tool)
+
+
+CODE_READ = without_model_files(filesystem_read, "the Code sub-agent",
+                                "model analysis is the Model sub-agent's work (model questions and model_*.py runs "
+                                "go there); tell your leader and stop")
+CODE_TOOLS = (pydyna_template, lookup_api, search_pydyna_api, docs_hits, lookup_keyword, CODE_CHECKS[0], CODE_READ,
               *(guard.write_tool(tool, CODE_CHECKS) for tool in (file_create, file_edit, file_write)),
               CODE_CHECKS[1], run_pydyna_script)
 # T1.3.2 (Linux 30 Nov 2026: "Write a PyDPF script energies.py ..." gave the code but no file): the DPF
