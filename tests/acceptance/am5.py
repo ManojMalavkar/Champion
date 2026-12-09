@@ -21,7 +21,7 @@ import json
 import shutil
 import sqlite3
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 LONG_NAME = "sub/long_named_material_file_for_the_acceptance_test.k"
@@ -152,28 +152,61 @@ def _strings(value):
 def _int(value):
     try:
         return int(str(value).strip())
-    except ValueError:
+    except (TypeError, ValueError):
         return None
 
 
+ID_KEYS = ("id", "mid", "matid", "material", "material_id", "materialid", "mat_id")
+MODEL_SUFFIXES = (".k", ".key", ".dyn", ".inc")
+
+
+def _key_norm(text) -> str:
+    return str(text).strip().upper().lstrip("*")
+
+
+def _records(value):
+    """CR-24.6: every record shape a script may write: dicts, [id, keyword, file] rows, {"<id>": {...}} maps."""
+    if isinstance(value, dict):
+        yield value
+        for key, item in value.items():
+            if isinstance(item, dict) and _int(key) is not None and not any(k.lower() in ID_KEYS for k in item):
+                yield {"id": key, **item}
+            yield from _records(item)
+    elif isinstance(value, (list, tuple)):
+        if value and all(not isinstance(v, (dict, list)) for v in value):
+            yield {f"col{i}": v for i, v in enumerate(value)}
+        for item in value:
+            yield from _records(item)
+
+
+def _material(record, model: Path):
+    """(id, KEYWORD without *, absolute file) when the record looks like a material, else None."""
+    ident = next((_int(v) for k, v in record.items() if str(k).lower() in ID_KEYS and _int(v) is not None), None)
+    if ident is None:
+        ident = next((_int(v) for v in record.values() if _int(v) is not None), None)
+    keyword = next((v for v in record.values() if isinstance(v, str) and _key_norm(v).startswith("MAT")
+                    and not v.lower().endswith(MODEL_SUFFIXES)), None)
+    path = next((v for v in record.values() if isinstance(v, str) and v.lower().endswith(MODEL_SUFFIXES)), None)
+    if ident is None or not keyword or not path:
+        return None
+    full = Path(path) if Path(path).is_absolute() else model / path
+    return ident, _key_norm(keyword), str(full.resolve())
+
+
 def hints(result: dict, champion_lines: list[str], model: Path) -> list[str]:
-    """Automatic hints only: what of expected.json can be found in result.json."""
+    """Automatic hints only: what of expected.json can be found in result.json (any record shape)."""
     out = []
-    texts = list(_strings(result)) + list(champion_lines)
-    blob = "\n".join(texts)
-    found = set()
-    for d in _dicts(result.get("results", {})):
-        ident = next((_int(v) for k, v in d.items() if "id" in str(k).lower() and _int(v) is not None), None)
-        path = next((v for v in d.values() if isinstance(v, str) and v.endswith(".k")), None)
-        key = next((v for v in d.values() if isinstance(v, str) and v.upper().startswith("*MAT")), None)
-        if ident is not None and path and key:
-            found.add((ident, key.upper(), path))
-    expected = {(m["id"], m["keyword"], str(model / m["file"])) for m in EXPECTED["materials"]}
+    model = model.resolve()
+    blob = "\n".join(list(_strings(result)) + list(champion_lines))
+    found = {m for m in (_material(r, model) for r in _records(result.get("results", {}))) if m}
+    expected = {(m["id"], _key_norm(m["keyword"]), str((model / m["file"]).resolve())) for m in EXPECTED["materials"]}
     if found:
-        norm = {(i, k, str(Path(p).resolve()) if Path(p).is_absolute() else str((model / p).resolve()))
-                for i, k, p in found}
-        out.append(f"materials: {len(expected & norm)}/{len(expected)} expected (id, keyword, file) found; "
-                   f"extra: {sorted(norm - expected)[:10]}; missing: {sorted(expected - norm)[:10]}")
+        same_place = {(i, f) for i, _, f in found} & {(i, f) for i, _, f in expected}
+        out.append(f"materials: {len(expected & found)}/{len(expected)} expected (id, keyword, file) found exactly; "
+                   f"{len(same_place)}/{len(expected)} with the right id and file; extra: {sorted(found - expected)[:10]}; "
+                   f"missing: {sorted(expected - found)[:10]}")
+    else:
+        out.append("materials: no material records recognised (not a materials result, or a shape to check by hand)")
     rel_files = {h["file"] for h in EXPECTED["hierarchy"] if h["status"] == "ok"}
     seen = [f for f in rel_files if f in blob or str(model / f) in blob]
     out.append(f"hierarchy: {len(seen)}/{len(rel_files)} readable files named in the result")
@@ -182,15 +215,21 @@ def hints(result: dict, champion_lines: list[str], model: Path) -> list[str]:
     out.append("incomplete: Champion's INCOMPLETE line " + ("present" if any("INCOMPLETE" in l for l in champion_lines)
                                                         else "ABSENT"))
     for u in EXPECTED["undefined_material_references"]:
-        hit = any(d for d in _dicts(result.get("results", {}))
-                  if u["part"] in {_int(v) for v in d.values()} and u["mid"] in {_int(v) for v in d.values()})
+        hit = any(u["part"] in {_int(v) for v in r.values()} and u["mid"] in {_int(v) for v in r.values()}
+                  for r in _records(result.get("results", {})))
         out.append(f"undefined: part {u['part']} -> mid {u['mid']} {'found' if hit else 'not found'} as one record")
     return out
 
 
+def _aware(text: str) -> datetime:
+    """CR-24.6: an ISO time; without an offset it is the local time of this machine."""
+    when = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    return when if when.tzinfo else when.astimezone()
+
+
 def evidence(folder: Path, work: Path, since: str, audit: Path | None) -> None:
     folder, work = folder.resolve(), work.resolve()
-    start = datetime.fromisoformat(since)
+    start = _aware(since)
     out = folder / "evidence"
     out.mkdir(exist_ok=True)
     report = ["# AM5 evidence", "", f"Collected {datetime.now().isoformat(timespec='seconds')} from {work} since {since}.",
@@ -200,8 +239,8 @@ def evidence(folder: Path, work: Path, since: str, audit: Path | None) -> None:
     for run in runs:
         record = json.loads((run / "run.json").read_text())
         started = record.get("started")
-        when = (datetime.fromtimestamp(started) if isinstance(started, (int, float))
-                else datetime.fromisoformat(str(started)).replace(tzinfo=None))
+        when = (datetime.fromtimestamp(started, timezone.utc) if isinstance(started, (int, float))
+                else _aware(str(started)))
         if record.get("tool") != "run_model_script" or when < start:
             continue
         count += 1
@@ -232,12 +271,14 @@ def evidence(folder: Path, work: Path, since: str, audit: Path | None) -> None:
     if count == 0:
         report.append("No run_model_script run since the start time.")
     if audit and audit.is_file():
-        rows = sqlite3.connect(f"file:{audit}?mode=ro", uri=True).execute(
-            "SELECT ts, agent, tool, decision, substr(arguments, 1, 300) FROM tool_events WHERE ts >= ? ORDER BY id",
-            (start.isoformat(),)).fetchall()
-        report += ["## Audit rows (routing and tools)", "", "| time | agent | tool | decision | arguments (start) |",
-                   "| --- | --- | --- | --- | --- |"]
-        report += [f"| {r[0]} | {r[1]} | {r[2]} | {r[3]} | {str(r[4]).replace('|', '/')[:200]} |" for r in rows]
+        rows = [r for r in sqlite3.connect(f"file:{audit}?mode=ro", uri=True).execute(
+            "SELECT ts, agent, tool, decision, substr(arguments, 1, 300), reason FROM tool_events ORDER BY id")
+            if _aware(r[0]) >= start]  # CR-24.6: audit times are UTC; compared as times, not as text
+        report += ["## Audit rows (routing and tools)", "",
+                   "| time (UTC) | agent | tool | decision | reason | arguments (start) |",
+                   "| --- | --- | --- | --- | --- | --- |"]
+        report += [f"| {r[0]} | {r[1]} | {r[2]} | {r[3]} | {str(r[5] or '').replace('|', '/')[:300]} | "
+                   f"{str(r[4]).replace('|', '/')[:200]} |" for r in rows]
     (out / "AM5_EVIDENCE.md").write_text("\n".join(report) + "\n")
     print(f"{count} run(s) collected; report: {out / 'AM5_EVIDENCE.md'}")
 
@@ -250,7 +291,8 @@ def main(argv=None) -> None:
     e = sub.add_parser("evidence")
     e.add_argument("folder", type=Path)
     e.add_argument("--work", type=Path, required=True)
-    e.add_argument("--since", required=True, help="ISO time when the test started, e.g. 2026-12-10T09:00")
+    e.add_argument("--since", required=True, help="ISO time when the test started: local time (2026-12-10T09:00) "
+                                                  "or with an offset / Z (2026-12-10T08:00Z)")
     e.add_argument("--audit", type=Path, default=None, help="Champion's audit database (storage.audit_db)")
     args = parser.parse_args(argv)
     if args.command == "make":

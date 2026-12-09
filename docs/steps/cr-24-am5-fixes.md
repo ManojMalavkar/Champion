@@ -58,5 +58,15 @@ without it.
   model_preview; Model still reads its own scripts. The whole model is read only by the sandboxed script (M3,
   bound inputs, CR-23.9 read allow-list).
 * Instructions step 3: look at the model only with model_preview; never read whole model files.
-* Tests `tests/pydyna/test_cr24_5_model_preview.py` (4); with Model's old tools 2 fail (checked);
+* Tests `tests/pydyna/test_cr24_5_model_preview.py` (4); with Model's old tools 1 fails (checked);
   `test_pydyna_tools` lists the new tool (intended).
+
+## CR-24.6 AM5 evidence
+* `tests/acceptance/am5.py` hints read every record shape: dicts with any id key (id, mid, material_id, ...),
+  keywords with or without "*", relative or absolute files, `[id, keyword, file]` rows, `{"<id>": {...}}` maps;
+  they report exact matches and "right id and file" separately (a dropped `_TITLE` shows as 5/6 exact, 6/6 place).
+* Times: `--since` is local time unless it has an offset or Z; run start times (epoch) and audit rows (UTC ISO)
+  are compared as times; the audit table shows the reason column and says UTC.
+* Champion's NOT READ lines keep the whole reason (up to 600 characters, cut at a word with " ...") - round 1
+  cut it at 200 ("gives everything el"). Tool error lines show whole lines (CR-24.1).
+* Tests `tests/pydyna/test_cr24_6_evidence.py` (6); with the old kit and model_run.py 6 fail (checked).

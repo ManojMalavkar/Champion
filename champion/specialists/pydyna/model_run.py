@@ -29,6 +29,12 @@ TREE_FILE = "model_files.json"
 MAX_MODEL_FILES = 2000
 
 
+def _whole(text: str, limit: int = 600) -> str:
+    """CR-24.6 (AM5 round 1: "... gives everything el"): the reason whole, or cut at a word with " ..." ."""
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " ..."
+
+
 def model_findings(text: str) -> list[Finding]:
     from champion.specialists.pydyna import api_check
     from champion.specialists.pydyna.tools import PYDYNA_IMPORT, installed_catalog
@@ -56,7 +62,7 @@ def expand(context, inputs: dict):
              f"{len(problems)} not read"]
     for f in problems[:50]:
         lines.append(f"NOT READ [{f.status}]: {f.name} (from {f.included_by} line {f.line}, {f.keyword})"
-                     f"{': ' + f.reason[:200] if f.reason else ''}")
+                     f"{': ' + _whole(f.reason) if f.reason else ''}")
     if problems:
         lines.append("The results above do not include the content of these files: they are INCOMPLETE.")
     tree = json.dumps({"root": readable[0].path, "files": [f.as_dict() for f in files]}, indent=1)
