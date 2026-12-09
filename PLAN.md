@@ -2283,7 +2283,13 @@ changed) -> PASSED, same numbers as d3plot_disp.py.
 
 ### T1.5a PyDyna model analysis: autonomous sandbox runs, validation, reuse, recovery (plan, 8 Dec 2026)
 
-Status: FINAL PLAN FOR REVIEW (requirements 8 Dec 2026; decisions U1-U5 9 Dec 2026). Nothing built yet. Goal: Champion answers arbitrary questions about LS-DYNA model files
+Status: APPROVED 9 Dec 2026 (requirements 8 Dec; decisions U1-U5 9 Dec); build in the 16 steps below, one tested
+commit each. Final safeguards (user, 9 Dec 2026): (1) autonomous runs fail closed when the M3 sandbox is not
+available or cannot enforce the restrictions - never a fallback to unrestricted execution; (2) the three-run limit
+counts the whole user task: retries, changed scripts and specialist handoffs; (3) library metadata and
+verification records protected against unauthorized change; script integrity and dependency compatibility
+checked before reuse. Regression tests before autonomy; autonomy off by default, on in the user's config only
+after the Linux acceptance tests pass. Goal: Champion answers arbitrary questions about LS-DYNA model files
 by reusing or writing a script, checking it, running it in the M3 sandbox without a prompt when trusted code
 finds it inside existing permissions, repairing it at most twice, and answering only from validated result.json.
 Not a deck_counts feature; no template per question; no separate execution framework.
