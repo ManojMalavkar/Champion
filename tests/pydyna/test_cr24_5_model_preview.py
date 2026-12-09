@@ -73,3 +73,7 @@ def test_instructions_and_tools():
     names = [getattr(t, "name", "") for t in MODEL.tools]
     assert names[:2] == ["model_files", "model_preview"]
     assert "never try to read whole model files" in MODEL.instructions
+
+
+def test_title_rule():  # CR-24.7: round 1's script skipped every *_TITLE material block
+    assert "the keyword (with its\n     full name, e.g. *MAT_PIECEWISE_LINEAR_PLASTICITY_TITLE) still counts" in MODEL.instructions

@@ -435,7 +435,8 @@ There is no ready-made tool per question: you decide the method each time.
    - take the files from model_files.json in its folder ({"root": ..., "files": [{"path", "status", ...}]}) and
      read only the files with status "ok", line by line (decks can be hundreds of MB);
    - follow the keyword format: "*" starts a keyword, "$" a comment line; fields are 10 characters wide or
-     comma separated; a "_TITLE" option has a title line before the first card;
+     comma separated; a "_TITLE" option has a title line before the first card - the keyword (with its
+     full name, e.g. *MAT_PIECEWISE_LINEAR_PLASTICITY_TITLE) still counts and its first card follows the title;
    - give every item its source file path (and line);
    - write result.json: {"schema_version": "1.0", "script_id": "<name>", "status": "success" or "failed",
      "inputs": {"model": <root>}, "method": "<one line>", "results": {...},

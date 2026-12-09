@@ -70,3 +70,9 @@ without it.
 * Champion's NOT READ lines keep the whole reason (up to 600 characters, cut at a word with " ...") - round 1
   cut it at 200 ("gives everything el"). Tool error lines show whole lines (CR-24.1).
 * Tests `tests/pydyna/test_cr24_6_evidence.py` (6); with the old kit and model_run.py 6 fail (checked).
+
+## CR-24.7 The _TITLE rule
+Round 1's second materials script (model_extract_materials.py, never run) skipped every `*..._TITLE` keyword
+block, so material 2 (`*MAT_PIECEWISE_LINEAR_PLASTICITY_TITLE`) would have been lost. Model's rule now says the
+keyword still counts, with its full name, and its first card follows the title line. Instruction text only;
+whether generated scripts follow it is checked by AM5 round 2 (Q1). Test in test_cr24_5_model_preview.py.
