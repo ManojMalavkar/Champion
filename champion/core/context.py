@@ -66,6 +66,8 @@ class ChampionContext:
     # CR-23.6 (T1.5a): the script runs of this user task (all script tools, all specialists, every changed
     # script); at execution.scripts.max_runs_per_task (3 = 1 run + 2 repairs) further runs are refused
     task_runs: list[str] = field(default_factory=list)
+    # CR-23.7: model files named in the user's recent messages (newest last), for follow-up questions
+    recent_model_files: list[str] = field(default_factory=list)
 
     @property
     def access_level(self) -> str:

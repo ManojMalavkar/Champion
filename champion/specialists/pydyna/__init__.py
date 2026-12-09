@@ -45,6 +45,15 @@ SHARED_RULES = """Rules:
    the same call with other spellings more than twice.
 5. Return a concise result to PyDyna (it reports to Champion, which talks to the user)."""
 
+# CR-23.7 (T1.5a): a question about the content of an LS-DYNA model file (a .k / .key / .dyn / .inc path and a
+# content word) goes to PyDyna; file operations on such files (copy, move, zip, delete ...) do not.
+MODEL_FILE_WORDS = r"(?:~|/)[\w.+\-/]*\.(?:k|key|dyn|inc)(?![\w.])"
+MODEL_CONTENT_WORDS = (r"nodes?|elements?|parts?|materials?|mats?|sections?|contacts?|includes?|include[- ]files?|"
+                       r"keywords?|cards?|sets?|curves?|properties|hierarchy")
+FILE_OPERATION_WORDS = r"copy|cp|move|mv|rename|delete|remove|rm|zip|unzip|tar|gzip|compress|chmod|chown|du|backup"
+MODEL_QUESTION_ROUTE = (rf"(?is)^(?!.*\b(?:{FILE_OPERATION_WORDS})\b)(?=.*{MODEL_FILE_WORDS})"
+                        rf"(?=.*\b(?:{MODEL_CONTENT_WORDS})\b)")
+
 # CR-16.1 (Linux 30 Nov 2026: PyDyna rewrote the user's words for its sub-agents): the one sub-agent
 # whose patterns match the user's message gets it word for word; several or none: PyDyna's model decides.
 DPF_WORDS = r"pydpf|dpf|binout\w*|d3plot\w*"
@@ -404,8 +413,9 @@ PYDYNA = register_specialist(SpecialistSpec(
                  "installed API and checks it without running it. Also LS-DYNA keyword cards and fields, material "
                  "and contact choice, checking card parameters, and d3plot / binout post-processing code; answers "
                  "from its knowledge base with sources. It runs PyDPF scripts (DPF run) on the DPF server, which "
-                 "Champion starts and finds by itself, with the user's approval (T1.4a); it does not run PyDyna "
-                 "deck scripts or read the user's model files yet."),
+                 "Champion starts and finds by itself, with the user's approval (T1.4a). Send it every question about what an "
+                 "LS-DYNA model file (.k, .key, .dyn, .inc) contains - nodes, elements, parts, materials, include "
+                 "files, keyword references - with the user's words and the file path (CR-23.7)."),
     instructions="""You are PyDyna. You lead four sub-agents and send each part of the task to the right one:
 - keyword: LS-DYNA keyword cards, fields, material / contact / section choice, parameter checks.
 - code: PyDyna (ansys-dyna-core) scripts that build or change decks: written into the working
@@ -426,6 +436,7 @@ failed: the approval prompt appears only while that tool runs. Never say so othe
     route_patterns=(r"\*[A-Z][A-Z0-9_]{2,}",  # an LS-DYNA keyword such as *MAT_024
                     r"(?i)\b(pydyna|ansys-dyna-core|ls-?dyna|pydpf|dpf|d3plot|binout)\b",  # T1.4a: "DPF run"
                     r"(?i)\b(keyword )?deck\b",
+                    MODEL_QUESTION_ROUTE,  # CR-23.7: "which materials are in /data/car.key"
                     RUN_ROUTE),  # T1.4e: "Run energies.py" (only PyDyna runs scripts: DPF scripts)
     config_section="pydyna",
     config_defaults={"knowledge_root": "", "database_path": "", "keyword_reference_path": "",

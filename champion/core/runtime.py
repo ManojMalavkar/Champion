@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import re
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -156,6 +157,35 @@ def check_agent_model_names(config: Config) -> None:
     if unknown:
         raise RuntimeSetupError(f"agents.{unknown[0]}.model_id: there is no agent {unknown[0]!r} "
                                 f"(agents: {', '.join(sorted(known))}); fix or remove it in config.yaml")
+
+
+# CR-23.7 (T1.5a; Linux 8 Dec 2026: "how many nodes are there" after a question about a .key file went to the
+# Linux agent, which invented a "NODO" method): model files named by the user are remembered; a follow-up about
+# model content that names no file gets a Champion note with the last one, for routing and for the specialist.
+MODEL_FILE = re.compile(r"(?:~|/)[\w.+\-/]*\.(?:k|key|dyn|inc)(?![\w.])", re.IGNORECASE)
+MODEL_CONTENT = re.compile(r"\b(?:nodes?|elements?|parts?|materials?|mats?|sections?|contacts?|includes?|"
+                           r"include[- ]files?|keywords?|cards?|sets?|curves?|properties|model|deck|hierarchy)\b",
+                           re.IGNORECASE)
+RECENT_MODEL_FILES = 3
+
+
+def model_note(context, text: str) -> str:
+    """CR-23.7: remember model files in ``text``; return the follow-up note ('' when none applies)."""
+    named = MODEL_FILE.findall(text or "")
+    recent = getattr(context, "recent_model_files", None)
+    if recent is None:
+        return ""
+    if named:
+        for path in named:
+            if path in recent:
+                recent.remove(path)
+            recent.append(path)
+        del recent[:-RECENT_MODEL_FILES]
+        return ""
+    if recent and MODEL_CONTENT.search(text or ""):
+        return ("\n\n[Champion note, not typed by the user: the model file named earlier in this conversation is "
+                f"{recent[-1]}]")
+    return ""
 
 
 class ChampionRuntime:
@@ -357,7 +387,8 @@ class ChampionRuntime:
         self.context.specialist_failures = []  # CR-22
         self.context.task_runs = []  # CR-23.6
         changes_before = self.audit.change_count() if self.audit is not None else 0
-        text = self.pending_notes() + text
+        note = model_note(self.context, text)  # CR-23.7
+        text = self.pending_notes() + text + note
         recorder = ToolEventRecorder(on_tool_event)
         self.context.recorder = recorder  # specialists' nested tool calls report here
         self.context.declined = set()  # a "no" holds for the rest of this turn
@@ -373,7 +404,7 @@ class ChampionRuntime:
                                               {"role": "assistant", "content": direct}])
                 status = "done"
                 return TurnResult(text=direct, tool_events=recorder.events, usage=TurnUsage(), verbatim=True)
-            routed = await self.direct_route(self.context.user_request, recorder, changes_before)  # CR-16
+            routed = await self.direct_route(self.context.user_request + note, recorder, changes_before)  # CR-16
             if routed is not None:
                 reply, verbatim, usage = routed
                 await self.session.add_items([{"role": "user", "content": text},
@@ -382,7 +413,7 @@ class ChampionRuntime:
                 self.total_usage.add(usage)
                 return TurnResult(text=reply, tool_events=recorder.events, usage=usage, verbatim=verbatim)
             result = await Runner.run(
-                self.routed_agent(self.context.user_request),
+                self.routed_agent(self.context.user_request + note),
                 text,
                 context=self.context,
                 max_turns=self.max_turns,
