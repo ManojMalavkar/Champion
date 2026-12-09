@@ -2590,6 +2590,33 @@ record time, runs, NOT READ lines; watch the script time limit.
 Result: record PASS / FAIL per Cx and Qy with the evidence path in PLAN.md (Linux checklist). A FAIL keeps the
 evidence and is fixed before steps 8-16 continue. Autonomy stays off until the full T1.5a Linux acceptance.
 
+AM5 round 1 (Linux lh5108px, 9 Dec 2026, on 8271737; user's evidence report + Q1 transcript part): NOT PASSED YET
+(incomplete evidence). Seen: 3 run_model_script runs, all in bwrap (no network, write = run folder only), static
+findings none, reviewer allow, authorization ask (autonomy off), 6 inputs bound, result.json valid, Champion's
+NOT READ lines for missing_contacts.k and the restricted include + INCOMPLETE in every run; the restricted file was
+never read (a direct filesystem_read by Code was BLOCKED). Q3 runs 2-3: parts 13 -> 99 and 14 -> 6 found (run 3 was a
+second script version). Q1 run 1 (model_materials.py) passed; its materials are not yet compared (hint parser found
+no records). Q2: no script run in the evidence (answer not yet seen).
+Findings:
+* F1 approval reply "^[[Cy" (arrow-key escape + y) counted as "no" (safe, but a typo cost the run); proposal: an
+  answer that is not y/yes/n/no/empty asks again.
+* F2 the next turn "sorry somthing typo, I wanted to say yes": the reviewer checks the script against the user's
+  words of THIS turn, so it most likely refused (3 calls of 274 chars, 6.8 s then 0.3 s = cached verdict; to confirm
+  in audit_rows.tsv); proposal: give the reviewer the user's previous request too when the message is a short
+  confirmation, and make a reviewer refusal final for the turn (no unchanged re-calls).
+* F3 the orchestrator then sent "Run the PyDyna script model_extract_materials.py" to PyDyna -> Code
+  (run_pydyna_script refused it: not a PyDyna script) -> Code explored the model itself with filesystem_read and
+  search, ending in InternalServerError after 410499 tokens / 29 model calls; proposals: a run_model_script script is
+  run only by Model (route "run model_*.py" / scripts that read model_files.json to Model), and Code does not do model
+  analysis.
+* F4 Model read every model file with filesystem_read before writing its script (fine for small decks, useless for
+  a 302 MiB deck); proposal: rule "read at most the first lines of a file to see its format".
+* F5 kit: evidence hints miss records whose keyword is written without "*" or under other key names; the audit time
+  filter compares UTC rows with local time (worked around in the guide).
+* F6 the CR-13 header line "[PyDyna/Code's answer, passed on unchanged by" was cut before the group name.
+Still needed from the user: chat_transcript.txt (Q1 answer of the first turn, Q2, Q3), audit_rows.tsv rows of
+run_model_script (decision, reason), result.json of run01 and run03.
+
 Final CR-23 implementation sequence (each a separate commit with its tests; review before start):
 Progress (9 Dec 2026, serverless): step 1 CR-23.1 DONE 37778f7 (8 tests; 2 fail with the fail-closed filter off;
 suite 1164 passed, 7 skipped); step 2 CR-23.2 DONE 6db2426 (13 tests; 1 fails with the shared literal check off;
