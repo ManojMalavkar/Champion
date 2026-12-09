@@ -194,12 +194,13 @@ def test_undo_of_edits_that_grow_and_shrink(setup):
 def test_crlf_and_latin1_with_several_edits(setup):
     config, work = setup
     (work / "dos.k").write_bytes(b"*KEYWORD\r\n*PART\r\n1\r\n*END\r\n")
-    edit_file_ops(ctx(config), "dos.k", [
+    yes = lambda request: True  # noqa: E731 - T1.5a-MC4: changes of .k files always ask
+    edit_file_ops(ctx(config, approver=yes), "dos.k", [
         {"operation": "insert_after", "anchor": "*KEYWORD\n", "text": "$ comment\n"},
         {"operation": "replace_lines", "start_line": 3, "end_line": 3, "expected_text": "1", "new_text": "2"}])
     assert (work / "dos.k").read_bytes() == b"*KEYWORD\r\n$ comment\r\n*PART\r\n2\r\n*END\r\n"
     (work / "latin.k").write_bytes("*KEYWORD\n$ M\u00fcller\n*END\n".encode("latin-1"))
-    edit_file_ops(ctx(config), "latin.k", [{"operation": "insert_before", "anchor": "*END", "text": "$ Gr\u00f6\u00dfe\n"}])
+    edit_file_ops(ctx(config, approver=yes), "latin.k", [{"operation": "insert_before", "anchor": "*END", "text": "$ Gr\u00f6\u00dfe\n"}])
     assert (work / "latin.k").read_bytes() == "*KEYWORD\n$ M\u00fcller\n$ Gr\u00f6\u00dfe\n*END\n".encode("latin-1")
 
 

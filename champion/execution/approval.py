@@ -56,8 +56,11 @@ class ApprovalRequest:
 
     @classmethod
     def for_command(cls, tool: str, check: CommandCheck, executable: str, level: str) -> "ApprovalRequest":
+        models = check.model_changes if check.command_class == "write" else []
+        note = ("changes an engineering model (" + ", ".join(models[:3]) + (" ..." if len(models) > 3 else "")
+                + "); every model change needs your approval") if models else ""  # T1.5a-MC4
         return cls(tool, executable, tuple(check.argv), check.command_class, str(check.cwd), level,
-                   tuple(check.affected))
+                   tuple(check.affected), note=note)
 
     @property
     def fingerprint(self) -> str:

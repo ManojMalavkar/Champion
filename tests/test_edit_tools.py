@@ -37,7 +37,10 @@ def setup(tmp_path):
 
 
 def ctx(config, level="1.2", audit=None):
-    return ChampionContext.from_config(config, level=level, audit=audit or AuditLog())
+    # T1.5a-MC4: every change of a model file (.k) asks; these tests check the editing itself, so the user says yes
+    context = ChampionContext.from_config(config, level=level, audit=audit or AuditLog())
+    context.approver = lambda request: True
+    return context
 
 
 def leftovers(folder):
@@ -312,7 +315,10 @@ def test_edit_tools_through_the_guard(setup):
                        text("done")])
     runtime = ChampionRuntime(config, model=model, audit=AuditLog(), level="1.2",
                               agent_factory=lambda m: Agent(name="Champion", tools=EDIT_TOOLS, model=m))
+    asked = []
+    runtime.context.approver = lambda request: asked.append(request) or True  # T1.5a-MC4: main.k is a model
     asyncio.run(runtime.ask("edit"))
+    assert [a.tool for a in asked] == ["file_edit", "files_organize"]
     rows = runtime.audit.recent()
     assert [(r["tool"], r["decision"], r["agent"]) for r in rows] == [("file_edit", "allow", "Champion"),
                                                                     ("files_organize", "allow", "Champion")]

@@ -13,7 +13,9 @@ before the call; all are checked first, overlapping edits are refused, and
 all are written in one atomic replacement - one change, one diff, one
 ``/undo``. The old call ``file_edit(path, old_text, new_text)`` is one
 ``replace``. Undo is a reverse patch (``edit.full_backup: true`` also keeps a
-full copy). A higher-risk edit (``edit.approval_*``) asks the user once.
+full copy). A higher-risk edit (``edit.approval_*``) asks the user once. T1.5a-MC4 (D-MC2): a change to an
+engineering model file (.k .key .dyn .inc, ``champion.policy.models``) always asks, whatever its size; so does
+``files_organize`` when it moves a model file or a folder that contains one.
 
 ``files_organize`` creates folders and moves or renames files as one plan.
 The whole plan is checked first (scope, write right, secrets, links, source
@@ -39,6 +41,7 @@ from pydantic import BaseModel, ValidationError
 
 from champion.core.context import ChampionContext
 from champion.execution.approval import ApprovalRequest, ask
+from champion.policy.models import model_reason
 from champion.policy.scope import PolicyDenied, check_path, open_no_symlinks
 from champion.policy.tool_policy import ToolRule, register
 from champion.tools.changes import (agent_name, backup_folder, load_reverse_patch, new_group, record,
@@ -443,7 +446,7 @@ def prepare_edit(context: ChampionContext, path: str, edits: list,
             plan.hunks = _check_overlaps(hunks)
             plan.diff = _combined_preview(plan.fd, plan.hunks, fmt, str(target))
             plan.summary = _summary(target, plan.hunks)
-            plan.risk = _risk(context, plan.hunks, plan.before.st_size)
+            plan.risk = model_reason([target]) or _risk(context, plan.hunks, plan.before.st_size)  # MC4
     except BaseException:
         plan.close()
         raise
@@ -511,6 +514,7 @@ def prepare_create(context: ChampionContext, path: str, content: str, create_par
         if lines and lines[-1] == "":
             lines = lines[:-1]
         plan.summary = f"{target} (new file, {_byte_lines(data)} line(s), {human_size(len(data))})"
+        plan.risk = model_reason([target])  # MC4: a new include file changes the model too
         plan.diff = _cap_lines(["--- /dev/null", f"+++ {target}"] + [f"+ {line}" for line in lines])
     except BaseException:
         plan.close()
@@ -537,7 +541,7 @@ def prepare_write(context: ChampionContext, path: str, content: str, expected_sh
         summary = f"whole file replaced ({_byte_lines(old)} line(s) -> {_byte_lines(new)} line(s))"
         plan.hunks = [Hunk(0, old, new, 1, summary, 1)]
         plan.summary = f"{target}: {summary}"
-        plan.risk = "replaces the whole file"
+        plan.risk = "; ".join(filter(None, (model_reason([target]), "replaces the whole file")))  # MC4
         plan.diff = _cap_lines(list(difflib.unified_diff(
             old.decode(fmt.encoding, errors="replace").splitlines(),
             new.decode(fmt.encoding, errors="replace").splitlines(),
@@ -639,8 +643,18 @@ def approval_request(context: ChampionContext, tool: str, plans: list[FilePlan],
                      title: str = "") -> ApprovalRequest:
     paths = tuple(str(p.target) for p in plans)
     summary = plans[0].summary if len(plans) == 1 else f"'{title}', {len(plans)} files"
+    note = f"{reason}; {summary}"
+    models = [p for p in plans if model_reason([p.target]) and p.diff]  # MC4: the user sees the model change itself
+    for plan in models[:3]:
+        lines = plan.diff.splitlines()
+        note += "\n" + "\n".join("    " + line for line in lines[:MODEL_DIFF_LINES])
+        if len(lines) > MODEL_DIFF_LINES:
+            note += f"\n    ... {len(lines) - MODEL_DIFF_LINES} more diff line(s) (dry_run shows all of them)"
     return ApprovalRequest(tool, f"Champion {tool} (no program is run)", (tool, *paths[:5]), "edit",
-                           str(context.working_directory), context.level.name, paths, note=f"{reason}; {summary}")
+                           str(context.working_directory), context.level.name, paths, note=note)
+
+
+MODEL_DIFF_LINES = 40  # MC4: diff lines of a model change shown in the approval prompt
 
 
 def _skipped_note(skipped: list[int]) -> str:
@@ -839,6 +853,13 @@ def organize_files(context: ChampionContext, moves: list, create_folders: list[s
     if problems:
         shown = problems[:20] + ([f"... and {len(problems) - 20} more"] if len(problems) > 20 else [])
         raise ToolError("the plan was checked and nothing was changed:\n- " + "\n- ".join(shown))
+    reason = model_reason([s for s, _ in plan] + [d for _, d in plan])  # MC4: moving a model changes it
+    if reason:
+        paths = tuple(str(p) for pair in plan for p in pair)
+        moves_text = "; ".join(f"{s} -> {d}" for s, d in plan[:10]) + (" ..." if len(plan) > 10 else "")
+        ask(context, ApprovalRequest("files_organize", "Champion files_organize (no program is run)",
+                                     ("files_organize", *paths[:5]), "edit", str(work), level.name, paths,
+                                     note=f"{reason}; {moves_text}"))
 
     group = new_group()
     deadline = time.monotonic() + context.config.get("execution.timeout_seconds")

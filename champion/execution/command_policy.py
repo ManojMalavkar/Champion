@@ -294,8 +294,16 @@ class CommandCheck:
     deletes: list[Path] = field(default_factory=list)
 
     @property
+    def model_changes(self) -> list[str]:
+        """T1.5a-MC4 (D-MC2): the engineering model paths this command changes (each change asks the user)."""
+        from champion.policy.models import shell_model_writes
+
+        return shell_model_writes(self.command, self.reads, self.writes) if self.command_class == "write" else []
+
+    @property
     def needs_approval(self) -> bool:
-        return self.command_class in ("delete", "process_control") or self.rule.approval == "always"
+        return (self.command_class in ("delete", "process_control") or self.rule.approval == "always"
+                or bool(self.model_changes))
 
     @property
     def affected(self) -> list[str]:

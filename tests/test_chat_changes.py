@@ -56,7 +56,9 @@ def test_edit_summary_changes_undo_and_new(setup):
         tool_call("file_edit", {"path": "main.k", "old_text": "210000.0", "new_text": "200000.0",
                                 "expected_sha256": hashlib.sha256(MODEL.encode()).hexdigest()}), text("done"),
     ])
-    out, _ = drive(runtime, ["change E to 200000", "/changes", "/new", "/changes", "/undo", "/undo", "/undo x"])
+    # T1.5a-MC4: a change of the model file main.k always asks; the user says y
+    out, _ = drive(runtime, ["change E to 200000", "y", "/changes", "/new", "/changes", "/undo", "/undo", "/undo x"])
+    assert "every model change needs your approval" in out
     assert "Changed files this turn: 1 (see /changes)" in out
     assert out.count(" modified ") == 2  # /changes before and after /new: the list is kept
     assert "#1: " in out and "restored" in out and (work / "main.k").read_text() == MODEL
@@ -99,7 +101,7 @@ def test_undo_is_told_to_the_model_once(setup):
                                 "expected_sha256": hashlib.sha256(MODEL.encode()).hexdigest()}), text("done"),
         text("E is 210000 again"), text("ok"),
     ])
-    drive(runtime, ["change E to 200000", "/undo", "/undo", "what is E now?", "thanks"])
+    drive(runtime, ["change E to 200000", "y", "/undo", "/undo", "what is E now?", "thanks"])  # y: MC4 model approval
     inputs = [str(call["input"]) for call in runtime.model.calls]
     assert "the user typed /undo" not in inputs[1]
     assert "the user typed /undo" in inputs[2] and f"{work / 'main.k'} restored" in inputs[2]

@@ -149,15 +149,16 @@ def test_tools_obey_folder_rights(env):
         edit_file(context, "main.k", "*END", "*END\n")
     with pytest.raises(PolicyDenied, match="read only \\(folder 1"):
         run_shell(context, ["cp", str(models / "car.k"), str(models / "copy.k")])
-    out = run_shell(context, ["cp", str(models / "car.k"), str(runs / "car.k")])
-    assert (runs / "car.k").exists() and "in /changes" in out
     asked = []
     context.approver = lambda request: asked.append(request) or True
+    out = run_shell(context, ["cp", str(models / "car.k"), str(runs / "car.k")])
+    assert (runs / "car.k").exists() and "in /changes" in out
+    assert len(asked) == 1 and "engineering model" in asked[0].note  # T1.5a-MC4: writing a model file asks
     run_shell(context, ["rm", str(runs / "car.k")])
-    assert len(asked) == 1 and not (runs / "car.k").exists()  # delete in an edit folder still asks
+    assert len(asked) == 2 and not (runs / "car.k").exists()  # delete in an edit folder still asks
     with pytest.raises(PolicyDenied):
         run_shell(context, ["rm", str(models / "car.k")])  # read folder: refused before any prompt
-    assert len(asked) == 1 and (models / "car.k").exists()
+    assert len(asked) == 2 and (models / "car.k").exists()
 
 
 # ------------------------------------------------------------- /access in the chat

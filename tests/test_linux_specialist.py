@@ -170,8 +170,9 @@ def test_edit_undo_and_organize_at_1_2(setup):
                                                       {"source": "runs/a/job.dyn", "destination": "runs/"}]})]))
     runtime, out, _ = drive(config, outputs, [
         "In notes.txt replace the lines solver: smp and cpus: 4 with solver: mpp and cpus: 16.", "/changes",
-        "/undo", "Move all .k files into models/ and all .dyn files into runs/.", "/changes"], level="1.2")
+        "/undo", "Move all .k files into models/ and all .dyn files into runs/.", "y", "/changes"], level="1.2")
     assert "      [Linux] -> file_edit(" in out and "      [Linux] -> files_organize(" in out
+    assert "every model change needs your approval" in out  # T1.5a-MC4: moving model files asks (answered y)
     assert (work / "notes.txt").read_text() == NOTES  # /undo restored it
     assert any("+ solver: mpp" in r and "- cpus: 4" in r for r in tool_outputs(runtime))  # diff to the model
     assert (work / "models" / "main.k").exists() and (work / "models" / "mat.k").exists()

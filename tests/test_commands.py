@@ -129,13 +129,15 @@ def test_write_at_write_level_runs_without_prompt_and_is_listed(env):
     context = ctx(config, "1.2", approver=lambda request: asked.append(request) or False)
     out = run_shell(context, ["mkdir", "-p", "results/run1"])
     assert "exit code 0" in out and "#1 in /changes" in out and (work / "results" / "run1").is_dir()
-    run_shell(context, ["cp", "a.k", "b.k", "results"])
-    assert (work / "results" / "a.k").exists() and asked == []
+    (work / "a.txt").write_text("a")  # T1.5a-MC4: copies of model files (.k) ask; plain files do not
+    (work / "b.txt").write_text("b")
+    run_shell(context, ["cp", "a.txt", "b.txt", "results"])
+    assert (work / "results" / "a.txt").exists() and asked == []
     listing = changes_text(context)
     assert "created" in listing and "copied" in listing and "[no undo]" in listing
     with pytest.raises(ToolError, match="cannot be undone"):
         undo(context)
-    failed = run_shell(context, ["cp", "missing.k", "results"])
+    failed = run_shell(context, ["cp", "missing.txt", "results"])
     assert "exit code 1" in failed and "in /changes" not in failed  # nothing changed, nothing listed
 
 

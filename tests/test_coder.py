@@ -537,14 +537,17 @@ def test_change_set_with_a_large_file_streams(setup):
               "edits": [{"operation": "insert_after", "anchor": "*KEYWORD\n", "text": "$ checked by Champion\n"},
                         {"operation": "replace", "old_text": "*END\n", "new_text": "*END\n$ end\n"}]},
              change_set_files()[0]]
+    asked = []
+    context = ctx(config, approver=yes(asked))  # T1.5a-MC4: big.k is a model file, so the set asks
     tracemalloc.start()
     try:
-        out = apply_change_set(ctx(config), "Mark the deck", files)
+        out = apply_change_set(context, "Mark the deck", files)
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
     assert out.startswith("Applied change set 'Mark the deck': 2 file(s)")
     assert peak < 12 * 1024 * 1024, peak
+    assert len(asked) == 1 and "every model change needs your approval" in asked[0].note
     with open(work / "big.k", "rb") as stream:
         assert stream.read(31) == b"*KEYWORD\n$ checked by Champion\n"
 
