@@ -129,6 +129,10 @@ DEFAULTS: dict[str, Any] = {
             "reviews_folder": "~/.champion/reviews",  # M3b: one record per script hash and request
             "sandbox": "bwrap",  # M3e: OS sandbox (bubblewrap); none = without one (the prompt says so)
             "bwrap": None,  # M3e: absolute path of bwrap; null = bwrap on PATH
+            # CR-23.3 (T1.5a): runs without a prompt when the run policy finds every condition (OS sandbox, granted
+            # folders, clean check, reviewer allow, no network); off by default; DPF runs always ask
+            "autonomous": False,
+            "autonomous_tools": ["run_pydyna_script", "run_model_script"],
         },
     },
     "edit": {
@@ -658,6 +662,11 @@ def validate(data: dict) -> list[str]:
         bwrap = scripts.get("bwrap")
         if bwrap is not None and not (isinstance(bwrap, str) and os.path.isabs(bwrap)):
             errors.append(f"execution.scripts.bwrap must be an absolute path or null (got {bwrap!r})")
+        if not isinstance(scripts.get("autonomous", False), bool):  # CR-23.3
+            errors.append("execution.scripts.autonomous must be true or false")
+        tools = scripts.get("autonomous_tools", [])
+        if not isinstance(tools, list) or not all(isinstance(t, str) for t in tools):
+            errors.append(f"execution.scripts.autonomous_tools must be a list of tool names (got {tools!r})")
     fraction = get("edit.approval_max_changed_fraction")
     if isinstance(fraction, bool) or not isinstance(fraction, (int, float)) or not 0 < fraction <= 1:
         errors.append(f"edit.approval_max_changed_fraction must be a number above 0 and at most 1 (got {fraction!r})")

@@ -393,13 +393,19 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
                     f"allow ({'; '.join(review.reasons)[:300]})")
     label = f"<Champion guard, {spec.prelude_label}, then the script>" if spec.prelude else "<Champion guard, then the script>"
     argv = (backend.interpreter, "-c", label, str(run / file.name))
-    ask(context, ApprovalRequest(spec.tool, backend.interpreter, argv, "check", str(run), context.level.name,
-                                 (str(file), str(run)),
-                                 note=f"runs {file.name} (SHA-256 {digest[:16]}...) with {backend.describe()} in a "
-                                      f"new run folder; it may write only there; "
-                                      f"{box.describe() if box else 'NO OS sandbox (execution.scripts.sandbox: none)'}; "
-                                      f"{summary}"
-                                      f"{'; ' + note if note else ''}"))
+    from champion.execution.run_policy import decide  # CR-23.3
+
+    decision = decide(context.config, tool=spec.tool, network=backend.allow_network, sandbox=box,
+                      findings=findings, review=review)
+    audit["authorization"] = decision.as_dict()
+    if not decision.auto:
+        ask(context, ApprovalRequest(spec.tool, backend.interpreter, argv, "check", str(run), context.level.name,
+                                     (str(file), str(run)),
+                                     note=f"runs {file.name} (SHA-256 {digest[:16]}...) with {backend.describe()} in a "
+                                          f"new run folder; it may write only there; "
+                                          f"{box.describe() if box else 'NO OS sandbox (execution.scripts.sandbox: none)'}; "
+                                          f"{summary}"
+                                          f"{'; ' + note if note else ''}"))
     again = _read(file)
     if _sha(again) != digest:
         raise ToolError(f"not run: {file.name} changed after the check and approval; ask again")
@@ -439,6 +445,7 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
     record = {"tool": spec.tool, "script": str(file), "sha256": digest, "backend": backend.name,
               "interpreter": backend.interpreter, "run_folder": str(run), "exit_code": result.exit_code,
               "crash": crash_note(result.exit_code).strip(" ()") or None,  # CR-21
+              "authorization": audit.get("authorization"),  # CR-23.3
               "timed_out": result.timed_out, "seconds": round(result.seconds, 2), "started": started,
               "passed": passed, "findings": [str(f) for f in findings],
               "review": review.as_dict() if review is not None else None,
@@ -448,7 +455,8 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
     number = _record_change(context, spec.tool, run, result.exit_code, len(written))  # M3c
     audit.update({"exit_code": result.exit_code, "timed_out": result.timed_out, "files": record["files"][:20]})
     lines = [f"Ran {file.name} (SHA-256 {digest[:16]}...) with {backend.describe()} in {run}",
-             *prepared.lines, f"exit code {result.exit_code}{crash_note(result.exit_code)}, {result.seconds:.1f} s"]
+             *prepared.lines, decision.line(),
+             f"exit code {result.exit_code}{crash_note(result.exit_code)}, {result.seconds:.1f} s"]
     if result.stdout:
         lines.append(result.stdout.rstrip("\n"))
     if result.stderr:

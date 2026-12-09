@@ -442,12 +442,29 @@ def check_genai_online(config: Config, env: Mapping[str, str] | None = None, *,
     return asyncio.run(run())
 
 
+def check_script_runs(config: Config) -> list[CheckResult]:
+    """CR-23.3: one script-execution line - autonomy on or off, the OS sandbox, and that DPF runs ask."""
+    if config.get("execution.scripts.autonomous") is not True:
+        return [CheckResult("Script runs", OK, "every run asks for approval (execution.scripts.autonomous: false)")]
+    if config.get("execution.scripts.sandbox") != "bwrap":
+        return [CheckResult("Script runs", WARN, "autonomous is on, but execution.scripts.sandbox is not bwrap: "
+                                                  "every run asks (no run without the OS sandbox)")]
+    from champion.execution import sandbox
+
+    problem = sandbox.probe(sandbox.program(config))
+    if problem:
+        return [CheckResult("Script runs", WARN, f"autonomous is on, but the OS sandbox is not usable ({problem}): "
+                                                  "every run asks")]
+    tools = ", ".join(config.get("execution.scripts.autonomous_tools") or []) or "none"
+    return [CheckResult("Script runs", OK, f"autonomous inside the OS sandbox for: {tools}; DPF runs always ask")]
+
+
 def run_checks(config: Config, *, online: bool = False,
                env: Mapping[str, str] | None = None) -> list[CheckResult]:
     results = [check_python()]
     for check in (lambda: check_config(config), lambda: check_api_key(config, env),
                   check_packages, lambda: check_paths(config), lambda: check_knowledge(config),
-                  lambda: check_programs(config)):
+                  lambda: check_programs(config), lambda: check_script_runs(config)):
         try:
             results.extend(check())
         except Exception as exc:  # a broken check must not hide the others
