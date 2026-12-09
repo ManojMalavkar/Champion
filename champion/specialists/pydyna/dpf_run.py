@@ -602,27 +602,11 @@ def _snapshot(folder: Path) -> dict[str, tuple[int, int]]:
 
 
 def input_paths(text: str) -> list[str]:
-    """T1.4j (Linux 4 Dec 2026: the reviewer refused a hard-coded binout path outside the user's folders): the
-    absolute paths written as plain strings in the script. The DPF server (outside the sandbox) reads them for
-    the script, so each must be readable under the user's access level. Paths built at run time (f-strings,
-    joins) are not seen here; the reviewer still reads the script."""
-    import ast
+    """T1.4j: the absolute paths written as plain strings in the script; CR-23.2 moved the code to
+    execution/scripts.py (literal_paths), where every script tool checks them."""
+    from champion.execution.scripts import literal_paths
 
-    try:
-        tree = ast.parse(text)
-    except SyntaxError:
-        return []
-    inner = {id(part) for node in ast.walk(tree) if isinstance(node, ast.JoinedStr) for part in node.values}
-    found = set()
-    for node in ast.walk(tree):
-        value = None
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in inner:
-            value = node.value
-        elif isinstance(node, ast.JoinedStr) and node.values and isinstance(node.values[0], ast.Constant):
-            value = str(node.values[0].value)  # f"/data/{name}": its fixed leading part
-        if value and value.startswith("/") and len(value) > 1 and "\n" not in value and len(value) < 4096:
-            found.add(value)
-    return sorted(found)
+    return literal_paths(text)
 
 
 def review_facts(paths: list[str]) -> str:

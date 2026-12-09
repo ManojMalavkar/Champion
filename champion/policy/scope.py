@@ -109,6 +109,29 @@ def check_path(level: AccessLevel, working_directory: Path, path_text: str, righ
                        f"{VERB[right]} is not allowed there (the user can change it with {command})")
 
 
+def resolve_input(level: AccessLevel, working_directory: Path, path_text: str,
+                  max_bytes: int | None = None, folders: bool = False) -> Path:
+    """CR-23.2 (T1.5a): an input file a script may read. ``check_path`` (read right, ended grants, sensitive
+    files, no link anywhere in the chain), then: it exists, its real path is the checked path (no ``..`` or link
+    left), it is a regular file (or a folder when ``folders``), and a file is at most ``max_bytes``.
+    Raises ``PolicyDenied``."""
+    path = check_path(level, working_directory, path_text, "read")
+    try:
+        info = os.lstat(path)
+    except OSError:
+        raise PolicyDenied(f"{path}: no such file") from None
+    if os.path.realpath(path) != str(path):
+        raise PolicyDenied(f"{path}: its real path is {os.path.realpath(path)}; use the real path")
+    if stat.S_ISDIR(info.st_mode):
+        if not folders:
+            raise PolicyDenied(f"{path} is a folder; give a file")
+    elif not stat.S_ISREG(info.st_mode):
+        raise PolicyDenied(f"{path} is not a regular file")
+    elif max_bytes is not None and info.st_size > max_bytes:
+        raise PolicyDenied(f"{path} is {info.st_size} bytes, more than the limit {max_bytes}")
+    return path
+
+
 def open_no_symlinks(path: Path, flags: int = os.O_RDONLY) -> int:
     """Open an absolute path without following any symbolic link; returns a file descriptor."""
     parts = path.parts

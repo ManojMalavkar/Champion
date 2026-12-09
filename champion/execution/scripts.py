@@ -222,6 +222,45 @@ def crash_note(exit_code: int | None) -> str:
     return f" (crashed: {SIGNAL_NAMES[number]}, signal {number})"
 
 
+# CR-23.2 (T1.5a; was T1.4j in pydyna/dpf_run.py): absolute paths written as plain strings in a script must
+# be readable under the user's access level, for every script tool (the DPF server reads them outside the sandbox;
+# for host-Python runs bwrap is the boundary, this check refuses before any prompt). Paths built at run time are
+# not seen here (CR-23.4 input binding is the way to give inputs).
+LITERAL_SKIP = ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty")
+
+
+def literal_paths(text: str) -> list[str]:
+    """The absolute paths written as plain strings in the script (an f-string: its fixed leading part)."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+    inner = {id(part) for node in ast.walk(tree) if isinstance(node, ast.JoinedStr) for part in node.values}
+    found = set()
+    for node in ast.walk(tree):
+        value = None
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in inner:
+            value = node.value
+        elif isinstance(node, ast.JoinedStr) and node.values and isinstance(node.values[0], ast.Constant):
+            value = str(node.values[0].value)
+        if value and value.startswith("/") and len(value) > 1 and "\n" not in value and len(value) < 4096:
+            found.add(value)
+    return sorted(found)
+
+
+def literal_path_findings(context: ChampionContext, text: str) -> list[Finding]:
+    findings = []
+    for value in literal_paths(text):
+        if value in LITERAL_SKIP or value.startswith("/dev/fd/"):
+            continue
+        try:
+            check_path(context.level, context.working_directory, value, "read")
+        except PolicyDenied as exc:
+            findings.append(Finding("error", 0, f"the script names {value}, which your access does not allow "
+                                                f"reading: {exc}"))
+    return findings
+
+
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -306,6 +345,7 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
     except UnicodeDecodeError as exc:
         raise ToolError(f"{file.name} is not UTF-8 (byte {exc.start})") from None
     findings = python_findings(text, backend.allow_network)
+    findings += literal_path_findings(context, text)  # CR-23.2: every script tool
     for check in spec.extra_checks:
         findings += list(check(text))
     audit.update({"path": str(file), "sha256": digest, "backend": backend.name,
