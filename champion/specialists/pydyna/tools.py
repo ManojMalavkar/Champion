@@ -83,7 +83,7 @@ from champion.specialists.pydyna import templates as tpl
 from champion.execution.scripts import Finding, default_reviewer, host_python, make_script_tool
 from champion.tools.checks import code_check
 from champion.tools.edit import file_create, file_edit, file_write
-from champion.tools.filesystem import filesystem_read
+from champion.tools.filesystem import file_hash, filesystem_read
 from champion.tools.guard import ToolError, run_guarded
 
 EMBED_MODEL = "BAAI/bge-small-en-v1.5"
@@ -841,9 +841,11 @@ DPF_CORE_TOOLS = (search_pydpf_core, docs_hits, dpf_template, lookup_dpf_api, fi
 # T1.5a-M0.4: the Model sub-agent - LS-DYNA model questions answered by a task-specific script run on the model
 from champion.specialists.pydyna.model_files import make_model_files_tool  # noqa: E402
 from champion.specialists.pydyna.model_run import run_model_script  # noqa: E402
+from champion.specialists.pydyna.model_edit import make_model_edit_tool  # noqa: E402
 
 model_files = make_model_files_tool()
 MODEL_CHECKS = (guard.validator_tool(code_check),)
 MODEL_TOOLS = (model_files, lookup_keyword, keyword_fields, search_keyword, lookup_api, search_pydyna_api,
                filesystem_read, *(guard.write_tool(tool, MODEL_CHECKS) for tool in (file_create, file_edit, file_write)),
-               MODEL_CHECKS[0], run_model_script)
+               MODEL_CHECKS[0], run_model_script,
+               file_hash, make_model_edit_tool(file_edit))  # T1.5a-MC5: approved corrections of the user's model

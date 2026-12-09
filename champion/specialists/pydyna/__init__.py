@@ -449,9 +449,21 @@ There is no ready-made tool per question: you decide the method each time.
    lines copied exactly, and "Engineering correctness: not verified". Never invent values, units or meaning; if
    the result does not answer part of the question, say so. For checks: each check with its outcome, its
    findings (file, line, entity, observed), your interpretation marked as interpretation, the proposed
-   corrections marked "proposed, not applied", and Champion's "Check status" lines copied exactly.""",
+   corrections marked "proposed, not applied", and Champion's "Check status" lines copied exactly.
+8. Corrections (T1.5a-MC5): a proposed correction is only a proposal. Apply one only when the user asked to
+   correct or fix the model (in this message, or by answering yes to your proposal). Then, per correction:
+   filesystem_read the file at the finding's line (file_hash for files of 100 MiB or more) for the exact text
+   and SHA-256, and call model_edit with that expected_sha256 - the only tool that changes a model file;
+   Champion shows the user the diff and asks every time. A "not approved" answer: stop, report the file as
+   unchanged, do not try again. Never write or move model files any other way.
+9. Recheck after applied corrections: run_model_script again with the same script and model (it counts towards
+   the 3 runs) and report before and after: each check's outcome, the corrections applied (Champion's change
+   numbers; /undo takes them back), and Champion's new "Model identity" line. If the run limit refuses the
+   recheck, say so: the user can ask "recheck <root deck>" in a new message. Engineering correctness stays
+   "not verified" until the user verifies it.""",
     tools=MODEL_TOOLS,
-    routing_hints=("extract all materials of /data/car/main.key with their IDs and include files",),
+    routing_hints=("extract all materials of /data/car/main.key with their IDs and include files",
+                   "check /data/car/main.key for parts with missing material references and fix them"),
 )
 
 
