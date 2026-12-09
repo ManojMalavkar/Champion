@@ -86,7 +86,7 @@ def test_pydyna_group_has_five_sub_agents_and_every_tool_a_policy_entry():  # T1
     assert [m.name for m in PYDYNA.members] == ["pydyna_keyword", "pydyna_code", "pydyna_dpf_post",
                                                 "pydyna_dpf_core", "pydyna_model"]
     assert [m.title for m in PYDYNA.members] == ["Keyword", "Code", "DPF-Post", "DPF-Core", "Model"]
-    assert PYDYNA.members[4].tool_names == ["model_files", "lookup_keyword", "keyword_fields", "search_keyword",
+    assert PYDYNA.members[4].tool_names == ["model_files", "model_preview", "lookup_keyword", "keyword_fields", "search_keyword",
                                             "lookup_api", "search_pydyna_api", "filesystem_read", "file_create",
                                             "file_edit", "file_write", "code_check", "run_model_script"]
     assert PYDYNA.members[0].tool_names == ["keyword_fields", "lookup_keyword", "search_keyword", "validate_keyword_params",
@@ -102,7 +102,8 @@ def test_pydyna_group_has_five_sub_agents_and_every_tool_a_policy_entry():  # T1
                                             "file_write", "code_check", "run_dpf_script"]
     used = {name for spec in walk_specs(PYDYNA) for name in spec.tool_names}
     assert used == set(TOOL_NAMES) | set(CORE_TOOL_RIGHTS) | {"run_dpf_script", "run_pydyna_script",
-                                                              "model_files", "run_model_script"}  # T1.5a-M0
+                                                              "model_files", "run_model_script",
+                                                              "model_preview"}  # T1.5a-M0, CR-24.5
     assert rule_for("model_files").right == "read" and rule_for("run_model_script").right == "edit"
     assert rule_for("run_model_script").approval == "always"  # approval as the run policy decides (CR-23.3)
     deck_run = rule_for("run_pydyna_script")  # T1.4g: M3 script run, edit and approval every time

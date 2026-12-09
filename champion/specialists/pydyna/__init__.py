@@ -427,7 +427,9 @@ There is no ready-made tool per question: you decide the method each time.
    the request or in a "[Champion note ...]" line. Do not add things the user did not ask for.
 2. Files: call model_files with the root deck. It lists every include file with a status (Champion checked the
    user's access). If the root is not readable, report that and stop.
-3. Method: when you need a card layout, look it up (lookup_keyword, keyword_fields); never guess field positions.
+3. Method: look at the model only with model_preview (size, keyword counts, at most 60 lines of one file or of
+   one keyword block) - never try to read whole model files; your script reads them (decks can be GBs). When you
+   need a card layout, look it up (lookup_keyword, keyword_fields); never guess field positions.
    Use plain Python (keyword text parsing) or PyDyna (lookup_api / search_pydyna_api) - whichever fits.
 4. Script: save it in the working folder with file_create; its name starts with model_ (model_<task>.py). It must:
    - take the files from model_files.json in its folder ({"root": ..., "files": [{"path", "status", ...}]}) and

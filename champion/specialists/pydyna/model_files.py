@@ -197,3 +197,71 @@ def make_model_files_tool():
         return await run_guarded(ctx, "model_files", audit, action)
 
     return function_tool(model_files, is_enabled=requires("read"))
+
+
+# CR-24.5 (AM5 round 1: the Model sub-agent read every model file with filesystem_read before writing its script;
+# for a 302 MiB deck that cannot work): a bounded preview and keyword counts, computed by Champion in one pass.
+PREVIEW_MAX_LINES = 60
+PREVIEW_LINE_CHARS = 120
+PREVIEW_KEYWORDS = 60
+
+
+def preview(context, path: str, keyword: str = "", lines: int = 30) -> str:
+    """Size, line count, keyword counts and at most ``lines`` lines (the start, or the first ``keyword`` block)."""
+    check_path(context.level, context.working_directory, path, "read")
+    target = Path(os.path.realpath(Path(context.working_directory) / os.path.expanduser(path)))
+    if not target.is_file():
+        raise PolicyDenied(f"{path} is not a regular file")
+    lines = max(1, min(int(lines or 30), PREVIEW_MAX_LINES))
+    wanted = keyword.strip().upper().lstrip("*")
+    counts: dict[str, int] = {}
+    shown: list[str] = []
+    start = 0
+    total = 0
+    with open(target, "r", encoding="utf-8", errors="replace") as handle:
+        for number, line in enumerate(handle, start=1):
+            total = number
+            if line.startswith("*"):
+                name = line[1:].split()[0].split(",")[0].upper() if line[1:].split() else ""
+                counts[name] = counts.get(name, 0) + 1
+                if wanted and not start and (name == wanted or name.startswith(wanted + "_")):
+                    start = number
+            if (not wanted and number <= lines) or (start and number < start + lines):
+                shown.append(f"{number:>8}: {line.rstrip()[:PREVIEW_LINE_CHARS]}")
+    top = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:PREVIEW_KEYWORDS]
+    out = [f"Preview of {target} (Champion read it once; only these lines reach you):",
+           f"size {target.stat().st_size} bytes, {total} lines, {sum(counts.values())} keyword lines, "
+           f"{len(counts)} different keywords",
+           "Keyword counts: " + ", ".join(f"*{k} {v}" for k, v in top) + (" ..." if len(counts) > len(top) else "")]
+    if wanted and not start:
+        out.append(f"*{wanted} does not occur in this file.")
+    elif shown:
+        out.append(f"Lines {'from the first *' + wanted if wanted else 'from the start'} (at most {lines}):")
+        out += shown
+    return "\n".join(out)
+
+
+def make_model_preview_tool():
+    """The agent tool ``model_preview(path, keyword, lines)`` (read right)."""
+    from agents import function_tool
+
+    from champion.policy.tool_policy import ToolRule, has_rule, register
+    from champion.tools.guard import requires, run_guarded
+
+    if not has_rule("model_preview"):
+        register(ToolRule("model_preview", "read", "Preview an LS-DYNA model file: a few lines and keyword counts"))
+
+    async def model_preview(ctx: RunContextWrapper, path: str, keyword: str = "", lines: int = 30) -> str:
+        """Look at an LS-DYNA model file without loading it: its size, line count, how often each keyword occurs,
+        and at most 60 lines - the start of the file, or the first block of one keyword (e.g. "*PART", "*MAT").
+        Use it to learn the file's format before writing a script; the script reads the whole model.
+
+        Args:
+            path: A model file (root deck or include) the user may read.
+            keyword: Optional keyword whose first block to show, with or without "*"; "" = the start of the file.
+            lines: How many lines to show (1-60, default 30).
+        """
+        audit = {"path": path, "keyword": keyword, "lines": lines}
+        return await run_guarded(ctx, "model_preview", audit, lambda: preview(ctx.context, path, keyword, lines))
+
+    return function_tool(model_preview, is_enabled=requires("read"))

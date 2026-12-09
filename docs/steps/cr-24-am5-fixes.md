@@ -48,3 +48,15 @@ without it.
   much> ... raise the limit in config.yaml"; counts restart with each message.
 * `run_model_script` & co. put the requested inputs in the call record (`requested_inputs`).
 * Tests `tests/test_cr24_4_activity_limits.py` (8); with the old guard / orchestrator / hooks 4 fail (checked).
+
+## CR-24.5 Large models: previews, not file reads
+* `model_preview(path, keyword, lines)` (read right, access-checked): Champion reads the file once and returns its
+  size, line count, keyword counts (top 60) and at most 60 lines of 120 characters - the start of the file or the
+  first block of one keyword. Output stays under 6000 characters for any file size (57 MB test deck: bounded,
+  one pass).
+* Model's `filesystem_read` (`MODEL_READ`) refuses `.k .key .dyn .inc` outside run folders and points to
+  model_preview; Model still reads its own scripts. The whole model is read only by the sandboxed script (M3,
+  bound inputs, CR-23.9 read allow-list).
+* Instructions step 3: look at the model only with model_preview; never read whole model files.
+* Tests `tests/pydyna/test_cr24_5_model_preview.py` (4); with Model's old tools 2 fail (checked);
+  `test_pydyna_tools` lists the new tool (intended).
