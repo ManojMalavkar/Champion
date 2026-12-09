@@ -2589,6 +2589,79 @@ PyDyna (champion/specialists/pydyna/, after the shared step it needs):
 Future: DPF isolation (U1 c / U2): DPF server and sandbox in one network namespace that reaches only the server,
 server reads limited to the bound inputs; security tests; then DPF tools may enter autonomous_tools.
 
+### T1.5a-MC First model-check vertical flow (user decisions, 9 Dec 2026)
+Goal: Champion checks an LS-DYNA model (checklist item, user-directed check or exploratory question), returns
+results with evidence, proposes corrections, applies only the ones the user approves, checks again, and (only
+with memory on) keeps the check history. Branch `work/model-check` (from main b7058c1), merged to main after
+review. Not in this flow: Knowledge workbook rules, Skills framework, shared memory and publishing,
+capability registry (user decision 11: none before this flow works).
+User decisions (9 Dec 2026):
+* D-MC1 Vehicle Model (T6) owns canonical model identity, fingerprints, include relationships and lineage.
+  The include scanner is PyDyna's model_files.py (T1.5a-M0.2); there is no second one. T6 later takes over
+  `model_tree` / `model_identity` behind the same functions.
+* D-MC2 Every change to an engineering model file asks the user, whatever its size (the edit.approval_*
+  thresholds do not apply to model files). Sandbox, change list, audit and /undo stay as they are.
+* D-MC3 Memory stays off by default; check-run history is developed and tested with memory.enabled true.
+  Model checking works the same with memory off; a memory error never fails a check or loses its evidence
+  (the run folder with run.json, result.json and model_files.json is the evidence; memory only indexes it).
+* D-MC4 Check history in SQLite (personal: memory.user_root); L0-L3 JSON storage unchanged.
+* D-MC5 Personal memory first; team / program memory and publishing later, with authorization.
+* D-MC6 Program, release and variant are taken from the model only when reliable; otherwise the user is asked.
+  In this flow they are optional labels; nothing is guessed.
+* D-MC7 Personal lessons need the user's verification, shared lessons an authorized owner's approval (later).
+* D-MC8 A check is never blocked by an incomplete fingerprint: the identity says "incomplete" and why.
+* D-MC9 Three separate statuses: script execution (exit code), result schema (result.json contract) and
+  engineering verification (never set by a script; "not verified" unless the user verifies).
+* D-MC10 Checklist-driven, user-directed and exploratory requests all go through the same Model sub-agent.
+Verified before implementation (9 Dec 2026, main b7058c1):
+* file_edit / change_set_apply ask only above edit.approval_* (100 deleted lines; > 20 % of a file of
+  8 KiB or more; > 10 files); file_write always asks; file_create and files_organize never ask; shell
+  write commands (cp, mv, touch, chmod, gzip) never ask, delete / process control always ask.
+* The PyDyna guard lets the Model sub-agent write only .py scripts: it cannot change a model today.
+* Run limit (CR-23.6): execution.scripts.max_runs_per_task = 3 script runs per user message, all script
+  tools and specialists together, counted before the approval prompt, reset by runtime.ask for each message.
+  A check and its recheck in one message take 2 of the 3.
+Steps (each a separate commit with its tests; full suite after each):
+* MC1 Validate the existing flow (serverless): model_files, run_model_script, Model sub-agent tests and the
+  full suite pass with ansys-dyna-core and ansys-dpf-core/post installed (1253 passed, 7 skipped). Linux AM5
+  stays the user's live check. Owner PyDyna.
+* MC2 Structured check results (owner PyDyna; model_run.py check_result, contract 1.0 kept; the later
+  T1.5a-A results.py takes this over): optional `results.checks` list; each check has id, description,
+  source (user_request | checklist | exploratory, with a reference), outcome (passed | failed |
+  not_applicable | not_verified), findings (observed data with file and line; every file must be one of
+  the run's model files), interpretation (AI text, kept apart), optional proposed_corrections (file, line,
+  old text, new text, reason). Champion adds a status block from its own data: Script execution,
+  Result schema, Engineering verification: NOT VERIFIED, and the check implementation (script name and
+  SHA-256). Acceptance: an invalid outcome, a finding in a file outside the model, a script claiming
+  engineering_verified -> Run FAILED with the reason. Tests: tests/pydyna/test_t15a_mc_check_results.py.
+* MC3 Model identity (owner Vehicle Model, implemented in PyDyna model_files.py until T6): SHA-256 per
+  readable file, fingerprint = SHA-256 of the sorted (path, SHA-256) list, complete only when every file was
+  read; else "incomplete" with the files not read. Written into model_files.json and run.json, shown in the
+  run result. Hashing failure -> identity incomplete, the check still runs. Tests: one changed byte -> new
+  fingerprint; same content -> same; missing include -> incomplete; check still runs.
+* MC4 Mandatory approval for model changes (shared, core: champion/policy/models.py; tools/edit.py;
+  tools/changeset.py through the plans; execution/command_policy.py): a model file is .k .key .dyn .inc
+  (or a folder that contains one); file_edit, file_write, file_create, change_set_apply, files_organize and
+  shell write commands that touch one ask the user every time; "no" changes nothing; -q mode (no approver)
+  refuses. Tests: tests/test_mc4_model_approval.py (each tool, small edit, no, yes + /undo, non-model
+  file still under the old thresholds).
+* MC5 Finding -> proposed correction -> approved edit -> recheck (owner PyDyna): a `model_edit` tool for the
+  Model sub-agent = the core file_edit limited to model files of the request's model tree (never a file
+  outside it, never Champion's files), so MC4's approval applies; dry_run shows the diff first. Instructions:
+  check, report, propose; apply only when the user asked for a correction, each change approved; then run the
+  same script again (recheck) and report before / after. Tests: model_edit refuses files outside the tree,
+  asks for every change, a "no" leaves the file; recheck shows the fixed finding gone and a new fingerprint.
+* MC6 Check-run history, optional (owner Memory, T8; champion/memory/checks.py, SQLite
+  <memory.user_root>/checks.sqlite3, mode 600): one row per run (time, request id, model root, fingerprint,
+  identity complete, script and SHA-256, run folder, result.json SHA-256, the three statuses) and one per
+  check (id, source, outcome, number of findings); recheck = later run of the same root. Written by the
+  MemoryHook after the run; errors only go to /memory problems. `/memory checks [model]` lists runs.
+  Tests: memory off -> no file, check unchanged; memory on -> rows; broken database -> check still PASSED
+  and the run folder complete.
+Linux checks after MC6 (user): a real deck with a known missing material reference: check, proposal,
+"no" (nothing changed), then "yes" (one approval per change), recheck clean, /undo restores the deck;
+with memory on, /memory checks lists both runs with different fingerprints.
+
 
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).
