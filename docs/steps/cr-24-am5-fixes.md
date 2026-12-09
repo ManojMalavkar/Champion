@@ -10,3 +10,14 @@ without it.
 * `format_event`: an ERROR / BLOCKED / STOPPED tool line shows the whole first line and "[+N more chars]"
   instead of a cut at 160 characters (round 1 showed "passed on unchanged by" without the group name).
 * Tests `tests/test_cr24_1_approval_input.py` (4); 3 fail on the old code (checked).
+
+## CR-24.2 A confirmation keeps its task; it never overrides a reviewer refusal
+* `champion/core/requests.py`: `is_confirmation` (at most 20 words, no file name, yes-like start or "meant / wanted
+  to say yes", "typo ... yes"); `begin_turn` keeps `context.task_request` and the script-run count (CR-23.6) on a
+  confirmation, a new request resets both; `request_words` = this turn's words + the confirmed request word for word.
+* The specialists (CR-12 block) and the script reviewer get `request_words`.
+* Reviewer refusals are kept for the session per (tool, script SHA-256, task, Champion's facts); the same script for
+  the same task is refused again without a new review or prompt ("A confirmation does not override a reviewer
+  refusal"). A failed reviewer call (no verdict) is not kept.
+* Tests `tests/test_cr24_2_confirmation.py` (15); with the old scripts.py 2 fail (checked). `test_cr23_6` updated
+  (the reset moved to begin_turn).

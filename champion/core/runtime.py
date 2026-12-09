@@ -51,6 +51,7 @@ from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 from champion.core.config import (GENAI_PROVIDERS, PLACEHOLDER_MODEL, Config, agent_model_id, agent_model_ids, get_openai_api_key,
                                   model_api)
 from champion.core.context import ChampionContext
+from champion.core.requests import begin_turn
 from champion.core.hooks import ToolEvent, ToolEventRecorder
 from champion.storage.audit import AuditLog
 
@@ -381,11 +382,10 @@ class ChampionRuntime:
         return f"{ROUTE_HEADER.format(agent=agent)}\n\n{result}", False, usage
 
     async def ask(self, text: str, on_tool_event: Callable[[ToolEvent], None] | None = None) -> TurnResult:
-        self.context.user_request = text  # CR-12: specialists get it word for word (without notes)
+        begin_turn(self.context, text)  # CR-12 user_request word for word; CR-24.2 task kept on a confirmation
         self.context.relay = {}
         self.context.turn_results = []  # CR-13
         self.context.specialist_failures = []  # CR-22
-        self.context.task_runs = []  # CR-23.6
         changes_before = self.audit.change_count() if self.audit is not None else 0
         note = model_note(self.context, text)  # CR-23.7
         text = self.pending_notes() + text + note

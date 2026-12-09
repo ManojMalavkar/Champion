@@ -46,6 +46,7 @@ from agents.models.interface import Model
 from champion.core.config import Config
 from champion.core.context import ChampionContext
 from champion.core.hooks import SpecialistHooks
+from champion.core.requests import request_words
 from champion.policy.tool_policy import ToolRule, register
 from champion.specialists.base import SpecialistSpec, all_tool_names, all_tools
 from champion.tools.changes import changed_files, changes_note
@@ -543,7 +544,7 @@ def build_specialist_tool(spec: SpecialistSpec, model: Model, config: Config | N
         count_before = audit.change_count() if audit is not None else 0
         relay = context.relay
         if parent is None:  # CR-12: the user's words; a sub-agent gets the task its group received
-            sent = with_original_task(raw_arguments, context.user_request, "The user's request")
+            sent = with_original_task(raw_arguments, request_words(context), "The user's request")  # CR-24.2
         else:
             sent = with_original_task(raw_arguments, (relay.get(parent.tool_name) or {}).get("task", ""),
                                       f"The task {parent.title} received from Champion")

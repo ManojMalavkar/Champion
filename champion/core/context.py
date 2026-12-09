@@ -58,6 +58,8 @@ class ChampionContext:
     access_warnings: list[str] = field(default_factory=list)
     memory: "MemoryHook | None" = None  # M6; None = memory off
     user_request: str = ""  # CR-12: the user's message of the current turn, word for word
+    task_request: str = ""  # CR-24.2: the request being worked on (kept when the message only confirms it)
+    review_refusals: dict[str, list[str]] = field(default_factory=dict)  # CR-24.2: tool|sha|task -> reasons
     relay: dict[str, Any] = field(default_factory=dict)  # CR-12: group tool -> {"task", "answers"} of its run
     # CR-13: one entry per top-level specialist call of the turn: tool, agent, response_mode, content
     turn_results: list[dict[str, Any]] = field(default_factory=list)

@@ -530,9 +530,24 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
     if spec.reviewer is not None:  # M3b
         notes = spec.review_notes(context, text) if callable(spec.review_notes) else spec.review_notes
         extra = {"notes": notes} if notes else {}
-        review = spec.reviewer(context, context.user_request, text, findings, digest, **extra)
+        from champion.core.requests import request_words
+
+        # CR-24.2: a refusal holds for this script and task for the whole session; a "yes" does not change it
+        refusals = getattr(context, "review_refusals", None)
+        refusal_key = (f"{spec.tool}|{digest}|{getattr(context, 'task_request', '') or context.user_request}|"
+                       f"{notes or ''}")  # Champion's own facts (M3b.1) change the basis, a "yes" does not
+        if refusals is not None and refusal_key in refusals:
+            return "\n".join([f"Not run: the script reviewer refused {file.name} (SHA-256 {digest[:16]}...) for this "
+                              "request earlier in this session. A confirmation does not override a reviewer "
+                              "refusal. Nothing was run. Change the script, or make a new request.",
+                              *[f"- {r}" for r in refusals[refusal_key]]])
+        review = spec.reviewer(context, request_words(context), text, findings, digest, **extra)
         audit["review"] = review.as_dict()
         if review.decision != "allow":
+            failed = review.reasons and review.reasons[0].startswith(("the script reviewer could not be asked",
+                                                                     "the reviewer's answer was not"))
+            if refusals is not None and not failed:  # a failed review call is not a verdict to keep
+                refusals[refusal_key] = list(review.reasons)
             return "\n".join([f"Not run: the script reviewer refused {file.name} (SHA-256 {digest[:16]}...). "
                               "Nothing was run.", *[f"- {r}" for r in review.reasons]])
     warnings = [f for f in findings if f.level == "warning"]
