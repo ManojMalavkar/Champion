@@ -12,6 +12,13 @@ Skills framework (former L1) that the other tracks write their skills on: instru
 - [ ] T5.4 Authoring guide `docs/skills.md` for the other tracks.
 
 ## Decisions
+* 9 Dec 2026 (user, platform review docs/platform-architecture.md): a skill is not a stored script. A skill may
+  coordinate several scripts, tools, specialists and decisions, and has: stable id, version, description,
+  applicability (context dimensions), dependencies, source experience references (check-history / record ids),
+  test cases, validation evidence, approval status, owner, rollback information. Self-proposed skills (repeated
+  verified workflows -> proposal -> generated tests -> isolated validation -> approval -> activation) are
+  platform Stages C and F; activation always needs an authorized user. Skills depend on Memory (experience
+  records) and on Platform (capability ids, context vocabulary `champion/engineering/context.py`).
 * Adding `list_skills` / `load_skill` to agents and the `champion skills` command touch shared files: expected core requests for T5.1 and T5.2.
 
 ## Core requests (CR)

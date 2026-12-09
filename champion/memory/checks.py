@@ -43,8 +43,8 @@ CREATE TABLE check_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     recorded_at TEXT NOT NULL,
     owner TEXT NOT NULL, scope TEXT NOT NULL, context TEXT NOT NULL,
-    capability TEXT NOT NULL, implementation TEXT NOT NULL,
-    request_id TEXT, session_id TEXT,
+    capability TEXT NOT NULL, implementation TEXT NOT NULL, workspace TEXT NOT NULL,
+    request_id TEXT, session_id TEXT, error TEXT,
     model_root TEXT NOT NULL, fingerprint TEXT, identity_complete INTEGER NOT NULL, identity_gaps TEXT,
     script TEXT NOT NULL, script_sha256 TEXT NOT NULL, run_folder TEXT NOT NULL, result_sha256 TEXT,
     execution TEXT NOT NULL, result_schema TEXT NOT NULL, engineering TEXT NOT NULL,
@@ -54,8 +54,18 @@ CREATE TABLE check_results (
     check_id TEXT NOT NULL, description TEXT, source TEXT, reference TEXT, outcome TEXT NOT NULL,
     findings INTEGER NOT NULL, proposed_corrections INTEGER NOT NULL);
 CREATE INDEX check_runs_root ON check_runs(model_root, id);
+CREATE TABLE requests (
+    request_id TEXT PRIMARY KEY, owner TEXT NOT NULL, recorded_at TEXT NOT NULL, text TEXT NOT NULL);
+CREATE TABLE run_links (
+    run_id INTEGER NOT NULL REFERENCES check_runs(id), kind TEXT NOT NULL, ref TEXT NOT NULL,
+    recorded_at TEXT NOT NULL, UNIQUE (run_id, kind, ref));
 """
 MAX_LISTED = 50
+MAX_REQUEST_CHARS = 4000
+# Linked evidence (extensible without new columns): recheck_of = an earlier run of the same check script name
+# on the same model root in the same session (set here); later kinds: correction (change number), verification,
+# feedback - each a new row, never an edit of the run.
+LINK_KINDS = ("recheck_of", "correction")
 
 
 def _sha256(path: Path) -> str | None:
@@ -89,15 +99,35 @@ def run_entry(record: dict, result: dict | None, schema: str) -> dict:
             "script": str(record.get("script") or ""), "script_sha256": str(record.get("sha256") or ""),
             "run_folder": str(run), "result_sha256": _sha256(run / "result.json"),
             "execution": "passed" if record.get("exit_code") == 0 and not record.get("timed_out") else "failed",
-            "result_schema": schema, "engineering": "not verified", "checks": checks}
+            "result_schema": schema, "engineering": "not verified", "checks": checks,
+            "error": _error(record, run) if schema == "not_checked" else ""}
+
+
+def _error(record: dict, run: Path) -> str:
+    """Short, redacted reason of a failed run: time limit or exit code plus the last lines of run.log."""
+    head = "time limit reached" if record.get("timed_out") else f"exit code {record.get('exit_code')}"
+    try:
+        tail = (run / "run.log").read_text(encoding="utf-8", errors="replace").strip().splitlines()[-5:]
+    except OSError:
+        tail = []
+    return cut(redact("; ".join([head, *tail])), 1000)
 
 
 def _owner() -> str:
-    try:
-        import getpass
-        return getpass.getuser() or "unknown"
-    except Exception:  # noqa: BLE001 - no user name: still record, as unknown
-        return "unknown"
+    """The local principal: authenticated OS account on this machine, ``local:<machine>:<uid>`` (Q2: a user name
+    alone is not a cross-system identity; organisation identities map onto this later)."""
+    machine = ""
+    for source in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+        try:
+            machine = Path(source).read_text().strip()[:32]
+            break
+        except OSError:
+            continue
+    if not machine:
+        import socket
+        machine = socket.gethostname() or "unknown-host"
+    uid = os.getuid() if hasattr(os, "getuid") else "unknown"
+    return f"local:{machine}:{uid}"
 
 
 class CheckHistory:
@@ -134,7 +164,8 @@ class CheckHistory:
         return connection
 
     def record(self, entry: dict, *, request_id: str = "", session_id: str = "", scope: str = "personal",
-               context: dict | None = None, capability: str = "model_check", implementation: str = "") -> int:
+               context: dict | None = None, capability: str = "model_check", implementation: str = "",
+               workspace: str = "", request_text: str = "") -> int:
         """Store one run (and its checks) in one transaction; returns its id."""
         if scope not in SCOPES:
             raise MemoryRefused(f"check history scope {scope!r} is not available (only {', '.join(SCOPES)})")
@@ -143,6 +174,8 @@ class CheckHistory:
         except ContextError as exc:
             raise MemoryRefused(f"check history: {exc}") from None
         entry = redact(entry)
+        if request_text and not request_id:  # no L0 request (runtime state off): a stable id from the request
+            request_id = "text-" + hashlib.sha256(f"{self.owner}\n{session_id}\n{request_text}".encode()).hexdigest()[:16]
         connection = self._open(create=True)
         try:
             connection.execute("BEGIN IMMEDIATE")
@@ -153,17 +186,29 @@ class CheckHistory:
                 connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             cursor = connection.execute(
                     "INSERT INTO check_runs (recorded_at, owner, scope, context, capability, implementation, "
-                    "request_id, session_id, model_root, fingerprint, "
+                    "workspace, request_id, session_id, error, model_root, fingerprint, "
                     "identity_complete, identity_gaps, script, script_sha256, run_folder, result_sha256, execution, "
                     "result_schema, engineering, checks, failed) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (now_iso(), self.owner, scope, context_json, capability, implementation,
-                     request_id, session_id, entry["model_root"], entry["fingerprint"],
+                     workspace, request_id, session_id, entry.get("error", ""), entry["model_root"], entry["fingerprint"],
                      int(entry["identity_complete"]), entry["identity_gaps"], entry["script"], entry["script_sha256"],
                      entry["run_folder"], entry["result_sha256"], entry["execution"], entry["result_schema"],
                      entry["engineering"], len(entry["checks"]),
                      sum(1 for c in entry["checks"] if c["outcome"] == "failed")))
             run_id = cursor.lastrowid
+            if request_id and request_text:  # the original request, once per request (idempotent)
+                connection.execute("INSERT OR IGNORE INTO requests VALUES (?,?,?,?)",
+                                   (request_id, self.owner, now_iso(), cut(redact(request_text), MAX_REQUEST_CHARS)))
+            if session_id:
+                earlier = connection.execute(
+                    "SELECT id, script FROM check_runs WHERE owner = ? AND session_id = ? AND model_root = ? "
+                    "AND id < ? ORDER BY id DESC", (self.owner, session_id, entry["model_root"], run_id)).fetchall()
+                name = Path(entry["script"]).name
+                previous = next((rid for rid, script in earlier if Path(script).name == name), None)
+                if previous is not None:
+                    connection.execute("INSERT OR IGNORE INTO run_links VALUES (?,?,?,?)",
+                                       (run_id, "recheck_of", str(previous), now_iso()))
             connection.executemany(
                 "INSERT INTO check_results VALUES (?,?,?,?,?,?,?,?)",
                 [(run_id, c["check_id"], c["description"], c["source"], c["reference"], c["outcome"],
@@ -193,6 +238,11 @@ class CheckHistory:
             rows = [dict(r) for r in connection.execute(
                 f"SELECT * FROM check_runs {where} ORDER BY id DESC LIMIT ?", (*args, int(limit)))]
             for row in rows:
+                row["links"] = [dict(r) for r in connection.execute(
+                    "SELECT kind, ref FROM run_links WHERE run_id = ? ORDER BY rowid", (row["id"],))]
+                request = connection.execute("SELECT text FROM requests WHERE request_id = ? AND owner = ?",
+                                             (row["request_id"], self.owner)).fetchone() if row["request_id"] else None
+                row["request_text"] = request["text"] if request else ""
                 row["results"] = [dict(r) for r in connection.execute(
                     "SELECT check_id, source, reference, outcome, findings, proposed_corrections FROM check_results "
                     "WHERE run_id = ? ORDER BY rowid", (row["id"],))]
@@ -216,5 +266,9 @@ def render_runs(rows: list[dict]) -> str:
                      f"{r['checks']} check(s), {r['failed']} failed")
         for c in r["results"][:10]:
             lines.append(f"      - {c['check_id']} [{str(c['outcome']).upper()}] {c['findings']} finding(s)")
+        for link in r.get("links") or []:
+            lines.append(f"      {link['kind'].replace('_', ' ')} #{link['ref']}")
+        if r.get("error"):
+            lines.append(f"      error: {r['error'][:200]}")
         lines.append(f"      evidence: {r['run_folder']}")
     return "\n".join(lines)

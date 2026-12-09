@@ -20,7 +20,7 @@ interfaces that are cheap now and expensive later, and orders the rest.
 | Specialists | `champion/specialists/base.py`, `registry.py` | Domain-neutral plug-in: SpecialistSpec (tools, instructions, routing hints/patterns, own config section, members). No capability contract, no version, no context requirements. |
 | Knowledge | `champion/knowledge/*` | Per-agent read-only stores built by the user, MANIFEST with file SHA-256. No lifecycle (proposed / verified / superseded), no scopes. |
 | Script execution | `champion/execution/scripts.py`, `pydyna/model_run.py` | Sandboxed runs (bwrap where available), bound inputs, run folder evidence, run limit 3 per user message, after-run contract hook, result.json 1.0, the three statuses kept apart. |
-| Engineering context | `champion/engineering/context.py` (built 9 Dec) | Ten independent dimensions, unknown = absent, never guessed; `compatible()` = the context guard. |
+| Engineering context | `champion/engineering/context.py` (built 9 Dec) | Eleven independent dimensions (iteration added in the second review; user and team are owner / scope, not context), unknown = absent, never guessed; `compatible()` = the context guard. |
 
 Domain coupling found in shared code: the orchestrator's base instructions name LS-DYNA / PyDyna
 (`agents/orchestrator.py`); CR-23.7 model-file routing in `core/runtime.py` and the MC4 model-file rule in
@@ -88,18 +88,86 @@ Each stage ends with tests and a Linux check; memory stays off by default until 
 | C | Personal learning loop: user verification of a check result (evidence, method), proposed -> verified lesson, retrieval of verified checks and lessons with the context guard before a new script is written; check script library with reference decks and sandboxed candidate testing (11-16, personal only). | Memory + PyDyna | B |
 | D | Capability descriptor and selection when a second implementation exists (second solver or tool): id, input / output contract, context requirements, implementations; orchestrator filters by compatibility in code (8-10). | Core | A, a second implementation |
 | E | Shared scopes: workspace / project / team / organization, knowledge owners, promotion workflow, shared transactional database behind the same store interface (5, 16, 21, 23, 24). | Memory + Core | B, C, identity decision |
-| F | Background tasks: task table with lease, budget, cancel, recovery, persisted approvals; research tasks (paper discovery, analysis, citations) producing proposed knowledge only (17-20). | Core + Knowledge | B, E for shared output |
+| F | Background tasks: task table with lease, budget, cancel, recovery, persisted approvals; research tasks (paper discovery, analysis, citations) producing proposed knowledge only; candidate skills tested in isolation, promoted only with approval (17-20). | Core + Knowledge + Skills | B, E for shared output |
+| G | Training-data pipeline: candidate extraction from operational records, eligibility and usage authorization, verification, deduplication, privacy checks, versioned datasets, split by model lineage, vendor-neutral canonical examples exported per format, fixed engineering benchmark (section 7). | Learning data (new owner) | C, E |
 
-## 5. Decisions needed from the user (before stage B / E / F)
+## 5. User decisions (9 Dec 2026, second review)
 
-* Q1 Where `memory.user_root` lives on Linux (NFS home or local disk): SQLite locking on NFS is the main risk for
-  requirements 3-4.
-* Q2 Identity of a user in multi-user mode (OS account or organisation login) and who administers scopes.
-* Q3 Which second tool or domain validates the capability abstraction (stage D).
-* Q4 Knowledge owners per program / team for shared lessons.
-* Q5 Background budgets (runs, model tokens, hours) and which sources research may contact (data leaving).
+* Q1 Storage location: local transactional storage first. SQLite WAL only on a verified local filesystem; never
+  assume an NFS home is safe. Paths stay configurable; the filesystem is checked before a database location is
+  chosen (Stage B: `doctor` reports the filesystem type of every memory path).
+* Q2 Identity: the authenticated OS account locally, as `local:<machine-id>:<uid>` (built in check history); the
+  interface takes organisation identities and groups later. A user name alone is never a cross-system identity.
+* Q3 Second tool: ANSA validates the capability design; a hypothetical non-LS-DYNA solver is used only as a
+  paper check. Hypothetical implementations are never described as supported.
+* Q4 Shared scopes: each has an explicitly assigned authorized owner; creating a record never grants the right
+  to publish it.
+* Q5 Background budgets and sources: configurable; until a policy is approved, background tasks incur no
+  significant compute, contact no restricted external source and take no consequential engineering action.
 
-## 6. Built with this review (9 Dec 2026)
+## 6. Branches, worktrees and ownership (verified 9 Dec 2026)
+
+| Branch | State | Owner and responsibility |
+| --- | --- | --- |
+| `main` (origin 9b9f309) | Stable integration; AM5 kit and CR-24.1-24.7 pushed 9 Dec | Integration only; shared files change only through core requests (CR) |
+| `work/model-check` | main + 10 commits (T1.5a-MC, review, merge of main 169a2dd); not pushed | Current model-check integration: PyDyna Model sub-agent, check history (T8.5a), CRs MC4 / MC7; merges into main after Linux acceptance and approval |
+| `track/pydyna` | == main | PyDyna capabilities (`champion/specialists/pydyna/`) |
+| `track/memory` | 3 commits not in main by SHA, but `champion/memory` identical to main; 217 behind | Memory, learning records, session continuity (`champion/memory/`); merge main into it before new work |
+| `track/skills` | plan only, 229 behind | Skills and reusable workflows (`champion/skills/`, not created yet) |
+| `track/vehicle-model` | plan only, 229 behind | Model identity, include trees, lineage (T6) |
+| `track/tui` | == main | Terminal UI |
+| `track/ansa-meta`, `track/hpc` | 1 plan commit each, not in main | ANSA/META (Q3 second tool), HPC jobs |
+| `track/primer` | plan only | PRIMER |
+| Platform / Core | no branch; CRs on the owning track, merged through main | `champion/core`, `agents`, `policy`, `execution`, `tools`, `storage`, `knowledge`, `engineering` |
+
+Worktrees: `Champion-modelcheck` (work/model-check, clean), `Champion-memory` (track/memory, clean, stale).
+`Champion-git` is a separate clone on an old `main` with 32 uncommitted files of unknown origin: untouched.
+
+Overlap found: main's CR-24 commits (another session, 9 Dec) changed 9 files that work/model-check also changed
+(model_run, scripts, Model sub-agent instructions and tools). Merged main into work/model-check (169a2dd): three
+conflicts resolved; CR-24.5 (the Model sub-agent never reads model files into its context) kept, MC5 adapted
+(corrections taken from the check result, SHA-256 from file_hash). Rule from now on: one owner per file area;
+PyDyna files change on track/pydyna or the model-check integration branch, not both at once; before a session
+starts on a branch it merges main; shared files only through a CR named in PLAN.md.
+
+## 7. Learning and training-data foundation (requirements of 9 Dec 2026, Stage G)
+
+Operational memory serves Champion; training datasets are produced only by a separate export pipeline
+(candidate -> filter -> verify -> deduplicate -> privacy / permission check -> versioned dataset). Nothing
+trains on the live database.
+
+Needed now (Stages A-C), because it cannot be reconstructed later:
+* Stable identity of everything an example would cite: principal, workspace, model root + fingerprint, script +
+  SHA-256, capability + implementation, run folder + result SHA-256 (all in check history now).
+* The original request (built: `requests` table, redacted, once per request) and the context dimensions.
+* Failures as evidence: runs that exit non-zero or time out are recorded with a short redacted error
+  (built, CR-MC7), never labelled as correct.
+* Links instead of edits: recheck_of (built), correction, verification, feedback (next) as rows in `run_links`.
+* Distinct statuses that are never merged: observed finding, AI interpretation, execution, result schema,
+  engineering verification, user acceptance, approved shared knowledge.
+* Supersede, never delete; revocation must be possible later, so records keep their ids.
+
+Deferred (Stage G, no fields added to operational rows now): eligibility status (collected / candidate /
+verified / approved for training / rejected / superseded / revoked), confidentiality class, usage and training
+authorization, dataset membership and version, export formats (instruction, tool use, workflow, code,
+preference, evaluation), deduplication, benchmark, model routing. These live in a separate dataset store that
+references operational records by id. Default rule when it is built: no explicit training authorization = not
+eligible; retrieval permission never implies training permission.
+
+## 8. Data-leakage risks
+
+| Risk | Where | Control (now / planned) |
+| --- | --- | --- |
+| One user's history shown to another | check history on a shared path | Now: retrieval filters owner + personal scope; files 600 in a 700 folder. Stage E: group-based access in the store |
+| Same directory, different model | workspace continuity | Now: records carry workspace and model fingerprint; reuse compares the fingerprint, never the path alone |
+| Request text with secrets or model content | `requests` table | Now: redaction, 4000-character cap; model content is never copied, only paths and hashes |
+| Model content in the LLM context | Model sub-agent | Now: CR-24.5 (model_preview only), MC5 corrections from the result, file_hash |
+| Personal data promoted to shared knowledge | promotion | Now: only the personal scope can be written. Stage E: promote = new record in the target scope, approved by its owner |
+| Restricted data in a training set | Stage G export | Planned: explicit usage authorization per source, revocation, dataset versioning, audit of every export |
+| Near-duplicate model iterations across train / test | Stage G splits | Planned: split by model lineage and fingerprint family, not by row |
+| Research sources with licence limits | Stage F | Planned: source usage restrictions stored with each finding; nothing becomes a standard without approval |
+
+## 9. Built with the reviews (9 Dec 2026)
 
 * `champion/engineering/context.py`: context vocabulary and guard.
 * Check history: owner, scope (personal only), context, capability, implementation; schema version guard;
@@ -108,3 +176,7 @@ Each stage ends with tests and a Linux check; memory stays off by default until 
 * Tests `tests/memory/test_memory_checks_store.py` (concurrent writers, read-only reads, newer schema refused,
   owner / scope / context on storage and retrieval, context guard). Mutations: owner filter removed -> 1 fails;
   reads allowed to create -> 1 fails.
+* Second review: principal `local:<machine-id>:<uid>`; workspace; `requests` (original request, redacted);
+  `run_links` (recheck_of); failed runs recorded through CR-MC7 `after_failure` (shared hook in
+  `execution/scripts.py`, never changes the outcome). Mutations: recheck link off -> 1 fails; failure hook off ->
+  2 fail.

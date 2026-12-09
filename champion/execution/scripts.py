@@ -434,6 +434,10 @@ class ScriptRun:
     # CR-23.6: after_run(context, run_folder, record) -> (ok, lines), called after a passed run (for example the
     # result.json contract); not ok -> the run is FAILED
     after_run: Any = None
+    # CR-MC7 (T1.5a-MC, 9 Dec 2026): after_failure(context, run_folder, record) -> lines, called after a run
+    # that did not pass (exit code, time limit), e.g. to record the failure as evidence. It never changes the
+    # outcome; an exception in it is reported as one line.
+    after_failure: Any = None
     reads_only_inputs: bool = False  # CR-23.9: the guard refuses reads outside the bound inputs (and system files)
     # T1.5a-M0.3 (shared part): expand_inputs(context, inputs) -> (inputs, run_files {name: text}, lines): trusted
     # code that adds inputs (for example a deck's include files), files Champion writes into the run folder before
@@ -645,6 +649,11 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
         record["after_run"] = {"ok": bool(ok), "lines": after[:50]}
         if not ok:
             passed = record["passed"] = False
+    elif not passed and spec.after_failure is not None:  # CR-MC7
+        try:
+            after = list(spec.after_failure(context, run, record) or [])[:10]
+        except Exception as exc:  # noqa: BLE001 - recording a failure never changes the outcome
+            after = [f"the after-failure step failed: {type(exc).__name__}: {str(exc)[:200]}"]
     (run / "run.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
     number = _record_change(context, spec.tool, run, result.exit_code, len(written))  # M3c
     audit.update({"exit_code": result.exit_code, "timed_out": result.timed_out, "files": record["files"][:20]})

@@ -85,3 +85,8 @@ def test_context_dimensions():
         clean_context({"release": True})
     assert compatible({"release": "R06"}, {"release": "R06", "variant": "V1"})
     assert not compatible({"release": "R06"}, {"release": "R07"})
+
+
+def test_the_local_principal_is_not_a_bare_user_name(tmp_path):
+    owner = CheckHistory(tmp_path / "checks.sqlite3").owner
+    assert owner.startswith("local:") and owner.count(":") == 2  # local:<machine>:<uid>

@@ -20,6 +20,7 @@ kept in ``problems`` (shown by ``/memory``) and the turn goes on.
 from __future__ import annotations
 
 import json
+import os
 import threading
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -57,6 +58,7 @@ class MemoryHook:
     def __init__(self, config: Any, working_directory: Path, *, session_id: str = "") -> None:
         self.settings = settings_from_config(config)
         self.user_root = Path(config.get("memory.user_root"))
+        self.workspace = os.path.realpath(working_directory)  # platform review: workspace identity of records
         project = config.get("memory.project")
         self.project: Path | None = Path(project) if project else None
         self.runtime_store: RuntimeStateStore | None = None
@@ -187,7 +189,8 @@ class MemoryHook:
                 self._safe("runtime state", self.state.resolve_approval, approval_id, approved)
 
     def check_run(self, record: dict, result: dict | None, schema: str, *, context: dict | None = None,
-                  capability: str = "model_check", implementation: str = "") -> int | None:
+                  capability: str = "model_check", implementation: str = "",
+                  request_text: str = "") -> int | None:
         """T8.5a: one model-check run into the check history (None when off or on a memory problem).
         ``context``: engineering context dimensions Champion knows (champion.engineering.context)."""
         if self.checks is None:
@@ -201,7 +204,7 @@ class MemoryHook:
             return None
         return self._safe("check history", self.checks.record, entry, request_id=request_id,
                           session_id=self.session_id, context=context, capability=capability,
-                          implementation=implementation)
+                          implementation=implementation, workspace=self.workspace, request_text=request_text)
 
     def unfinished(self) -> list[RuntimeState]:
         """Requests of this working folder that never ended (another chat may still be running them)."""

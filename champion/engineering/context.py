@@ -21,6 +21,7 @@ CONTEXT_KEYS = (
     "program",
     "release",
     "variant",
+    "iteration",       # model iteration within a release (user, 9 Dec 2026); owner / scope are not context
 )
 MAX_VALUE_CHARS = 200
 

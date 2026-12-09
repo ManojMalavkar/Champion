@@ -2765,6 +2765,12 @@ D-MC6 context inference into run record + history, non-zero runs in history, cor
 protected file types and orchestrator domain text declared by specialists. Built with the review: context
 vocabulary champion/engineering/context.py; check history with owner, scope, context, capability,
 implementation, schema guard, read-only reads, one transaction per write.
+Second review (user, 9 Dec 2026; docs/platform-architecture.md sections 5-8): branch ownership table, Q1-Q5
+decided (local storage first, WAL only on a verified local filesystem; local:<machine-id>:<uid> principal; ANSA as
+second tool; explicit owner per shared scope; background budgets off until a policy), Stage G training-data
+pipeline (foundation now: identity, request, failures, links; eligibility and dataset metadata deferred to a
+separate store), leakage risks. main (CR-24) merged into work/model-check 169a2dd. Built: principal, workspace,
+requests, run_links (recheck_of), failed runs recorded (CR-MC7 after_failure), context dimension iteration.
 Linux checks after MC6 (user): a real deck with a known missing material reference: check, proposal,
 "no" (nothing changed), then "yes" (one approval per change), recheck clean, /undo restores the deck;
 with memory on, /memory checks lists both runs with different fingerprints.

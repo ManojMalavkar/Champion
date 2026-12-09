@@ -208,6 +208,12 @@ def check_result(context, run, record):
 HISTORY_CONTEXT = {"solver": "LS-DYNA", "preprocessor": "PyDyna"}
 
 
+def record_failure(context, run, record):
+    """CR-MC7 after_failure: a run that exited non-zero or hit the time limit is evidence too (result schema
+    \"not_checked\", the error from Champion's run record and run.log). Memory off: nothing."""
+    return history_lines(context, run, record, "not_checked")
+
+
 def history_lines(context, run, record, schema) -> list[str]:
     memory = getattr(context, "memory", None)
     if memory is None or getattr(memory, "checks", None) is None:
@@ -215,7 +221,8 @@ def history_lines(context, run, record, schema) -> list[str]:
     try:
         data = json.loads((run / RESULT_FILE).read_text(encoding="utf-8")) if schema == "valid" else None
         run_id = memory.check_run(record, data, schema, context=HISTORY_CONTEXT, capability="model_check",
-                                  implementation="pydyna.run_model_script")
+                                  implementation="pydyna.run_model_script",
+                                  request_text=getattr(context, "user_request", "") or "")
     except Exception as exc:  # noqa: BLE001 - a history problem never fails the check
         memory.problem(f"check history: {type(exc).__name__}: {exc}")
         run_id = None
@@ -278,4 +285,4 @@ run_model_script = make_script_tool(
     extra_checks=(model_findings,), note="model analysis; reads only the model files Champion bound",
     reviewer=default_reviewer, with_inputs=True,
     spec_options={"reads_only_inputs": True, "expand_inputs": expand, "max_inputs": MAX_MODEL_FILES + 1,
-                  "after_run": check_result})
+                  "after_run": check_result, "after_failure": record_failure})

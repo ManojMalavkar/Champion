@@ -34,7 +34,8 @@ def make(tmp_path, memory: bool):
     ctx = context(config, approver=lambda request: True)
     ctx.recent_model_files.append(str(work / "car" / "main.k"))
     if memory:
-        ctx.memory = MemoryHook(config, work)
+        ctx.memory = MemoryHook(config, work, session_id="S1")
+    ctx.user_request = "Check car/main.k for parts without a defined material and fix them."  # CR-12 word for word
     return ctx, work, tmp_path / "user-memory" / "checks.sqlite3"
 
 
@@ -64,7 +65,11 @@ def test_memory_on_records_the_check_and_the_recheck(tmp_path):
     assert all(r["execution"] == "passed" and r["result_schema"] == "valid" and r["engineering"] == "not verified"
                and r["identity_complete"] == 1 for r in rows)
     assert Path(rows[0]["run_folder"]) == runs(work)[-1] and rows[0]["result_sha256"]
+    assert rows[0]["links"] == [{"kind": "recheck_of", "ref": "1"}] and rows[1]["links"] == []  # linked, not edited
+    assert rows[0]["workspace"] == str(work) and rows[0]["owner"].startswith("local:")
+    assert rows[0]["request_text"].startswith("Check car/main.k for parts")
     shown = memory_command(SimpleNamespace(context=ctx), f"checks {work / 'car' / 'main.k'}")
+    assert "recheck of #1" in shown
     assert "#2 " in shown and "#1 " in shown and "[FAILED]" in shown and "[PASSED]" in shown and "evidence: " in shown
 
 
@@ -89,6 +94,28 @@ def test_an_unexpected_memory_error_never_fails_the_check(tmp_path):
     out = check(ctx, work)
     assert "Run: PASSED" in out and "Check history (memory): NOT recorded" in out
     assert any("disk on fire" in p for p in ctx.memory.problems)
+
+
+def test_a_failed_run_is_recorded_with_its_error(tmp_path):
+    ctx, work, database = make(tmp_path, memory=True)
+    (work / "check_part_materials.py").write_text("raise SystemExit('model reader broke on line 7')\n")
+    out = check(ctx, work)
+    assert "Run: FAILED" in out and "Check history (memory): run #1 recorded" in out
+    row = ctx.memory.checks.runs()[0]
+    assert row["execution"] == "failed" and row["result_schema"] == "not_checked" and row["checks"] == 0
+    assert row["error"].startswith("exit code 1") and "model reader broke on line 7" in row["error"]
+    assert row["engineering"] == "not verified" and row["fingerprint"]  # identity kept for the failed run too
+
+
+def test_a_broken_history_never_changes_a_failed_run(tmp_path):
+    ctx, work, database = make(tmp_path, memory=True)
+    (work / "check_part_materials.py").write_text("raise SystemExit(3)\n")
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("disk on fire")
+    ctx.memory.check_run = broken
+    out = check(ctx, work)
+    assert "Run: FAILED" in out and "Check history (memory): NOT recorded" in out
 
 
 def test_an_invalid_result_is_recorded_as_invalid_without_checks(tmp_path):
