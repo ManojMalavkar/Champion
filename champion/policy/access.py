@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -71,6 +72,30 @@ def is_within(path: Path, folder: Path) -> bool:
 class Folder:
     path: Path  # real path, no links
     right: str  # none | read | edit
+    # CR-23.1 (T1.5a U4): optional end of the grant (aware datetime); an ended grant gives no right (fail closed).
+    until: datetime | None = None
+    session: bool = False  # CR-23.1: for this session only, never written by /access save
+
+    def active(self, now: datetime | None = None) -> bool:
+        return self.until is None or (now or datetime.now().astimezone()) < self.until
+
+    def lifetime(self, now: datetime | None = None) -> str:
+        if self.until is not None:
+            stamp = self.until.isoformat(timespec="minutes")
+            return f"until {stamp}" if self.active(now) else f"EXPIRED {stamp}"
+        return "session" if self.session else "saved"
+
+
+def parse_until(value: Any) -> datetime:
+    """CR-23.1: an ISO 8601 date/time; without a time zone it is local time."""
+    if isinstance(value, datetime):
+        stamp = value
+    else:
+        try:
+            stamp = datetime.fromisoformat(str(value).strip())
+        except ValueError:
+            raise AccessError(f"until must be an ISO date/time such as 2026-12-31T18:00 (got {value!r})") from None
+    return stamp if stamp.tzinfo else stamp.astimezone()
 
 
 @dataclass(frozen=True)
@@ -103,7 +128,9 @@ class AccessLevel:
         """
         best: tuple[Path, str, str, int | None] | None = None
         candidates = [(working_directory, self.working, "the working folder", None)]
-        candidates += [(f.path, f.right, f"folder {i}", i) for i, f in enumerate(self.folders, 1)]
+        now = datetime.now().astimezone()
+        candidates += [(f.path, f.right, f"folder {i}", i) for i, f in enumerate(self.folders, 1)
+                       if f.active(now)]  # CR-23.1: an ended grant is skipped (fail closed)
         for folder, right, where, number in candidates:
             if is_within(path, folder) and (best is None or len(folder.parts) >= len(best[0].parts)):
                 best = (folder, right, where, number)
@@ -131,17 +158,19 @@ class AccessLevel:
         return f"{self.name} + {count} folder{'s' if count != 1 else ''}"
 
     def table(self, working_directory: Path) -> str:
-        rows = [("W", f"{working_directory}   (working)", self.working)]
-        rows += [(str(i), str(f.path), f.right) for i, f in enumerate(self.folders, 1)]
-        rows.append(("*", EVERYTHING_ELSE, self.outside))
+        rows = [("W", f"{working_directory}   (working)", self.working, "")]
+        rows += [(str(i), str(f.path), f.right, f.lifetime()) for i, f in enumerate(self.folders, 1)]
+        rows.append(("*", EVERYTHING_ELSE, self.outside, ""))
         width = max(len(r[1]) for r in rows)
-        lines = [f"  #  {'folder':<{width}}  right"]
-        lines += [f"  {n:<2} {folder:<{width}}  {right}" for n, folder, right in rows]
+        timed = any(f.until is not None or f.session for f in self.folders)  # CR-23.1: lifetime column if any
+        lines = [f"  #  {'folder':<{width}}  right" + ("  lifetime" if timed else "")]
+        lines += [f"  {n:<2} {folder:<{width}}  {right}" + (f"{'':<{6 - len(right)}}{life}" if timed and life else "")
+                  for n, folder, right, life in rows]
         return "\n".join(lines)
 
     def as_dict(self) -> dict:
         return {"name": self.name, "label": self.label, "working": self.working, "outside": self.outside,
-                "folders": [{"path": str(f.path), "right": f.right} for f in self.folders]}
+                "folders": [_folder_dict(f) for f in self.folders]}
 
     # ------------------------------------------------------------ changes (new objects)
     def with_rights(self, *, working: str | None = None, outside: str | None = None) -> "AccessLevel":
@@ -154,16 +183,18 @@ class AccessLevel:
         _, working, outside = PRESETS[name]
         return make(working, outside, self.folders)
 
-    def with_folder(self, path: Path, right: str) -> "AccessLevel":
-        """Add ``path`` (already checked, see ``check_folder``) or change its right."""
+    def with_folder(self, path: Path, right: str, until: datetime | None = None,
+                    session: bool = False) -> "AccessLevel":
+        """Add ``path`` (already checked, see ``check_folder``) or change its right. CR-23.1: a new grant
+        gets the given lifetime (a changed right is fresh authorization, so it replaces the old lifetime)."""
         right = norm_right(right)
         folders = list(self.folders)
         for i, folder in enumerate(folders):
             if folder.path == path:
-                folders[i] = Folder(path, right)
+                folders[i] = Folder(path, right, until, session)
                 break
         else:
-            folders.append(Folder(path, right))
+            folders.append(Folder(path, right, until, session))
         return make(self.working, self.outside, folders)
 
     def with_folder_right(self, number: int, right: str) -> "AccessLevel":
@@ -265,7 +296,12 @@ def apply_entries(level: AccessLevel, data: dict, working_directory: Path,
     for entry in data.get("folders") or []:
         try:
             right = norm_right(entry.get("right", "read"))
-            level = level.with_folder(check_folder(str(entry.get("path", "")), working_directory, right), right)
+            until = parse_until(entry["until"]) if entry.get("until") else None  # CR-23.1
+            if until is not None and until <= datetime.now().astimezone():
+                warnings.append(f"{source}: folder {entry.get('path')!r} expired {until.isoformat(timespec='minutes')}; "
+                                "it gives no right")
+            level = level.with_folder(check_folder(str(entry.get("path", "")), working_directory, right), right,
+                                      until)
         except (AccessError, AttributeError) as exc:
             warnings.append(f"{source}: folder {entry!r} skipped: {exc}")
     return level
@@ -288,6 +324,13 @@ def load_saved(path: Path | None) -> dict | None:
     return data
 
 
+def _folder_dict(folder: Folder) -> dict:
+    entry = {"path": str(folder.path), "right": folder.right}
+    if folder.until is not None:
+        entry["until"] = folder.until.isoformat(timespec="minutes")
+    return entry
+
+
 def save(level: AccessLevel, path: Path) -> None:
     """Write the access list to ``path`` (mode 600, folder 700, no links, atomic)."""
     path = Path(path)
@@ -295,7 +338,7 @@ def save(level: AccessLevel, path: Path) -> None:
     if os.path.islink(path) or os.path.islink(path.parent):
         raise AccessError(f"{path} or its folder is a symbolic link; not saved")
     data = {"working": level.working, "outside": level.outside,
-            "folders": [{"path": str(f.path), "right": f.right} for f in level.folders]}
+            "folders": [_folder_dict(f) for f in level.folders if not f.session]}  # CR-23.1
     text = "# Champion access, saved with /access save. Edit with /access or champion access.\n"
     text += yaml.safe_dump(data, sort_keys=False)
     temporary = path.with_name(path.name + ".tmp")

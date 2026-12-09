@@ -38,6 +38,8 @@ WARNINGS = {
     "process_control": "This signals or stops processes.",
     "check": "This runs project code (for example tests) with your rights; time, CPU and memory are limited.",
     "remote": "This acts on another system (for example a job queue); Champion cannot undo it.",  # M2
+    # CR-23.1 (T1.5a): permission expansion; a yes covers only the scope and lifetime shown
+    "permission": "This widens what Champion may read, change or run; a yes covers only the scope and lifetime shown.",
 }
 
 

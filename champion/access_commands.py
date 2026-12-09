@@ -21,17 +21,19 @@ working folder) asks ``Continue? [y/N]`` first; default no.
 from __future__ import annotations
 
 import difflib
+from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
 import yaml
 
 from champion.policy.access import (PRESETS, AccessError, AccessLevel, build_access, check_folder, is_wide,
-                                    load_saved, norm_right, save)
+                                    load_saved, norm_right, parse_until, save)
 
 USAGE = """Access commands (changes are for this session until /access save):
   /access                         show the access list
   /access add PATH read|edit|none add a folder with its right
+                    [until 2026-12-31T18:00] [session]   optional end (fails closed after it); session = not saved
   /access set N read|edit|none    change the right of folder N
   /access remove N                remove folder N
   /access outside none|read|edit  everything else outside the listed folders
@@ -59,6 +61,21 @@ def _split_path_right(argument: str) -> tuple[str, str]:
     return path.strip(), norm_right(right)
 
 
+def _lifetime(argument: str):
+    """CR-23.1: trailing ``until <ISO date/time>`` and/or ``session`` of ``/access add``."""
+    words, until, session = argument.split(), None, False
+    while words:
+        if words[-1].lower() == "session":
+            session, words = True, words[:-1]
+        elif len(words) >= 2 and words[-2].lower() == "until":
+            until, words = parse_until(words[-1]), words[:-2]
+        else:
+            break
+    if until is not None and until <= datetime.now().astimezone():
+        raise AccessError(f"until {until.isoformat(timespec='minutes')} is already over")
+    return " ".join(words), until, session
+
+
 def _number(text: str) -> int:
     text = text.strip().lstrip("#")
     if not text.isdigit():
@@ -83,11 +100,13 @@ def change(level: AccessLevel, working_directory: Path, argument: str,
     command, _, rest = argument.strip().partition(" ")
     command = command.lower()
     if command == "add":
+        rest, until, session = _lifetime(rest)  # CR-23.1
         path_text, right = _split_path_right(rest)
         path = check_folder(path_text, working_directory, right)
         if not _wide_ok(path, right, working_directory, confirm):
             raise AccessError(f"not changed: edit access to all of {path} was not confirmed")
-        return level.with_folder(path, right), f"Folder {path} added with {right}"
+        life = (f" until {until.isoformat(timespec='minutes')}" if until else "") + (" for this session" if session else "")
+        return level.with_folder(path, right, until, session), f"Folder {path} added with {right}{life}"
     if command == "set":
         number_text, _, right = rest.strip().partition(" ")
         if number_text.strip().lower() in PRESETS:
