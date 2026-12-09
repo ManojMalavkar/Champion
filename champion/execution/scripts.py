@@ -166,6 +166,11 @@ DEVICES = {"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"}
 PROCESSES = {"subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.fork", "os.forkpty",
              "pty.spawn", "os.kill", "os.killpg", "os.startfile"}
 NETWORK = {"socket.connect", "socket.bind", "socket.sendto", "socket.getaddrinfo"}
+# CR-23.9 (T1.5a-M0): reads limited to the run's inputs when Champion says so (taken out of the environment
+# before the script starts); system folders and Champion's Python stay readable
+_allow = os.environ.pop("CHAMPION_READ_ALLOW", None)
+ALLOW = None if _allow is None else {os.path.realpath(p) for p in __import__("json").loads(_allow)}
+SYSTEM = ("/usr/", "/lib/", "/lib64/", "/etc/", "/proc/", "/sys/", "/dev/")
 
 def inside(path):
     try:
@@ -189,6 +194,9 @@ def hook(event, args):
             if not inside(args[0]):
                 deny(f"writing {args[0]}")
         else:
+            if ALLOW is not None and not read_allowed(args[0]):  # CR-23.9
+                raise PermissionError(f"Champion guard: reading {args[0]} is not allowed in this run (it is not an "
+                                      "input Champion bound to the run)")
             note_read(args[0])  # CR-23.5
     elif event in ("os.remove", "os.rmdir", "shutil.rmtree", "os.truncate", "os.mkdir", "os.chmod", "os.chown",
                    "os.utime", "os.symlink", "os.link"):
@@ -216,6 +224,15 @@ def note_read(path):
         return
     if real not in READS:
         READS.append(real)
+
+def read_allowed(path):
+    try:
+        real = os.path.realpath(os.fsdecode(path))
+    except (TypeError, ValueError):
+        return False
+    return (real in ALLOW or real == run or real.startswith(run + os.sep) or real in DEVICES
+            or real.startswith(SYSTEM) or "/site-packages/" in real or "/dist-packages/" in real
+            or any(real.startswith(p.rstrip(os.sep) + os.sep) for p in SKIP_READ))
 
 def save_reads():
     try:
@@ -417,6 +434,7 @@ class ScriptRun:
     # CR-23.6: after_run(context, run_folder, record) -> (ok, lines), called after a passed run (for example the
     # result.json contract); not ok -> the run is FAILED
     after_run: Any = None
+    reads_only_inputs: bool = False  # CR-23.9: the guard refuses reads outside the bound inputs (and system files)
 
 
 @dataclass
@@ -487,6 +505,8 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
     env["PYTHONUNBUFFERED"] = "1"  # CR-21: output printed before a crash is kept (Linux 7 Dec 2026: lost)
     if bound:  # CR-23.4 (fixed by Champion; config cannot pass this name)
         env["CHAMPION_INPUTS"] = json.dumps({n: b["path"] for n, b in bound.items()})
+    if spec.reads_only_inputs:  # CR-23.9
+        env["CHAMPION_READ_ALLOW"] = json.dumps([b["path"] for b in bound.values()])
     box = None
     if context.config.get("execution.scripts.sandbox") == "bwrap":  # M3e: fail closed before any model or prompt
         from champion.execution import sandbox
