@@ -108,6 +108,7 @@ execution:
     # granted folders, clean check, reviewer allow, no network); DPF runs always ask. Off by default.
     autonomous: false
     autonomous_tools: [run_pydyna_script, run_model_script]
+    max_runs_per_task: 3         # CR-23.6: script runs per user task (1 run + 2 repairs), all script tools together
 
 edit:
   full_backup: false                # true = full copy before editing a large deck

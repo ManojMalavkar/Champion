@@ -133,6 +133,7 @@ DEFAULTS: dict[str, Any] = {
             # folders, clean check, reviewer allow, no network); off by default; DPF runs always ask
             "autonomous": False,
             "autonomous_tools": ["run_pydyna_script", "run_model_script"],
+            "max_runs_per_task": 3,  # CR-23.6: script runs per user task (1 run + 2 repairs), all tools together
         },
     },
     "edit": {
@@ -664,6 +665,9 @@ def validate(data: dict) -> list[str]:
             errors.append(f"execution.scripts.bwrap must be an absolute path or null (got {bwrap!r})")
         if not isinstance(scripts.get("autonomous", False), bool):  # CR-23.3
             errors.append("execution.scripts.autonomous must be true or false")
+        cap = scripts.get("max_runs_per_task", 3)
+        if isinstance(cap, bool) or not isinstance(cap, int) or not 1 <= cap <= 10:
+            errors.append(f"execution.scripts.max_runs_per_task must be a whole number 1-10 (got {cap!r})")
         tools = scripts.get("autonomous_tools", [])
         if not isinstance(tools, list) or not all(isinstance(t, str) for t in tools):
             errors.append(f"execution.scripts.autonomous_tools must be a list of tool names (got {tools!r})")

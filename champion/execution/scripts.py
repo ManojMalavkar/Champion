@@ -414,6 +414,9 @@ class ScriptRun:
     prelude_label: str = ""
     limits: Any = None
     review_notes: Any = ""  # m3b-2: str or callable(context, script_text) -> str: Champion's facts for the reviewer
+    # CR-23.6: after_run(context, run_folder, record) -> (ok, lines), called after a passed run (for example the
+    # result.json contract); not ok -> the run is FAILED
+    after_run: Any = None
 
 
 @dataclass
@@ -459,6 +462,13 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
         return f"Not run: an input of {file.name} is not allowed: {exc}. Nothing was run."
     if bound:
         audit["inputs"] = {n: b["path"] for n, b in bound.items()}
+    cap = context.config.get("execution.scripts.max_runs_per_task") or 3
+    done = getattr(context, "task_runs", None)
+    if done is not None and len(done) >= cap:  # CR-23.6: before any prompt
+        audit["run_limit"] = {"runs": len(done), "limit": cap}
+        return (f"Not run: this task has already run {len(done)} script(s), the limit per user request "
+                f"(execution.scripts.max_runs_per_task: {cap} = 1 run + {cap - 1} repairs). Nothing was run. Stop "
+                "repairing; report the last failure, where its run.log is, and the next step to the user.")
     errors = [f for f in findings if f.level == "error"]
     if errors:
         return "\n".join([f"Not run: the static check found {len(errors)} error(s) in {file.name} "
@@ -525,6 +535,8 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
     for name, entry in bound.items():  # CR-23.4: the same file as checked (no swap after the check)
         if _identity(entry["path"]) != entry["identity"]:
             raise ToolError(f"not run: input {name} ({entry['path']}) changed after the check; ask again")
+    if done is not None:
+        done.append(f"{spec.tool}:{digest[:16]}")  # CR-23.6: counted when it really runs
     (run / "tmp").mkdir(parents=True)
     script = run / file.name
     script.write_bytes(data)
@@ -570,6 +582,16 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
               "review": review.as_dict() if review is not None else None,
               "sandbox": box.as_dict() if box is not None else None,  # M3e
               "files": [str(p.relative_to(run)) for p in written]}
+    after = []
+    if passed and spec.after_run is not None:  # CR-23.6
+        try:
+            ok, after = spec.after_run(context, run, record)
+        except Exception as exc:  # noqa: BLE001 - fail closed: an after-run check that breaks fails the run
+            ok, after = False, [f"the after-run check failed: {type(exc).__name__}: {str(exc)[:200]}"]
+        after = list(after)
+        record["after_run"] = {"ok": bool(ok), "lines": after[:50]}
+        if not ok:
+            passed = record["passed"] = False
     (run / "run.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
     number = _record_change(context, spec.tool, run, result.exit_code, len(written))  # M3c
     audit.update({"exit_code": result.exit_code, "timed_out": result.timed_out, "files": record["files"][:20]})
@@ -592,6 +614,9 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
                  (", ".join(str(p.relative_to(run)) for p in written[:MAX_LISTED]) or "none") +
                  (f" ... and {len(written) - MAX_LISTED} more" if len(written) > MAX_LISTED else ""))
     lines += [shown for shown in (preview(p) for p in written[:MAX_LISTED]) if shown]
+    lines += after
+    if done is not None:
+        lines.append(f"Script runs in this task: {len(done)} of {cap}")
     lines.append(f"Run: {'PASSED' if passed else 'FAILED'} (run.log and run.json in the run folder)")
     if number:
         lines.append(f"Change #{number}: the run folder; /undo removes it while its files are unchanged")

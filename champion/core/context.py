@@ -63,6 +63,9 @@ class ChampionContext:
     turn_results: list[dict[str, Any]] = field(default_factory=list)
     # CR-22: the "ERROR: specialist ..." results of this turn; at SPECIALIST_FAILURE_LIMIT the turn stops
     specialist_failures: list[str] = field(default_factory=list)
+    # CR-23.6 (T1.5a): the script runs of this user task (all script tools, all specialists, every changed
+    # script); at execution.scripts.max_runs_per_task (3 = 1 run + 2 repairs) further runs are refused
+    task_runs: list[str] = field(default_factory=list)
 
     @property
     def access_level(self) -> str:

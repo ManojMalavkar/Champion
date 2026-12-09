@@ -355,6 +355,7 @@ class ChampionRuntime:
         self.context.relay = {}
         self.context.turn_results = []  # CR-13
         self.context.specialist_failures = []  # CR-22
+        self.context.task_runs = []  # CR-23.6
         changes_before = self.audit.change_count() if self.audit is not None else 0
         text = self.pending_notes() + text
         recorder = ToolEventRecorder(on_tool_event)
