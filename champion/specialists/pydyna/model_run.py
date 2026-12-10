@@ -29,6 +29,8 @@ import json
 import math
 
 from champion.engineering.context import ASK_KEYS, describe_context, infer_context  # D-MC6
+from champion.memory.storage import cut, redact
+from champion.specialists.pydyna.model_trace import note_run
 from champion.execution.scripts import Finding, default_reviewer, host_python, make_script_tool
 from champion.policy.scope import PolicyDenied
 from champion.specialists.pydyna.model_files import (DENIED, MISSING, NOT_FILE, OK, describe, describe_identity,
@@ -216,6 +218,9 @@ def check_result(context, run, record):
 HISTORY_CONTEXT = {"solver": "LS-DYNA", "preprocessor": "PyDyna"}
 
 
+PACKAGES = ("ansys-dyna-core", "numpy")  # CR-MC8: versions kept in run.json "environment" (API evidence)
+
+
 def record_failure(context, run, record):
     """CR-MC7 after_failure: a run that exited non-zero or hit the time limit is evidence too (result schema
     \"not_checked\", the error from Champion's run record and run.log). Memory off: nothing."""
@@ -223,6 +228,12 @@ def record_failure(context, run, record):
 
 
 def history_lines(context, run, record, schema) -> list[str]:
+    try:  # traceability in the run folder itself, memory on or off (written into run.json after this hook)
+        identity = (record.get("input_facts") or {}).get("model_identity") or {}
+        record["request"] = cut(redact(getattr(context, "user_request", "") or ""), 4000)
+        record["trace"] = note_run(context, identity.get("root") or "", record.get("script") or "", str(run))
+    except Exception as exc:  # noqa: BLE001 - never fails the check
+        record["trace"] = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
     memory = getattr(context, "memory", None)
     if memory is None or getattr(memory, "checks", None) is None:
         return []  # memory off: checking is the same, nothing is stored
@@ -294,4 +305,5 @@ run_model_script = make_script_tool(
     extra_checks=(model_findings,), note="model analysis; reads only the model files Champion bound",
     reviewer=default_reviewer, with_inputs=True,
     spec_options={"reads_only_inputs": True, "expand_inputs": expand, "max_inputs": MAX_MODEL_FILES + 1,
-                  "after_run": check_result, "after_failure": record_failure})
+                  "after_run": check_result, "after_failure": record_failure,
+                  "package_versions": PACKAGES})

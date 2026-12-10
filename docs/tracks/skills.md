@@ -21,6 +21,10 @@ Skills framework (former L1) that the other tracks write their skills on: instru
   records) and on Platform (capability ids, context vocabulary `champion/engineering/context.py`).
 * Adding `list_skills` / `load_skill` to agents and the `champion skills` command touch shared files: expected core requests for T5.1 and T5.2.
 
+* 10 Dec 2026 (user, API Experience Learning, platform section 10): Skills build on the existing script
+  libraries (PyDyna `templates.py`) and reference API Experience records by id; no second script library or
+  skill registry. Promotion = proposal -> generated regression tests -> isolated validation -> approval.
+
 ## Core requests (CR)
 None yet.
 

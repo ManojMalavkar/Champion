@@ -99,11 +99,17 @@ def _from_path(path: str, patterns: Iterable[str]) -> list[tuple[str, str, str]]
     return found
 
 
-def infer_context(path: str, text: str, patterns: Iterable[str] = ()) -> dict:
+def infer_context(path: str, text: str, patterns: Iterable[str] = (),
+                  extra: Iterable[tuple[str, str, str]] = ()) -> dict:
     """{"values", "sources", "conflicts", "missing"}: a dimension is set only when every trusted source that
-    names it gives the same value (case-insensitive); different values are a conflict and leave it unset."""
+    names it gives the same value (case-insensitive); different values are a conflict and leave it unset.
+
+    Sources: the user's words, the configured path conventions (a list, so one per project layout; none is
+    assumed), and ``extra`` (key, value, source) from other trusted providers - later a context the user
+    confirmed for the same model fingerprint (Memory Stage B4) or verified model metadata (Vehicle Model T6).
+    A provider gives only values it can show the source of; no source outranks another silently."""
     candidates: dict[str, list[tuple[str, str]]] = {}
-    for key, value, source in _from_text(text) + _from_path(path, list(patterns)):
+    for key, value, source in _from_text(text) + _from_path(path, list(patterns)) + list(extra):
         if key in CONTEXT_KEYS and len(value) <= MAX_VALUE_CHARS:
             candidates.setdefault(key, []).append((value, source))
     values, sources, conflicts = {}, {}, {}

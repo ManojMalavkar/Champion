@@ -409,6 +409,34 @@ def preview(file: Path) -> str:
     return f"{file.name}: {count} lines; first {len(first)}:\n" + "\n".join(first)
 
 
+VERSION_CODE = ("import json, sys\nfrom importlib import metadata\nout = {}\nfor name in sys.argv[1:]:\n"
+                "    try:\n        out[name] = metadata.version(name)\n    except Exception:\n"
+                "        out[name] = None\nprint(json.dumps({'python': sys.version.split()[0], 'packages': out}))")
+_VERSIONS: dict = {}
+
+
+def package_versions(interpreter: str, names: Iterable[str], env: dict | None = None,
+                     timeout: float = 30.0) -> dict:
+    """CR-MC8: {"python", "packages": {name: version or None}} as the interpreter sees them with the run's
+    environment (trusted fixed code, no shell); cached per interpreter, names and interpreter file time.
+    A failure gives {"error": ...}, never an exception."""
+    import subprocess
+    names = tuple(names)
+    try:
+        key = (interpreter, names, os.stat(interpreter).st_mtime_ns, tuple(sorted((env or {}).items())))
+    except OSError as exc:
+        return {"error": f"interpreter not found: {exc}"}
+    if key not in _VERSIONS:
+        try:
+            done = subprocess.run([interpreter, "-c", VERSION_CODE, *names], capture_output=True, text=True,
+                                  timeout=timeout, env=dict(env) if env else None)
+            _VERSIONS[key] = json.loads(done.stdout.strip().splitlines()[-1]) if done.returncode == 0 else {
+                "error": f"exit code {done.returncode}: {(done.stderr or '').strip()[-300:]}"}
+        except Exception as exc:  # noqa: BLE001
+            return {"error": f"{type(exc).__name__}: {str(exc)[:300]}"}
+    return _VERSIONS[key]
+
+
 def _written(run: Path, script_name: str) -> list[Path]:
     skip = {script_name, *RUN_FILES}
     return [p for p in sorted(run.rglob("*")) if p.is_file() and not (p.parent == run and p.name in skip)]
@@ -438,6 +466,9 @@ class ScriptRun:
     # that did not pass (exit code, time limit), e.g. to record the failure as evidence. It never changes the
     # outcome; an exception in it is reported as one line.
     after_failure: Any = None
+    # CR-MC8 (T1.5a-MC, 10 Dec 2026): installed packages whose versions are kept in run.json "environment"
+    # (asked from the run's interpreter after the run; API evidence for later learning). Empty: not asked.
+    package_versions: tuple = ()
     reads_only_inputs: bool = False  # CR-23.9: the guard refuses reads outside the bound inputs (and system files)
     # T1.5a-M0.3 (shared part): expand_inputs(context, inputs) -> (inputs, run_files {name: text}, lines): trusted
     # code that adds inputs (for example a deck's include files), files Champion writes into the run folder before
@@ -639,6 +670,8 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
               "champion_lines": champion_lines}
     if input_facts is not None:
         record["input_facts"] = input_facts  # T1.5a-MC3
+    if spec.package_versions:  # CR-MC8
+        record["environment"] = package_versions(backend.interpreter, spec.package_versions, env)
     after = []
     if passed and spec.after_run is not None:  # CR-23.6
         try:

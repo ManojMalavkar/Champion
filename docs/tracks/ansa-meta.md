@@ -20,3 +20,8 @@ None yet.
 
 ## Findings and live checks
 None yet.
+
+* 10 Dec 2026 (user, platform section 10): ANSA / META use the shared API Experience envelope and retrieval
+  interface (Memory T8.9) with their own catalog, validator, capture points and version keys; no copy of the
+  learning architecture. ANSA is the second real tool that validates the shared interfaces (Q3).
+

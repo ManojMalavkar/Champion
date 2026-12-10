@@ -25,6 +25,7 @@ from champion.policy.models import is_model_file
 from champion.policy.scope import PolicyDenied
 from champion.specialists.pydyna.guard import PACKAGE_ROOT, target
 from champion.specialists.pydyna.model_files import OK, model_tree
+from champion.specialists.pydyna.model_trace import note_correction
 
 TOOL = "model_edit"
 DESCRIPTION = (
@@ -55,20 +56,33 @@ def allowed_files(context: Any) -> tuple[set[str], list[str]]:
     return set(files), roots
 
 
+def correction_ref(context: Any, path: str, result: str) -> tuple[str, str] | None:
+    """(root deck, "change #N <file> sha256 <new>") of an applied correction, None when nothing was applied."""
+    if not str(result).startswith("Edited "):
+        return None
+    file = str(target(context, path))
+    root = tree_files(context)[0].get(file)
+    if root is None:
+        return None
+    match = re.search(r"Change #(\d+)", str(result))
+    digest = hashlib.sha256(Path(file).read_bytes()).hexdigest()
+    return root, f"change #{match.group(1) if match else '?'} {file} sha256 {digest}"
+
+
 def link_line(context: Any, path: str, result: str) -> str:
-    """After an applied correction: link it (change number, file, new SHA-256) to the check run of that model
-    (memory on only; never changes the edit). '' when nothing was linked."""
+    """After an applied correction: kept for the next check run of that model (run.json trace, memory on or
+    off) and, memory on, linked to the check run of that model. Never changes the edit."""
+    try:
+        found = correction_ref(context, path, result)
+        if found is not None:
+            note_correction(context, *found)
+    except Exception:  # noqa: BLE001 - tracing never changes the edit
+        found = None
     memory = getattr(context, "memory", None)
-    if memory is None or getattr(memory, "checks", None) is None or not str(result).startswith("Edited "):
+    if found is None or memory is None or getattr(memory, "checks", None) is None:
         return ""
     try:
-        file = str(target(context, path))
-        root = tree_files(context)[0].get(file)
-        match = re.search(r"Change #(\d+)", str(result))
-        if root is None:
-            return ""
-        digest = hashlib.sha256(Path(file).read_bytes()).hexdigest()
-        ref = f"change #{match.group(1) if match else '?'} {file} sha256 {digest}"
+        root, ref = found
         run_id = memory.link_correction(root, ref)
     except Exception as exc:  # noqa: BLE001 - a history problem never changes the edit
         memory.problem(f"check history: {type(exc).__name__}: {exc}")

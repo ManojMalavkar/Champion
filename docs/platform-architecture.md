@@ -180,3 +180,87 @@ eligible; retrieval permission never implies training permission.
   `run_links` (recheck_of); failed runs recorded through CR-MC7 `after_failure` (shared hook in
   `execution/scripts.py`, never changes the outcome). Mutations: recheck link off -> 1 fails; failure hook off ->
   2 fail.
+
+## 10. API Experience Learning (user, 10 Dec 2026): review, now vs planned
+
+Goal: Generate -> Validate -> Execute -> Observe -> Remember -> Retrieve -> Improve -> Reuse, so that Champion does
+not repeat an API mistake it has already corrected. Built after the model-check Linux validation and Memory
+Stage B (it needs B1's record store); nothing below the "Planned" line exists yet.
+
+Two concepts, never merged:
+* **API Knowledge** (source-grounded): what the installed software offers - classes, methods, signatures,
+  parameters, versions, documentation, compatibility. Authoritative.
+* **API Experience** (observed): what happened when Champion used it - failed attempts, errors, corrections,
+  validated usage, version-specific limits. Evidence with a status; it never overrides API Knowledge: when they
+  disagree, the knowledge (the installed catalog check) wins and the experience is flagged for review.
+
+| Component | Owns | Exists today (PyDyna) | Does not own |
+| --- | --- | --- | --- |
+| Knowledge (Platform, `champion/knowledge`) + specialist catalogs | API Knowledge | `api_catalog.py` (installed ansys-dyna-core, version, signatures, no import), `pydyna_api` / `lsdyna_keywords` / `pydpf_*` collections, `lookup_api` | experiences |
+| Specialists (PyDyna; later ANSA, META, PRIMER) | generation, validation, execution for one software; their catalog and validator | `api_check.check_source` (unknown member / call = error against the installed catalog), run tools, run folders | storage of experiences |
+| Memory | API Experience records, their status and links | run evidence only (below) | API facts, scripts |
+| Script library (per specialist today) | validated reusable implementations | `templates.py`: immutable, SHA-256, `provenance`, `checked_with` versions, tests | workflows |
+| Skills | reusable multi-step workflows built on library scripts | plan only | single scripts |
+| Orchestrator | retrieval before generation, capability selection | routing only | storing |
+
+No second script library or skill registry: library entries and skills reference experience records by id.
+
+### Captured now (evidence for later learning, per run folder; memory on or off)
+| Item | Where |
+| --- | --- |
+| Software / library and installed version | run.json `environment` (CR-MC8, 10 Dec: python + ansys-dyna-core, numpy for model checks) |
+| Script and version | run folder copy of the script + SHA-256 in run.json |
+| Original request | run.json `request` (10 Dec) and check history `requests` |
+| Validation outcome before the run | run.json `findings` (static + catalog check) and `review` |
+| Execution outcome, error | run.json exit code / crash / time limit, run.log; failed model checks in check history `error` |
+| Corrections and recheck | run.json `trace` (10 Dec), check history `run_links` |
+| Engineering context, capability | input_facts `model_context`, check history context / capability / implementation |
+
+### Lost today (would be gone permanently) and the decision
+| Lost | Decision |
+| --- | --- |
+| Package versions of a run | **Fixed now** (CR-MC8, opt-in per script tool; on for run_model_script) |
+| Request text and check -> correction -> recheck links without memory | **Fixed now** (run.json `request`, `trace`) |
+| Scripts refused by `check_pydyna_script` before any run (the most common API mistake: unknown method) and their content once rewritten | **Planned, Stage C first item** (an `after_check` hook on the validator writing an attempt record: script SHA + copy, catalog version, findings). Not built now: it needs a store, and the change list already keeps edited script versions for undo during the chat |
+| Which later script fixed a failed one | Planned (attempt -> correction link, same as model corrections) |
+| PyDyna versions for run_pydyna_script / DPF runs | Planned (turn CR-MC8 on per tool after Linux validation) |
+
+### Planned (Memory Stage C, after B; PyDyna first)
+API Experience record (one envelope type of Stage B's store, linked, never edited): software, distribution,
+installed version, applicable version range, API symbols used (from the catalog check), script SHA-256 +
+evidence path, request id, validation outcome, execution outcome, error, established cause (or "not
+established"), corrected usage (symbol + script SHA-256), validation evidence, context dimensions, capability,
+user verification status, supersedes. Captured only for meaningful events: a refused or failed script, a
+correction that then validated, an incompatibility, a validated reusable solution - never every call.
+
+Retrieval before generation (specialist step, orchestrator selects): identify software + installed version ->
+API Knowledge (catalog, docs) -> experiences with the same software, a matching version range and capability ->
+present them as "observed earlier (status ...)", never as API facts -> generate or adapt -> validate with the
+existing check (the gate) -> run -> record the new outcome. One success is evidence, not proof of compatibility
+or engineering correctness; superseded experiences are not offered as current.
+
+Reuse: a script validated and reused -> proposal to the script library (tests generated, run in isolation,
+`checked_with` versions) -> approval -> library entry; workflows of several -> Skills proposal (Stages C/F,
+approval and versioning rules). Never automatic.
+
+Multi-domain: experiences and library entries are keyed by software + version + capability + context; a PyDyna
+experience is retrieved only for the same distribution and a compatible version, never for PAM-CRASH or another
+solver. The record envelope and retrieval interface are shared (Platform); catalog, validator, capture points and
+versions are per specialist.
+
+Training (Stage G): experiences are candidates only through the separate export pipeline; failed attempts keep
+their failed status; versions stay traceable; nothing exported without authorization.
+
+### Conflicts and dependencies found
+1. The script library is code inside each specialist (`templates.py`, immutable, written only by a reviewed
+   commit). Promotion of a validated script therefore means a reviewed code change - consistent with the
+   approval rule, but ANSA / PRIMER would each need their own; a shared library interface is a Platform decision
+   at Stage D (second tool), not now.
+2. API Experience needs Stage B's record store (envelope, revisions, owner / scope); it must not get its own
+   SQLite file like check history did (check history moves onto the store in B1).
+3. The catalog check is the gate: an experience that says "method X works" while the installed catalog has no
+   X is ignored and flagged.
+4. Version identity: today ansys-dyna-core version is read from Champion's own Python for the catalog and from
+   the run interpreter for runs; they can differ (`execution.scripts.python`). Both are recorded; a mismatch must
+   be shown before retrieval relies on either.
+
