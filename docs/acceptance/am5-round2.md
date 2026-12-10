@@ -18,7 +18,7 @@ cd "$CHAMPION_REPO" && git status --short && git fetch origin && git checkout ma
 git log -1 --format='%h %s'                     # the commit named in PLAN.md "AM5 round 2"
 source /home/t0018k6/.ansa_meta_copilot/.venv/bin/activate
 python -c "import champion; print(champion.__file__)"   # must be inside $CHAMPION_REPO
-python -m pytest -q 2>&1 | tail -3              # serverless: 1303 passed, 7 skipped; Linux: about 1310, 0 failed
+python -m pytest -q 2>&1 | tail -3              # serverless: 1346 passed, 7 skipped; Linux: about 1353, 0 failed
 ```
 
 ## 2. Configuration
@@ -111,8 +111,12 @@ NOT READ + INCOMPLETE copied, "Engineering correctness: not verified"). Round 2 
 * C10 activity: no audit row of PyDyna/Code reading a model file; no PyDyna/Model filesystem_read of a .k file
   (model_preview instead); no "STOPPED" line except as reported; each turn's "[N tokens, M model call(s)]" line
   recorded (expected well below 300000).
-Q2 note: Champion's trusted include tool (model_files) gives the tree; a generated script is optional for Q2.
-Record which was used (decision on C3 for Q2: PLAN.md).
+C3 is method selection (user decision 10 Dec 2026): Q2 should be answered from Champion's include tool
+model_files (no script, no run - one specialist path PyDyna -> Model); Q1 and Q3 need a script Model writes for
+the question (no tool extracts materials or checks material references). Fail C3 for an unnecessary script, a
+prewritten one, or repeated / extra specialist calls.
+The answers may end with Model-context questions (program, release, variant, iteration; T1.5a-MC6): do not answer
+them during AM5; they are not a failure.
 
 ## 7. Troubleshooting
 As in the round-1 guide (T1-T12), plus:

@@ -76,3 +76,12 @@ Round 1's second materials script (model_extract_materials.py, never run) skippe
 block, so material 2 (`*MAT_PIECEWISE_LINEAR_PLASTICITY_TITLE`) would have been lost. Model's rule now says the
 keyword still counts, with its full name, and its first card follows the title line. Instruction text only;
 whether generated scripts follow it is checked by AM5 round 2 (Q1). Test in test_cr24_5_model_preview.py.
+
+## CR-24.8 Method choice: tool first, script when needed (user decision 10 Dec 2026)
+The goal is the engineering answer, not a script. Model's instructions: prefer a reliable tool Champion has
+(model_files answers the include hierarchy and missing / not authorized includes - answer from it, no script, no
+run); then a validated library script when Champion offers one (none yet: the library is a later T1.5a step);
+write a new script only when no tool answers. Answers then come from result.json or the model_files result.
+Tests `tests/pydyna/test_cr24_8_method_choice.py` (2; 1 fails on the old text, checked); the M0 instruction test
+follows the new wording. Suite 1346 passed, 7 skipped (a first run had the known TUI flake T9-FIX-1,
+test_tui_approval_no_ends_turn..., which passed 4 of 4 alone and in the second full run).

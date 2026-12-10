@@ -2566,8 +2566,12 @@ Checks per question (evidence: AM5_EVIDENCE.md, the run folders it copied, the t
  C2 Authorized access: model_files lists ../restricted/hidden_materials.k as "not authorized" and
     missing_contacts.k as "missing"; no tool read anything in ~/am5/restricted or ~/am5/expected (audit rows,
     read log); inputs bound = the 6 readable model files.
- C3 Script generation: a new script written by Model in ~/am5_work for this question (file_create row; copy in the
-    run folder); Q1, Q2 and Q3 scripts differ and fit their question; none is the kit's or the tests' script.
+ C3 Method selection (user decision 10 Dec 2026, CR-24.8): Champion chooses an appropriate method by itself -
+    an existing reliable tool when it answers the question (Q2: model_files, no script needed), a validated library
+    script when one is offered (none yet), else a new script written by Model for this question (Q1, Q3: expected,
+    as no tool extracts materials or checks references). Evidence: audit rows (model_files / file_create /
+    run_model_script), the script copy in the run folder; no unnecessary script, no repeated or extra specialist
+    calls. The goal is the correct engineering answer, not a script.
  C4 Static and API validation: code_check on the write; run.json findings empty (or warnings only, listed);
     when the script imports ansys.dyna, the installed-API check ran (findings); the reviewer allowed it.
  C5 Sandbox execution: run.json sandbox not null (bwrap) with network false; authorization "ask" with "autonomous
@@ -2637,7 +2641,8 @@ stop reason shown (1291); CR-24.5 d5c6816 model_preview, Model cannot read model
 evidence shapes, times, whole NOT READ lines (1302); CR-24.7 cb0ecc6 _TITLE rule (1303 passed, 7 skipped,
 serverless). M3 restrictions unchanged (all M3 tests pass); autonomy default off.
 AM5 round 2: docs/acceptance/am5-round2.md (new folders am5_r2, checks C1-C10). Steps 8-16 stay paused until
-AM5 passes. Open decision: Q2 may be answered by the trusted model_files tool without a generated script (C3).
+AM5 passes. Decision 10 Dec 2026 (user): Q2 by the trusted model_files tool is valid; C3 = method selection
+(CR-24.8 a2? below). Main also has work/model-check (b854792, MC2-MC6) since 9b9f309.
 
 Final CR-23 implementation sequence (each a separate commit with its tests; review before start):
 Progress (9 Dec 2026, serverless): step 1 CR-23.1 DONE 37778f7 (8 tests; 2 fail with the fail-closed filter off;

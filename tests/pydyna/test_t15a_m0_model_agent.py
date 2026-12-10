@@ -38,6 +38,6 @@ def test_the_model_sub_agent_has_the_workflow_tools_and_no_dpf_run():
 
 def test_the_instructions_are_general_and_report_what_was_not_read():
     text = MODEL.instructions
-    assert "no ready-made tool per question" in text and "you decide the method" in text
+    assert "You decide the method each time" in text  # CR-24.8: tool first, script when needed
     assert "NOT READ" in text and "Engineering correctness: not verified" in text
     assert "3 runs per user" in text and "never guess field positions" in text
