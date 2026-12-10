@@ -222,6 +222,35 @@ class CheckHistory:
         finally:
             connection.close()
 
+    def link_latest(self, root: str, session_id: str, kind: str, ref: str) -> int | None:
+        """Link ``ref`` (e.g. an applied correction) to this owner's latest run of ``root`` in ``session_id``;
+        the run id, or None when there is no such run. Idempotent (same link twice = one row)."""
+        if kind not in LINK_KINDS:
+            raise MemoryRefused(f"check history: unknown link kind {kind!r}")
+        connection = self._open(create=False)
+        if connection is None:
+            return None
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            if connection.execute("PRAGMA user_version").fetchone()[0] == 0:
+                connection.execute("ROLLBACK")
+                return None
+            row = connection.execute("SELECT id FROM check_runs WHERE owner = ? AND session_id = ? AND model_root = ? "
+                                     "ORDER BY id DESC LIMIT 1", (self.owner, session_id, root)).fetchone()
+            if row is None:
+                connection.execute("ROLLBACK")
+                return None
+            connection.execute("INSERT OR IGNORE INTO run_links VALUES (?,?,?,?)",
+                               (row[0], kind, cut(redact(ref), 500), now_iso()))
+            connection.execute("COMMIT")
+            return int(row[0])
+        except sqlite3.Error as exc:
+            if connection.in_transaction:
+                connection.execute("ROLLBACK")
+            raise MemoryRefused(f"check history {self.path}: {exc}") from None
+        finally:
+            connection.close()
+
     def runs(self, root: str | None = None, limit: int = MAX_LISTED) -> list[dict[str, Any]]:
         """This owner's runs newest first (of one model root, when given), each with its checks. Read only.
         Retrieval applies the same rule as storage: only the caller's own personal rows (requirement 23)."""

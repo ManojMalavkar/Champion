@@ -18,3 +18,6 @@ pydyna:
   dpf_server_state_dir: ''      # server.json and server.log; empty: ~/.champion/dpf_server
   dpf_run_env: [LD_LIBRARY_PATH]  # copied from Champion's environment into the run
   dpf_server_adopt: true        # use your own running server of the same install (never stopped by Champion)
+  # T1.5a-MC D-MC6: your model path convention -> program / release / variant / iteration / load_case
+  # (regular expressions, named groups = context dimensions). Empty: no convention assumed; Champion asks.
+  model_context_patterns: []    # e.g. ['/(?P<program>[^/]+)/(?P<release>R\d+)/it(?P<iteration>\d+)/']

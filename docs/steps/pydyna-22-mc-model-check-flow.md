@@ -28,6 +28,17 @@ Branch `work/model-check` (from `main` b7058c1), PLAN.md section "T1.5a-MC". Use
    one row per check. `/memory checks [ROOT]`. A history error adds "Check history (memory): NOT recorded" and a
    /memory problem; the check result and the run folder are unchanged.
 
+7. **Model context (D-MC6, 10 Dec)**: program, release, variant, iteration (and load case) only from the user's own
+   words in the request ("release R06", "variant: base"; without ':' / '=' a value needs a digit) and from
+   `pydyna.model_context_patterns` (regular expressions with named groups on the root deck path; empty by
+   default: no convention is assumed). Different values = CONFLICT (not set); missing ones = NOT ESTABLISHED; the
+   Model sub-agent asks the user; the check runs anyway. Values go to run.json `input_facts.model_context` and to
+   the check-history context.
+8. **Correction links (10 Dec)**: an applied model_edit is linked to the latest check run of that model in the
+   session (`run_links` correction: change number, file, new SHA-256); the recheck is linked with recheck_of.
+   `/memory checks` shows both. Script execution, result schema and engineering verification stay separate;
+   a recheck that passes is still "not verified".
+
 ## Verified behaviour before the change (main b7058c1)
 * file_edit / change_set_apply asked only above edit.approval_* (100 deleted lines, > 20 % of >= 8 KiB,
   > 10 files); file_create, files_organize and shell writes never asked.
@@ -67,3 +78,10 @@ Branch `work/model-check` (from `main` b7058c1), PLAN.md section "T1.5a-MC". Use
    PASSED with a new fingerprint; /undo restores the deck.
 4. With `memory.enabled: true`: /memory checks /path/main.k lists both runs.
 5. A small text edit of a .k file through the Linux agent asks; a .txt edit does not.
+6. Context: put `model_context_patterns: ['/(?P<program>[^/]+)/(?P<release>R\d+)/']` (your real convention) under
+   `pydyna:`; "Check /path/... for parts whose material is not defined, variant base": the "Model context" line
+   names program and release (path) and variant (request); iteration NOT ESTABLISHED and the answer asks for it.
+   With "release R07" on an R06 path: CONFLICT, asked, not recorded.
+7. With memory on, after check -> fix -> recheck: `/memory checks /path/main.k` shows "correction #..." under the
+   first run and "recheck of #1" under the second; engineering "not verified" on both.
+8. Filesystem of `memory.user_root` (`stat -f -c %T ~/.champion/memory`): tell me the result (Stage B0, Q1).

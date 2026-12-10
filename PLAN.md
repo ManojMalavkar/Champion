@@ -2771,6 +2771,12 @@ second tool; explicit owner per shared scope; background budgets off until a pol
 pipeline (foundation now: identity, request, failures, links; eligibility and dataset metadata deferred to a
 separate store), leakage risks. main (CR-24) merged into work/model-check 169a2dd. Built: principal, workspace,
 requests, run_links (recheck_of), failed runs recorded (CR-MC7 after_failure), context dimension iteration.
+10 Dec 2026 (user): D-MC6 model context built (champion/engineering/context.py infer_context: user's words +
+pydyna.model_context_patterns; conflicts / missing said, Model asks; run.json + history); corrections linked to
+their check run (run_links correction). Repository: the common repo is a blob:none partial clone (lazy blob
+fetch from GitHub); unpushed range complete, fsck clean, local ref refs/backup/work-model-check-20261210. TUI
+flake assigned to the TUI track (T9-FIX-1, docs/tracks/tui.md). Memory Stage B order B0-B5 in docs/tracks/memory.md,
+starts after the Linux model-check validation.
 Linux checks after MC6 (user): a real deck with a known missing material reference: check, proposal,
 "no" (nothing changed), then "yes" (one approval per change), recheck clean, /undo restores the deck;
 with memory on, /memory checks lists both runs with different fingerprints.

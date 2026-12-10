@@ -206,6 +206,12 @@ class MemoryHook:
                           session_id=self.session_id, context=context, capability=capability,
                           implementation=implementation, workspace=self.workspace, request_text=request_text)
 
+    def link_correction(self, root: str, ref: str) -> int | None:
+        """T1.5a-MC: an applied model correction linked to the latest check run of ``root`` in this session."""
+        if self.checks is None or not self.session_id:
+            return None
+        return self._safe("check history", self.checks.link_latest, root, self.session_id, "correction", ref)
+
     def unfinished(self) -> list[RuntimeState]:
         """Requests of this working folder that never ended (another chat may still be running them)."""
         if self.runtime_store is None:

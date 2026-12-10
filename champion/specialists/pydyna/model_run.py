@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import math
 
+from champion.engineering.context import ASK_KEYS, describe_context, infer_context  # D-MC6
 from champion.execution.scripts import Finding, default_reviewer, host_python, make_script_tool
 from champion.policy.scope import PolicyDenied
 from champion.specialists.pydyna.model_files import (DENIED, MISSING, NOT_FILE, OK, describe, describe_identity,
@@ -84,9 +85,16 @@ def expand(context, inputs: dict):
         identity = {"fingerprint": None, "complete": False, "root": readable[0].path, "files": [],
                     "incomplete": [f"identity not computed: {type(exc).__name__}: {str(exc)[:200]}"]}
     lines.append(describe_identity(identity))
+    try:  # D-MC6: context only from the user's words and the configured path conventions; never blocks
+        model_context = infer_context(readable[0].path, getattr(context, "user_request", "") or "",
+                                      context.config.get("pydyna.model_context_patterns") or [])
+    except Exception as exc:  # noqa: BLE001
+        model_context = {"values": {}, "sources": {}, "conflicts": {}, "missing": list(ASK_KEYS),
+                         "error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+    lines += describe_context(model_context)
     tree = json.dumps({"root": readable[0].path, "files": [f.as_dict() for f in files],
                        "identity": {k: identity[k] for k in ("fingerprint", "complete", "incomplete")}}, indent=1)
-    return bound, {TREE_FILE: tree}, lines, {"model_identity": identity}
+    return bound, {TREE_FILE: tree}, lines, {"model_identity": identity, "model_context": model_context}
 
 
 def _finite(value) -> bool:
@@ -220,7 +228,8 @@ def history_lines(context, run, record, schema) -> list[str]:
         return []  # memory off: checking is the same, nothing is stored
     try:
         data = json.loads((run / RESULT_FILE).read_text(encoding="utf-8")) if schema == "valid" else None
-        run_id = memory.check_run(record, data, schema, context=HISTORY_CONTEXT, capability="model_check",
+        known = ((record.get("input_facts") or {}).get("model_context") or {}).get("values") or {}
+        run_id = memory.check_run(record, data, schema, context={**known, **HISTORY_CONTEXT}, capability="model_check",
                                   implementation="pydyna.run_model_script",
                                   request_text=getattr(context, "user_request", "") or "")
     except Exception as exc:  # noqa: BLE001 - a history problem never fails the check

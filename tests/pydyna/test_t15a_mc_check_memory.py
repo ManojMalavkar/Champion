@@ -2,8 +2,10 @@
 stored. Memory on: one row per run with fingerprint and the three statuses; a recheck is a second row with a new
 fingerprint. A broken history never fails a check and the run folder keeps the evidence."""
 
+import hashlib
 import json
 import os
+import re
 import stat
 from pathlib import Path
 from types import SimpleNamespace
@@ -55,7 +57,8 @@ def test_memory_on_records_the_check_and_the_recheck(tmp_path):
     ctx, work, database = make(tmp_path, memory=True)
     first = check(ctx, work)
     assert "Check history (memory): run #1 recorded" in first
-    assert call(ctx, "model_edit", correction(work)).startswith("Edited ")
+    edited = call(ctx, "model_edit", correction(work))
+    assert edited.startswith("Edited ") and "Check history (memory): correction linked to check run #1" in edited
     second = check(ctx, work)
     assert "Check history (memory): run #2 recorded" in second
     assert stat.S_IMODE(os.stat(database).st_mode) == 0o600
@@ -65,7 +68,11 @@ def test_memory_on_records_the_check_and_the_recheck(tmp_path):
     assert all(r["execution"] == "passed" and r["result_schema"] == "valid" and r["engineering"] == "not verified"
                and r["identity_complete"] == 1 for r in rows)
     assert Path(rows[0]["run_folder"]) == runs(work)[-1] and rows[0]["result_sha256"]
-    assert rows[0]["links"] == [{"kind": "recheck_of", "ref": "1"}] and rows[1]["links"] == []  # linked, not edited
+    assert rows[0]["links"] == [{"kind": "recheck_of", "ref": "1"}]  # linked, not edited
+    [link] = rows[1]["links"]  # the correction belongs to the run that found it
+    parts = work / "car" / "inc" / "parts.k"
+    assert link["kind"] == "correction" and re.fullmatch(rf"change #\d+ {re.escape(str(parts))} sha256 [0-9a-f]{{64}}", link["ref"])
+    assert link["ref"].endswith(hashlib.sha256(parts.read_bytes()).hexdigest())
     assert rows[0]["workspace"] == str(work) and rows[0]["owner"].startswith("local:")
     assert rows[0]["request_text"].startswith("Check car/main.k for parts")
     shown = memory_command(SimpleNamespace(context=ctx), f"checks {work / 'car' / 'main.k'}")

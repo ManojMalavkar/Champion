@@ -15,7 +15,10 @@ engine, no second approval.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
+import re
+from pathlib import Path
 from typing import Any
 
 from champion.policy.models import is_model_file
@@ -32,16 +35,45 @@ DESCRIPTION = (
     "/changes and /undo takes it back.")
 
 
-def allowed_files(context: Any) -> tuple[set[str], list[str]]:
-    """(readable model files of the models the user named, those roots)."""
+def tree_files(context: Any) -> tuple[dict[str, str], list[str]]:
+    """({readable model file: its root deck (real path)}, the roots the user named)."""
     roots = list(getattr(context, "recent_model_files", None) or [])
-    files: set[str] = set()
+    files: dict[str, str] = {}
     for root in roots:
         try:
-            files.update(f.path for f in model_tree(context, root) if f.status == OK)
+            tree = [f for f in model_tree(context, root) if f.status == OK]
         except (PolicyDenied, OSError):
             continue
+        for f in tree:
+            files.setdefault(f.path, tree[0].path)
     return files, roots
+
+
+def allowed_files(context: Any) -> tuple[set[str], list[str]]:
+    """(readable model files of the models the user named, those roots)."""
+    files, roots = tree_files(context)
+    return set(files), roots
+
+
+def link_line(context: Any, path: str, result: str) -> str:
+    """After an applied correction: link it (change number, file, new SHA-256) to the check run of that model
+    (memory on only; never changes the edit). '' when nothing was linked."""
+    memory = getattr(context, "memory", None)
+    if memory is None or getattr(memory, "checks", None) is None or not str(result).startswith("Edited "):
+        return ""
+    try:
+        file = str(target(context, path))
+        root = tree_files(context)[0].get(file)
+        match = re.search(r"Change #(\d+)", str(result))
+        if root is None:
+            return ""
+        digest = hashlib.sha256(Path(file).read_bytes()).hexdigest()
+        ref = f"change #{match.group(1) if match else '?'} {file} sha256 {digest}"
+        run_id = memory.link_correction(root, ref)
+    except Exception as exc:  # noqa: BLE001 - a history problem never changes the edit
+        memory.problem(f"check history: {type(exc).__name__}: {exc}")
+        return "Check history (memory): correction NOT linked (/memory shows the problem)"
+    return f"Check history (memory): correction linked to check run #{run_id}" if run_id else ""
 
 
 def problem(context: Any, path: str) -> str | None:
@@ -83,6 +115,8 @@ def make_model_edit_tool(file_edit: Any) -> Any:
                 audit.record(tool=TOOL, arguments={"path": path}, access_level=context.level.name, decision="deny",
                              reason=f"model_edit: {reason}", agent="Model")
             return f"BLOCKED: {reason}"
-        return await file_edit.on_invoke_tool(ctx, raw)
+        result = await file_edit.on_invoke_tool(ctx, raw)
+        line = link_line(context, path, result)
+        return f"{result}\n{line}" if line else result
 
     return dataclasses.replace(file_edit, name=TOOL, description=DESCRIPTION, on_invoke_tool=invoke)

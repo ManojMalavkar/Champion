@@ -29,6 +29,8 @@ from __future__ import annotations
 
 import re
 
+from champion.engineering.context import pattern_problems  # D-MC6
+
 from champion.specialists.base import DirectAnswer, SpecialistSpec
 from champion.specialists.pydyna.dpf_run import DEFAULTS as DPF_RUN_DEFAULTS
 from champion.specialists.pydyna.dpf_run import config_problems as dpf_config_problems
@@ -461,6 +463,9 @@ There is no ready-made tool per question: you decide the method each time.
    the result does not answer part of the question, say so. For checks: each check with its outcome, its
    findings (file, line, entity, observed), your interpretation marked as interpretation, the proposed
    corrections marked "proposed, not applied", and Champion's "Check status" lines copied exactly.
+   Copy Champion's "Model context" lines too. For each dimension NOT ESTABLISHED or in CONFLICT, ask the user at
+   the end of your answer (program, release, variant, iteration); never fill one in yourself. The next check
+   records what the user tells you (Champion reads it from the user's own words, e.g. "release R06").
 8. Corrections (T1.5a-MC5): a proposed correction is only a proposal. Apply one only when the user asked to
    correct or fix the model (in this message, or by answering yes to your proposal). Then, per correction:
    take old_text / new_text exactly from the check result's proposed_corrections (never read the model file
@@ -519,8 +524,10 @@ failed: the approval prompt appears only while that tool runs. Never say so othe
                     RUN_ROUTE),  # T1.4e: "Run energies.py" (only PyDyna runs scripts: DPF scripts)
     config_section="pydyna",
     config_defaults={"knowledge_root": "", "database_path": "", "keyword_reference_path": "",
-                     "dpf_core_database_path": "", **DPF_RUN_DEFAULTS},  # T1.4a: dpf_* keys
-    config_validate=dpf_config_problems,
+                     "dpf_core_database_path": "", **DPF_RUN_DEFAULTS,  # T1.4a: dpf_* keys
+                     "model_context_patterns": []},  # D-MC6: path conventions -> program / release / ...
+    config_validate=lambda section: dpf_config_problems(section) + [
+        f"pydyna.model_context_patterns: {p}" for p in pattern_problems(section.get("model_context_patterns", []))],
     config_path_keys=("knowledge_root", "database_path", "keyword_reference_path", "dpf_core_database_path"),
     members=(KEYWORD, CODE, DPF_POST, DPF_CORE, MODEL),
     routing_hints=("which fields does *MAT_024 have", "which contact type for a crash box",
