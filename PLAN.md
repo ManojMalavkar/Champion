@@ -2642,7 +2642,7 @@ evidence shapes, times, whole NOT READ lines (1302); CR-24.7 cb0ecc6 _TITLE rule
 serverless). M3 restrictions unchanged (all M3 tests pass); autonomy default off.
 AM5 round 2: docs/acceptance/am5-round2.md (new folders am5_r2, checks C1-C10). Steps 8-16 stay paused until
 AM5 passes. Decision 10 Dec 2026 (user): Q2 by the trusted model_files tool is valid; C3 = method selection
-(CR-24.8 a2? below). Main also has work/model-check (b854792, MC2-MC6) since 9b9f309.
+(CR-24.8 5aae44c). Main also has work/model-check (b854792, MC2-MC6) since 9b9f309.
 
 Final CR-23 implementation sequence (each a separate commit with its tests; review before start):
 Progress (9 Dec 2026, serverless): step 1 CR-23.1 DONE 37778f7 (8 tests; 2 fail with the fail-closed filter off;
