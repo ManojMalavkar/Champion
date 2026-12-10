@@ -2777,6 +2777,7 @@ their check run (run_links correction). Repository: the common repo is a blob:no
 fetch from GitHub); unpushed range complete, fsck clean, local ref refs/backup/work-model-check-20261210. TUI
 flake assigned to the TUI track (T9-FIX-1, docs/tracks/tui.md). Memory Stage B order B0-B5 in docs/tracks/memory.md,
 starts after the Linux model-check validation.
+10 Dec 2026: work/model-check merged into main (fast-forward 9b9f309..b854792, user approved; suite 1344 passed, 7 skipped on the pushed tree); work/model-check also on origin. User: merge and push after every completed step from now on. Linux validation of T1.5a-MC still pending.
 Linux checks after MC6 (user): a real deck with a known missing material reference: check, proposal,
 "no" (nothing changed), then "yes" (one approval per change), recheck clean, /undo restores the deck;
 with memory on, /memory checks lists both runs with different fingerprints.
