@@ -2644,6 +2644,12 @@ AM5 round 2: docs/acceptance/am5-round2.md (new folders am5_r2, checks C1-C10). 
 AM5 passes. Decision 10 Dec 2026 (user): Q2 by the trusted model_files tool is valid; C3 = method selection
 (CR-24.8 5aae44c). Main also has work/model-check (b854792, MC2-MC6) since 9b9f309.
 
+CR-25 bc32aa1 (user request 10 Dec 2026, during AM5 round 2 setup): a shared installation keeps its embedding
+model in its own folder - knowledge.models_dir (default <install>/models/<name>, git-ignored), loaded offline
+before the Hugging Face cache; kb status names the folder. Knowledge data stays in <install>/knowledge/pydyna
+(knowledge_root empty = installation-relative). Suite 1350 passed, 7 skipped. Not needed by AM5 (Model's card
+lookups read knowledge-base/ only); AM5 round 2 runs on 77a42d7 or later.
+
 Final CR-23 implementation sequence (each a separate commit with its tests; review before start):
 Progress (9 Dec 2026, serverless): step 1 CR-23.1 DONE 37778f7 (8 tests; 2 fail with the fail-closed filter off;
 suite 1164 passed, 7 skipped); step 2 CR-23.2 DONE 6db2426 (13 tests; 1 fails with the shared literal check off;
