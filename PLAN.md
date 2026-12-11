@@ -2649,6 +2649,9 @@ model in its own folder - knowledge.models_dir (default <install>/models/<name>,
 before the Hugging Face cache; kb status names the folder. Knowledge data stays in <install>/knowledge/pydyna
 (knowledge_root empty = installation-relative). Suite 1350 passed, 7 skipped. Not needed by AM5 (Model's card
 lookups read knowledge-base/ only); AM5 round 2 runs on 77a42d7 or later.
+CR-25.1: the Linux suite (11 Dec, 1 failed / 1356 passed) found CR-25's changed "model missing" message
+(test_knowledge needs sentence-transformers, skipped in effect on serverless); message fixed, a stand-in test
+added that runs everywhere. Serverless 1351 passed, 7 skipped.
 
 Final CR-23 implementation sequence (each a separate commit with its tests; review before start):
 Progress (9 Dec 2026, serverless): step 1 CR-23.1 DONE 37778f7 (8 tests; 2 fail with the fail-closed filter off;

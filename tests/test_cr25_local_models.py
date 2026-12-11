@@ -61,3 +61,18 @@ def test_models_are_not_committed_and_the_example_documents_the_key():
     root = project_root()
     assert "/models/" in (root / ".gitignore").read_text().splitlines()
     assert "models_dir: models" in (root / "config" / "config.example.yaml").read_text()
+
+
+def test_a_missing_model_keeps_the_known_message(monkeypatch):
+    """Linux 11 Dec 2026: test_knowledge's check of this message failed after CR-25 (serverless skips it, no
+    sentence-transformers there); the message keeps "not in the local Hugging Face cache"."""
+    import pytest
+    from champion.knowledge.root import KnowledgeError
+
+    class Missing:
+        def __init__(self, *args, **kwargs):
+            raise OSError("not found")
+    monkeypatch.setitem(sys.modules, "sentence_transformers", types.SimpleNamespace(SentenceTransformer=Missing))
+    with pytest.raises(KnowledgeError, match="not in the local Hugging Face cache") as info:
+        SentenceTransformerEmbedder("nobody/no-such-model-xyz", offline=True).embed(["x"])
+    assert "knowledge.models_dir" in str(info.value) and "models/no-such-model-xyz" in str(info.value)

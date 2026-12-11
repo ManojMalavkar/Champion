@@ -98,7 +98,8 @@ class SentenceTransformerEmbedder:
                     model = SentenceTransformer(str(self.path or self.model), device="cpu")
             except Exception as exc:  # OSError, HF errors: the model is not in the cache
                 where = (f"loadable from {self.path}" if self.path else
-                         "in knowledge.models_dir or the local Hugging Face cache" if self.offline else "available")
+                         "in knowledge.models_dir and not in the local Hugging Face cache" if self.offline
+                         else "available")
                 raise KnowledgeError(f"embedding model {self.model} is not {where} ({type(exc).__name__}); "
                                      + download_hint(self.model)) from None
             self._model = model
