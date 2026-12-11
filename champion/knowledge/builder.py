@@ -138,7 +138,8 @@ def build_collection(config: Any, agent: str, collection: str, *, replace: bool 
     metas = _check_records(agent, collection, documents)
     files = [Path(f) for f in (item.files(root.kb_dir) if item.files else [])]
     np = numpy_module()
-    embedder = embedder or embedder_for(item.model, bool(config.get("knowledge.offline", True)))
+    embedder = embedder or embedder_for(item.model, bool(config.get("knowledge.offline", True)),
+                                       config.get("knowledge.models_dir"))
     vectors = _embed(np, embedder, agent, collection, documents, progress)
     info = CollectionInfo(item.name, len(documents), item.model, int(vectors.shape[1]), item.space, now(),
                           tuple(file_entry(f) for f in files))

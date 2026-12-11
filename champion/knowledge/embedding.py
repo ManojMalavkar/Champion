@@ -32,8 +32,10 @@ def _offline_env() -> None:
 
 
 def download_hint(model: str) -> str:
-    return (f"download it once where internet is allowed: python -c \"from sentence_transformers import "
-            f"SentenceTransformer; SentenceTransformer('{model}')\" and copy ~/.cache/huggingface to this machine")
+    name = model.split("/")[-1]
+    return (f"put the model folder into knowledge.models_dir (default <project>/models/{name}: config.json, "
+            f"modules.json, the weights), or download it once where internet is allowed: python -c \"from "
+            f"sentence_transformers import SentenceTransformer; SentenceTransformer('{model}').save('models/{name}')\"")
 
 
 def _quiet_loading() -> None:
@@ -53,10 +55,26 @@ def _quiet_loading() -> None:
         pass
 
 
+def local_model_path(model: str, models_dir) -> "Path | None":
+    """CR-25 (10 Dec 2026: a shared installation brings its own model): the model's folder in
+    ``knowledge.models_dir`` (default ``<project>/models``) - ``<dir>/<org>/<name>`` or ``<dir>/<name>``, a
+    sentence-transformers folder with config.json. None when there is none."""
+    from pathlib import Path
+
+    if not models_dir:
+        return None
+    base = Path(str(models_dir))
+    for folder in (base / model, base / model.split("/")[-1]):
+        if (folder / "config.json").is_file():
+            return folder
+    return None
+
+
 class SentenceTransformerEmbedder:
-    def __init__(self, model: str, offline: bool = True):
+    def __init__(self, model: str, offline: bool = True, path=None):
         self.model = model
         self.offline = offline
+        self.path = path  # CR-25: a local model folder; None = the Hugging Face cache by name
         self._model: Any = None
         self._lock = threading.Lock()
 
@@ -74,11 +92,13 @@ class SentenceTransformerEmbedder:
                                      f"(pip install -e '.[knowledge]'); {exc}") from None
             try:
                 try:
-                    model = SentenceTransformer(self.model, device="cpu", local_files_only=self.offline)
+                    model = SentenceTransformer(str(self.path or self.model), device="cpu",
+                                                local_files_only=self.offline)
                 except TypeError:  # older sentence-transformers: the environment variables do the same
-                    model = SentenceTransformer(self.model, device="cpu")
+                    model = SentenceTransformer(str(self.path or self.model), device="cpu")
             except Exception as exc:  # OSError, HF errors: the model is not in the cache
-                where = "in the local Hugging Face cache" if self.offline else "available"
+                where = (f"loadable from {self.path}" if self.path else
+                         "in knowledge.models_dir or the local Hugging Face cache" if self.offline else "available")
                 raise KnowledgeError(f"embedding model {self.model} is not {where} ({type(exc).__name__}); "
                                      + download_hint(self.model)) from None
             self._model = model
@@ -95,10 +115,10 @@ _EMBEDDERS: dict[str, Embedder] = {}
 _LOCK = threading.Lock()
 
 
-def embedder_for(model: str, offline: bool = True) -> Embedder:
+def embedder_for(model: str, offline: bool = True, models_dir=None) -> Embedder:
     with _LOCK:
         if model not in _EMBEDDERS:
-            _EMBEDDERS[model] = SentenceTransformerEmbedder(model, offline)
+            _EMBEDDERS[model] = SentenceTransformerEmbedder(model, offline, local_model_path(model, models_dir))
         return _EMBEDDERS[model]
 
 
@@ -111,10 +131,13 @@ def set_embedder(model: str, embedder: Embedder | None) -> None:
             _EMBEDDERS[model] = embedder
 
 
-def model_in_cache(model: str) -> bool | None:
-    """Whether the model's files are in the local Hugging Face cache (``None``: cannot tell)."""
+def model_in_cache(model: str, models_dir=None) -> bool | None:
+    """Whether the model's files are in ``knowledge.models_dir`` (CR-25) or the local Hugging Face cache
+    (``None``: cannot tell)."""
     if model in _EMBEDDERS and not isinstance(_EMBEDDERS[model], SentenceTransformerEmbedder):
         return True  # a test embedder
+    if local_model_path(model, models_dir) is not None:
+        return True
     try:
         from huggingface_hub import try_to_load_from_cache
     except ImportError:

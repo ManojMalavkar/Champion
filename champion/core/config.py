@@ -160,6 +160,7 @@ DEFAULTS: dict[str, Any] = {
     },
     "knowledge": {  # M1: knowledge layer (champion/knowledge/), roots in <section>.knowledge_root
         "offline": True,  # embedding model from the local cache only (HF_HUB_OFFLINE=1)
+        "models_dir": "models",  # CR-25: embedding models shipped with the installation (<project>/models/<name>)
         "verify_hash": True,  # SHA-256 of a collection's store files against MANIFEST.json when it is opened
         "max_results": 20,  # most results one search or lookup returns
         "fetch_factor": 5,  # with a track filter: fetch this many times more, then filter
@@ -207,6 +208,7 @@ ROOT_PATH_KEYS = (
     "access.file",
     "programs.folder",
     "programs.trust_file",
+    "knowledge.models_dir",  # CR-25
     "genai.cert_file",  # CR-17
     "genai.key_file",
     "genai.ca_bundle",
@@ -691,6 +693,8 @@ def validate(data: dict) -> list[str]:
         errors.append("files.allow_module_names must be a list of module names, for example [\"test\"] "
                       f"(got {names!r})")
     boolean("knowledge.offline")
+    if get("knowledge.models_dir") is not None and not isinstance(get("knowledge.models_dir"), str):  # CR-25
+        errors.append("knowledge.models_dir must be a folder path or null")
     boolean("knowledge.verify_hash")
     positive_int("knowledge.max_results", 100)
     positive_int("knowledge.fetch_factor", 20)

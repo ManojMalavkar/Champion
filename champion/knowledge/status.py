@@ -15,7 +15,7 @@ import importlib.util
 from dataclasses import dataclass
 from typing import Any
 
-from champion.knowledge.embedding import model_in_cache
+from champion.knowledge.embedding import download_hint, local_model_path, model_in_cache
 from champion.knowledge.manifest import MANIFEST, file_problems, read_manifest
 from champion.knowledge.registry import knowledge_specs
 from champion.knowledge.root import KnowledgeError, resolve_root
@@ -109,12 +109,17 @@ def knowledge_status(config: Any, agent: str | None = None, verify: bool = False
     st = _has("sentence_transformers")
     for model in sorted(models):
         used = ", ".join(models[model])
-        cached = model_in_cache(model)
+        models_dir = config.get("knowledge.models_dir") if hasattr(config, "get") else None
+        cached = model_in_cache(model, models_dir)
+        local = local_model_path(model, models_dir)  # CR-25
         if not st:
             lines.append(StatusLine(f"Embedding {model}", WARN, f"sentence-transformers not installed "
                                     f"(pip install -e '.[knowledge]'); used by {used}"))
         elif cached is False:
-            lines.append(StatusLine(f"Embedding {model}", WARN, f"not in the local Hugging Face cache; used by {used}"))
+            lines.append(StatusLine(f"Embedding {model}", WARN, f"not in {models_dir or 'knowledge.models_dir'} and "
+                                    f"not in the local Hugging Face cache; {download_hint(model)}; used by {used}"))
+        elif local is not None:
+            lines.append(StatusLine(f"Embedding {model}", OK, f"in {local}; used by {used}"))
         else:
             lines.append(StatusLine(f"Embedding {model}", OK, f"in the local cache; used by {used}"
                                     if cached else f"used by {used}"))
