@@ -2653,6 +2653,20 @@ CR-25.1: the Linux suite (11 Dec, 1 failed / 1356 passed) found CR-25's changed 
 (test_knowledge needs sentence-transformers, skipped in effect on serverless); message fixed, a stand-in test
 added that runs everywhere. Serverless 1351 passed, 7 skipped.
 
+AM5 ROUND 2 (Linux 12 Dec 2026, lh5108px, commit 03de75c, suite 1358 passed; evidence in workspace
+/Users/t0018k6@inetpsa.com/am5_r2_evidence): Q1 6/6 materials (run 2 after a repair of run 1's fixed-column
+parse), Q2 full hierarchy from model_files (no script, 14481 tokens), Q3 parts 13->99 and 14->6 with the
+lower-bound caveat. C1-C7 and C9 pass for Q1-Q3; restricted/expected never read; bwrap, no network, reviewer allow,
+ask (autonomy off); Q1 2 runs, Q3 1 run; x re-asked, n ended the turn, the typo confirmation continued Q1 (Model, new
+review, new prompt). Two findings keep AM5 open:
+* D9 (C10): the confirmed Q1 turn used 291794 of 300000 tokens in 18 model calls (4 lookup_keyword up to 12000 chars,
+  a full script re-created over the existing one -> error, a file_edit without SHA -> error, re-previews).
+* D10 (C8): the confirmation turn went through the orchestrator model, which reworded the task and the answer:
+  Champion's NOT READ / INCOMPLETE lines were paraphrased, not shown (Q2/Q3, direct route, show them).
+Also seen, handled: Model tried filesystem_read on a model file once -> blocked by CR-24.3.
+Proposed CR-24.9 (D9: Model token economy) and CR-24.10 (D10: a confirmation is a direct route of the original
+request, answer relayed verbatim); then rerun Q1 only. Steps 8-16 stay paused.
+
 Final CR-23 implementation sequence (each a separate commit with its tests; review before start):
 Progress (9 Dec 2026, serverless): step 1 CR-23.1 DONE 37778f7 (8 tests; 2 fail with the fail-closed filter off;
 suite 1164 passed, 7 skipped); step 2 CR-23.2 DONE 6db2426 (13 tests; 1 fails with the shared literal check off;
