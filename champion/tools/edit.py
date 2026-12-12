@@ -508,8 +508,25 @@ def prepare_create(context: ChampionContext, path: str, content: str, create_par
             except FileNotFoundError:
                 exists = False
             if exists:
+                hint = ""
+                # CR-24.9: a bounded repair hint for readable generated scripts. Never follow
+                # symlinks, read a model deck, return file content or weaken the edit/hash checks.
+                if target.name.startswith("model_") and target.suffix == ".py":
+                    try:
+                        check_path(context.level, context.working_directory, str(target), "read")
+                        old = _open_existing(context, target, "write", context.config.get("edit.max_write_bytes"))
+                        try:
+                            head = os.pread(old.fd, 8192, 0).decode("utf-8", errors="replace")
+                            if not PRIVATE_KEY.search(head):
+                                digest = file_sha256(old.fd, time.monotonic() + 2)
+                                hint = (f" Existing script expected_sha256={digest}. Reuse it; if a repair is "
+                                        "needed use file_edit with that SHA and exact old_text/new_text.")
+                        finally:
+                            old.close()
+                    except (OSError, PolicyDenied, ToolError):
+                        pass  # an optional hint must never change the refusal
                 raise ToolError(f"{target} already exists; file_create never overwrites. Use file_edit (or "
-                                "file_write for a small file) to change it; nothing changed")
+                                "file_write for a small file) to change it; nothing changed" + hint)
         lines = data.decode("utf-8", errors="replace").split("\n")
         if lines and lines[-1] == "":
             lines = lines[:-1]

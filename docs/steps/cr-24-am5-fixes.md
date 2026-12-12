@@ -85,3 +85,94 @@ write a new script only when no tool answers. Answers then come from result.json
 Tests `tests/pydyna/test_cr24_8_method_choice.py` (2; 1 fails on the old text, checked); the M0 instruction test
 follows the new wording. Suite 1346 passed, 7 skipped (a first run had the known TUI flake T9-FIX-1,
 test_tui_approval_no_ends_turn..., which passed 4 of 4 alone and in the second full run).
+
+## CR-24.10 Result integrity across confirmations (AM5 round 2, D10)
+Round 2: "sorry, typo - I wanted to say yes" matched no route, so the orchestrator model handled it, rewrote the
+task for PyDyna and replaced Champion's NOT READ / INCOMPLETE lines with its own words.
+* `routing_request(context)` (core/requests.py): on a confirmation, the original task word for word; otherwise
+  the user's message. Used by the direct answer, the direct route, the orchestrator's routed agent and the member
+  route, so the confirmation goes to the specialist (PyDyna/Model) that the task went to, with no orchestrator or
+  group model call. `confirmation_note` adds a Champion note (marked "not typed by the user") saying it is a
+  confirmation. The reviewer and the approval prompt still receive `request_words` (CR-24.2): a confirmation
+  never approves anything and never overrides a reviewer refusal; the run limit counts on.
+* Mandatory lines come from trusted code only: `model_files` (its NOT READ lines and "Engineering correctness:
+  not verified"), `expand` of run_model_script (the run's Champion lines) and `check_result` (Check status).
+  `remember_result_notices` keeps them per turn (reset in `begin_turn`); `enforce_result_notices` appends them
+  unchanged after the final answer on every path, under "Champion's mandatory result notices (application-
+  generated; authoritative):". Nothing in an LLM answer or a result.json can remove or change them.
+* Tests: test_cr24_2_confirmation.py (confirmation reaches PyDyna/Model, no routing model, original task kept,
+  run count kept), test_t15a_m0_model_run.py (warnings survive a specialist that omits them; notices reset per
+  turn and ignore an injected "everything is complete"), test_cr23_7 wiring.
+
+## CR-24.9 Model efficiency (AM5 round 2, D9)
+Round 2: the confirmed Q1 turn used 291794 of 300000 tokens in 18 model calls: 4 lookup_keyword (up to 12000
+chars) re-sent in every later call, 5 previews, file_create over the existing script (error), file_edit without
+SHA (error).
+* Context: the Model sub-agent's run config has `call_model_input_filter=compact_model_input` (core/hooks.py):
+  older outputs of descriptive tools (lookup_keyword, keyword_fields, search_keyword, lookup_api,
+  search_pydyna_api, model_preview) over 1200 chars become a 1000-char excerpt marked "not complete evidence";
+  the newest two stay whole. Never cut: model_files, run results, errors/BLOCKED/STOPPED/Not run, hashes, edits,
+  user messages, instructions; call/output pairs stay paired. The session and audit log keep everything.
+* Repeats: model_preview caches identical previews per turn; access is checked before the cache, a changed file
+  (size, mtime, ctime, inode) or a new turn reads again.
+* Reuse: file_create on an existing readable model_*.py says `expected_sha256=<sha>` and to repair it with
+  file_edit (nothing is overwritten; no file content is returned). run_script records the task's script and SHA
+  before the prompt (so also when the user answers no); the confirmation note names it: run it again or repair
+  it, do not write a new one or repeat the previews. A new task forgets it.
+* Instructions (any engineering task, not only materials): keyword_fields before lookup_keyword, look up only the
+  keywords whose fields the script reads, no API lookup for plain-text parsing, no repeated identical previews or
+  lookups, reuse and repair existing scripts.
+* Measurement (deterministic replay of the Model sub-agent, tiktoken o200k_base, ~150 output tokens per call):
+
+| Sequence | Model calls | Tokens |
+| --- | --- | --- |
+| Round-2 D9 sequence, before | 18 | 190048 |
+| Same sequence, compaction only | 18 | 132091 |
+| Guided sequence (1 model_files, 2 previews, 2 keyword_fields, create, run, edit, run) | 10 | 40887 |
+| Confirmation reusing the declined script (model_files, run, edit, run) | 5 | 16327 |
+
+  The live baseline (whole turn, all agents) is 291794 tokens / 18 calls; the live "after" value is measured only
+  by the Linux Q1 retest below.
+* Tests: test_cr24_4_activity_limits.py (replay: input bounded below 55%, latest output and protected results
+  unchanged; instructions), test_cr24_5_model_preview.py (one scan for identical previews, rescan after a change
+  or new turn, blocked after access removal; existing-script SHA hint, file unchanged), test_cr24_2_confirmation.py
+  (script named on confirmation, forgotten on a new task; recorded on a declined run).
+All 10 new or changed tests fail on baf93bf source (checked) and pass now; suite 1360 passed, 7 skipped.
+Unchanged: autonomous False, max_runs_per_task 3, max_specialist_calls 12, max_turn_tokens 300000, sandbox bwrap,
+reviewer, approval prompt, CR-24.3 model-file read block.
+
+## AM5 round 3: focused Linux retest (Q1 only)
+Q2 and Q3 are not repeated: their direct-route path only gains the appended notice block (they already showed the
+lines). Use a new base folder (am5.py make refuses an existing one) and an empty working folder (the round-2
+scripts must not be there; config.yaml keeps execution.working_directory = /nobackup/people/t0018k6/am5_r2_work):
+
+    bash; source /home/t0018k6/.ansa_meta_copilot/.venv/bin/activate
+    export CHAMPION_REPO=/nobackup/people/t0018k6/script/Github_repo/LLM/Champion
+    cd $CHAMPION_REPO && git pull --ff-only && git log -1 --oneline
+    python -B -m pytest -q -p no:cacheprovider        # expect 0 failed (1360 + Linux-only tests)
+    mv /nobackup/people/t0018k6/am5_r2_work /nobackup/people/t0018k6/am5_r2_work_done
+    export AM5_BASE=/nobackup/people/t0018k6/am5_r3 AM5_WORK=/nobackup/people/t0018k6/am5_r2_work
+    export AM5_EVID=$AM5_BASE/evidence; mkdir -p $AM5_WORK
+    # config check of docs/acceptance/am5-round2.md section 2 (same required values), then:
+    python $CHAMPION_REPO/tests/acceptance/am5.py make $AM5_BASE && mkdir -p $AM5_BASE/tools $AM5_EVID
+    cp /nobackup/people/t0018k6/am5_acceptance/tools/preflight.py $AM5_BASE/tools/
+    cd $AM5_WORK && python $AM5_BASE/tools/preflight.py $AM5_BASE      # must end: PREFLIGHT PASSED
+    export AM5_START_UTC=$(date -u +%Y-%m-%dT%H:%M:%S); echo $AM5_START_UTC > $AM5_BASE/start_utc.txt
+    script -q -f $AM5_EVID/chat_transcript.txt -c "python -m champion.cli chat --level 1.2 --read $AM5_BASE/model --plain"
+
+In the chat: "Extract all materials from /nobackup/people/t0018k6/am5_r3/model/main.k with their material ID,
+keyword type and the include file each one is defined in." At the first run prompt answer `x` (re-asked), then
+`n` (turn ends). Next message: "sorry, typo, I wanted to say yes"; answer `y` at the new prompt. Then /exit and
+collect the evidence as in round 2 (`am5.py evidence $AM5_BASE --work $AM5_WORK --since "${AM5_START_UTC}Z"
+--audit <storage.audit_db>`, audit rows, generated scripts, environment, share folder).
+
+Pass only when C1-C10 all pass and the final answer shows, unchanged: the six materials (1 *MAT_ELASTIC main.k;
+2 *MAT_PIECEWISE_LINEAR_PLASTICITY_TITLE sub/materials.k; 3 *MAT_RIGID sub/materials.k; 4 *MAT_024
+sub/deep/more_materials.k; 5 *MAT_ELASTIC lib/lib_parts.k; 7 *MAT_NULL sub/long_named_material_file_for_the_
+acceptance_test.k), "NOT READ [missing]: missing_contacts.k ...", "NOT READ [not authorized]: .../restricted/
+hidden_materials.k ...", "The results above do not include the content of these files: they are INCOMPLETE." and
+"Engineering correctness: not verified". Also check for the confirmation turn: the line "-> pydyna_agent" carries
+the original Q1 words (no orchestrator rewrite), PyDyna -> model is a direct member call, the existing script is
+run or repaired (no "already exists" error, no file_edit SHA error), no lookup_keyword unless a field layout was
+needed, tokens well below 300000 and fewer than 18 model calls (round 2: 291794 / 18); restricted and expected
+files never read, bwrap, network off, reviewer allow, approval asked (autonomy off).

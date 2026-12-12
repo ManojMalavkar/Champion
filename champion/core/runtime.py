@@ -51,7 +51,7 @@ from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 from champion.core.config import (GENAI_PROVIDERS, PLACEHOLDER_MODEL, Config, agent_model_id, agent_model_ids, get_openai_api_key,
                                   model_api)
 from champion.core.context import ChampionContext
-from champion.core.requests import begin_turn
+from champion.core.requests import begin_turn, routing_request, enforce_result_notices
 from champion.core.hooks import ToolEvent, ToolEventRecorder
 from champion.storage.audit import AuditLog
 
@@ -398,22 +398,25 @@ class ChampionRuntime:
                                  access=self.context.level.describe())
         status, error = "failed", ""
         try:
-            direct = await self.direct_answer(self.context.user_request, recorder)  # CR-15: no model
+            route_text = routing_request(self.context)  # CR-24.10: original task on confirmation
+            direct = await self.direct_answer(route_text, recorder)  # CR-15: no model
             if direct is not None:
+                direct = enforce_result_notices(self.context, direct)
                 await self.session.add_items([{"role": "user", "content": text},
                                               {"role": "assistant", "content": direct}])
                 status = "done"
                 return TurnResult(text=direct, tool_events=recorder.events, usage=TurnUsage(), verbatim=True)
-            routed = await self.direct_route(self.context.user_request + note, recorder, changes_before)  # CR-16
+            routed = await self.direct_route(route_text + note, recorder, changes_before)  # CR-16
             if routed is not None:
                 reply, verbatim, usage = routed
+                reply = enforce_result_notices(self.context, reply)
                 await self.session.add_items([{"role": "user", "content": text},
                                               {"role": "assistant", "content": reply}])
                 status = "done"
                 self.total_usage.add(usage)
                 return TurnResult(text=reply, tool_events=recorder.events, usage=usage, verbatim=verbatim)
             result = await Runner.run(
-                self.routed_agent(self.context.user_request + note),
+                self.routed_agent(route_text + note),
                 text,
                 context=self.context,
                 max_turns=self.max_turns,
@@ -451,6 +454,7 @@ class ChampionRuntime:
             from champion.agents.orchestrator import NO_TOOL_NOTE
 
             text = f"{text.rstrip()}\n\n{NO_TOOL_NOTE}"
+        text = enforce_result_notices(self.context, text)
         return TurnResult(text=text, tool_events=recorder.events, usage=usage, verbatim=verbatim)
 
     async def _call_summary_model(self, instructions: str, text: str) -> str:

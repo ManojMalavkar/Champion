@@ -77,3 +77,46 @@ def test_instructions_and_tools():
 
 def test_title_rule():  # CR-24.7: round 1's script skipped every *_TITLE material block
     assert "the keyword (with its\n     full name, e.g. *MAT_PIECEWISE_LINEAR_PLASTICITY_TITLE) still counts" in MODEL.instructions
+
+
+def test_cr24_9_identical_preview_scans_once_but_rechecks_access_and_changes(tmp_path, monkeypatch):
+    import builtins
+    from champion.specialists.pydyna import model_files as mf
+    from champion.core.requests import begin_turn
+    ctx, models = setup(tmp_path)
+    file = models / "main.k"
+    file.write_text("*KEYWORD\n*NODE\n1,0,0,0\n*END\n")
+    opened = []
+    def counted(*args, **kwargs):
+        opened.append(str(args[0]))
+        return builtins.open(*args, **kwargs)
+    monkeypatch.setattr(mf, "open", counted, raising=False)
+    begin_turn(ctx, "count nodes")
+    first = invoke(model_preview, ctx, path=str(file))
+    assert invoke(model_preview, ctx, path=str(file)) == first
+    assert len(opened) == 1, "identical preview re-read the entire deck"
+    file.write_text("*KEYWORD\n*PART\nbody\n1,1,1\n*END\n")
+    assert "*PART 1" in invoke(model_preview, ctx, path=str(file)) and len(opened) == 2
+    begin_turn(ctx, "another task")
+    invoke(model_preview, ctx, path=str(file))
+    assert len(opened) == 3
+    ctx.level = context(ctx.config).level  # original level without the models-folder grant
+    assert invoke(model_preview, ctx, path=str(file)).startswith("BLOCKED:") and len(opened) == 3
+
+
+def test_cr24_9_existing_script_create_returns_repair_sha_without_overwriting(tmp_path):
+    import hashlib
+    import pytest
+    from champion.tools.edit import prepare_create
+    from champion.tools.guard import ToolError
+    ctx, _ = setup(tmp_path)
+    script = ctx.working_directory / "model_reuse.py"
+    original = b"print('keep this script')\n"
+    script.write_bytes(original)
+    digest = hashlib.sha256(original).hexdigest()
+    with pytest.raises(ToolError) as failure:
+        prepare_create(ctx, str(script), "print('replace')\n")
+    assert "file_create never overwrites" in str(failure.value)
+    assert "expected_sha256=" + digest in str(failure.value)
+    assert script.read_bytes() == original
+

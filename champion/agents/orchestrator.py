@@ -46,7 +46,7 @@ from agents.models.interface import Model
 from champion.core.config import Config
 from champion.core.context import ChampionContext
 from champion.core.hooks import SpecialistHooks
-from champion.core.requests import request_words
+from champion.core.requests import confirmation_note, request_words, routing_request
 from champion.policy.tool_policy import ToolRule, register
 from champion.specialists.base import SpecialistSpec, all_tool_names, all_tools
 from champion.tools.changes import changed_files, changes_note
@@ -242,9 +242,12 @@ def display_name(spec: SpecialistSpec, parent: SpecialistSpec | None = None) -> 
 
 def nested_run_config(config: Config | None, spec: SpecialistSpec,
                       parent: SpecialistSpec | None = None) -> RunConfig:
+    from champion.core.hooks import compact_model_input
+
     tracing = bool(config.get("llm.tracing")) if config is not None else False
     return RunConfig(tracing_disabled=not tracing, trace_include_sensitive_data=False,
-                     workflow_name=f"Champion/{display_name(spec, parent)}")
+                     workflow_name=f"Champion/{display_name(spec, parent)}",
+                     call_model_input_filter=compact_model_input if spec.name == "pydyna_model" else None)
 
 
 def with_configured_checks(render):
@@ -550,7 +553,8 @@ def build_specialist_tool(spec: SpecialistSpec, model: Model, config: Config | N
         count_before = audit.change_count() if audit is not None else 0
         relay = context.relay
         if parent is None:  # CR-12: the user's words; a sub-agent gets the task its group received
-            sent = with_original_task(raw_arguments, request_words(context), "The user's request")  # CR-24.2
+            # CR-24.10: routing keeps the task verbatim; approval/review still use request_words.
+            sent = with_original_task(raw_arguments, routing_request(context), "The user's request")
         else:
             sent = with_original_task(raw_arguments, (relay.get(parent.tool_name) or {}).get("task", ""),
                                       f"The task {parent.title} received from Champion")
@@ -564,7 +568,7 @@ def build_specialist_tool(spec: SpecialistSpec, model: Model, config: Config | N
             with these words; the group's model is not called. None: the group's model decides."""
             if not member_routes or (config is not None and not config.get("orchestration.member_routes")):
                 return None
-            words = (context.user_request or "").strip()
+            words = routing_request(context).strip()
             task = _arguments(sent).get("input")
             if not words or not isinstance(task, str) or task.strip() != words:
                 return None
@@ -574,7 +578,8 @@ def build_specialist_tool(spec: SpecialistSpec, model: Model, config: Config | N
             name = route_choice(words, member_routes, offered)
             if name in (None, REQUIRED):
                 return None
-            group, raw = display_name(spec, parent), json.dumps({"input": words}, ensure_ascii=False)
+            group = display_name(spec, parent)
+            raw = json.dumps({"input": words + confirmation_note(context)}, ensure_ascii=False)  # CR-24.9/10
             recorder = getattr(context, "recorder", None)
             if recorder is not None:
                 recorder.direct_call(group, name, raw)
@@ -593,7 +598,13 @@ def build_specialist_tool(spec: SpecialistSpec, model: Model, config: Config | N
             if limited:
                 return f"STOPPED: {limited}"
             routed = await member_route() if spec.members else None
-            result = routed if routed is not None else await invoke_specialist(ctx, sent)
+            sent_now = sent
+            if routed is None and parent is None and confirmation_note(context):  # CR-24.10: say it is confirmed
+                arguments = _arguments(sent)
+                if isinstance(arguments.get("input"), str):
+                    arguments["input"] += confirmation_note(context)
+                    sent_now = json.dumps(arguments, ensure_ascii=False)
+            result = routed if routed is not None else await invoke_specialist(ctx, sent_now)
             if isinstance(result, str) and result.startswith(FAILED_PREFIX):  # CR-11
                 result += changes_note(context, count_before)
                 failures = getattr(context, "specialist_failures", None)

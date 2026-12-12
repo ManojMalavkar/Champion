@@ -2667,6 +2667,27 @@ Also seen, handled: Model tried filesystem_read on a model file once -> blocked 
 Proposed CR-24.9 (D9: Model token economy) and CR-24.10 (D10: a confirmation is a direct route of the original
 request, answer relayed verbatim); then rerun Q1 only. Steps 8-16 stay paused.
 
+CR-24.9 + CR-24.10 DONE (12 Dec 2026, serverless; see docs/steps/cr-24-am5-fixes.md). 10 new/changed regression
+tests, all 10 FAIL on baf93bf source and pass now; suite 1360 passed, 7 skipped. Defaults unchanged: autonomous
+False, max_runs_per_task 3, max_specialist_calls 12, max_turn_tokens 300000, sandbox bwrap.
+* CR-24.10: a confirmation routes with the ORIGINAL task (routing_request) through direct_route and the member
+  route (no orchestrator or PyDyna model), with a Champion note that it is a confirmation; review/approval still
+  get request_words (CR-24.2; a confirmation never overrides a refusal). Champion's mandatory lines (NOT READ
+  [...], "...they are INCOMPLETE.", Check status, "Engineering correctness: not verified") are recorded by
+  trusted code (model_files, run_model_script expand, check_result) and appended unchanged after every final
+  answer (direct answer, direct route, orchestrator synthesis) under "Champion's mandatory result notices".
+* CR-24.9: Model-only call_model_input_filter excerpts older descriptive outputs (lookup/keyword_fields/search/
+  API/preview > 1200 chars, newest 2 kept; results, errors, model_files, runs, hashes never cut); per-turn
+  model_preview cache (access checked first, invalidated on file change); file_create on an existing model_*.py
+  returns its expected_sha256 for file_edit; the confirmation note names the task's script + SHA (recorded even
+  when the run is declined) so it is rerun/repaired, not rewritten; Model instructions: keyword_fields before
+  lookup_keyword, no repeated previews/lookups, reuse and repair - for any engineering task.
+* Measurement (deterministic replay of the Model sub-agent, tiktoken o200k): D9 18-call sequence 190048 ->
+  132091 tokens with compaction alone (-30%); guided sequence (10 calls) 40887; confirmation reusing the script
+  (5 calls) 16327. Live baseline 291794 tokens / 18 calls; live "after" comes only from the Linux Q1 retest.
+Next: Linux AM5 Q1 retest (x -> n -> "sorry, typo, I wanted to say yes" -> y); pass = C1-C10 and all warnings
+verbatim; then resume steps 8-16 (CR-23.8 paused until then).
+
 Final CR-23 implementation sequence (each a separate commit with its tests; review before start):
 Progress (9 Dec 2026, serverless): step 1 CR-23.1 DONE 37778f7 (8 tests; 2 fail with the fail-closed filter off;
 suite 1164 passed, 7 skipped); step 2 CR-23.2 DONE 6db2426 (13 tests; 1 fails with the shared literal check off;

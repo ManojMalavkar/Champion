@@ -207,6 +207,21 @@ def describe_identity(identity: dict) -> str:
             + (f" ... and {len(identity['incomplete']) - 5} more" if len(identity["incomplete"]) > 5 else ""))
 
 
+def unread_notices(files: list[ModelFile]) -> list[str]:
+    """CR-24.10: one trusted formatter shared by model_files, runs and final rendering.
+
+    Preserve the existing run warning text. Do not accept warnings from generated result.json.
+    """
+    from champion.specialists.pydyna.model_run import _whole
+
+    problems = [f for f in files if f.status in (MISSING, DENIED, NOT_FILE)]
+    lines = [f"NOT READ [{f.status}]: {f.name} (from {f.included_by} line {f.line}, {f.keyword})"
+             f"{': ' + _whole(f.reason) if f.reason else ''}" for f in problems]
+    if problems:
+        lines.append("The results above do not include the content of these files: they are INCOMPLETE.")
+    return lines
+
+
 def describe(files: list[ModelFile]) -> str:
     counts = {}
     for f in files:
@@ -251,7 +266,11 @@ def make_model_files_tool():
             files = model_tree(ctx.context, path)
             audit["files"] = len(files)
             audit["problems"] = [f.path for f in files if f.status in (MISSING, DENIED, NOT_FILE)][:20]
-            return describe(files)
+            from champion.core.requests import remember_result_notices
+
+            notices = ["Engineering correctness: not verified", *unread_notices(files)]
+            remember_result_notices(ctx.context, str(files[0].path), notices)
+            return describe(files) + "\n" + "\n".join(notices)
 
         return await run_guarded(ctx, "model_files", audit, action)
 
@@ -273,6 +292,15 @@ def preview(context, path: str, keyword: str = "", lines: int = 30) -> str:
         raise PolicyDenied(f"{path} is not a regular file")
     lines = max(1, min(int(lines or 30), PREVIEW_MAX_LINES))
     wanted = keyword.strip().upper().lstrip("*")
+    # CR-24.9: access is rechecked before cached evidence is consulted.
+    before = target.stat()
+    signature = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+    key = (str(target), wanted, lines, signature)
+    cache = getattr(context, "preview_cache", None)
+    if cache is None:
+        context.preview_cache = cache = {}
+    if key in cache:
+        return cache[key]
     counts: dict[str, int] = {}
     shown: list[str] = []
     start = 0
@@ -297,7 +325,13 @@ def preview(context, path: str, keyword: str = "", lines: int = 30) -> str:
     elif shown:
         out.append(f"Lines {'from the first *' + wanted if wanted else 'from the start'} (at most {lines}):")
         out += shown
-    return "\n".join(out)
+    result = "\n".join(out)
+    after = target.stat()
+    if signature == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+        if len(cache) >= 64:
+            cache.pop(next(iter(cache)))
+        cache[key] = result
+    return result
 
 
 def make_model_preview_tool():

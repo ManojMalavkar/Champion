@@ -74,11 +74,8 @@ def expand(context, inputs: dict):
     problems = [f for f in files if f.status in (MISSING, DENIED, NOT_FILE)]
     lines = [f"Model files (Champion's include check): {len(readable)} readable and bound to the run, "
              f"{len(problems)} not read"]
-    for f in problems[:50]:
-        lines.append(f"NOT READ [{f.status}]: {f.name} (from {f.included_by} line {f.line}, {f.keyword})"
-                     f"{': ' + _whole(f.reason) if f.reason else ''}")
-    if problems:
-        lines.append("The results above do not include the content of these files: they are INCOMPLETE.")
+    from champion.specialists.pydyna.model_files import unread_notices
+    lines += unread_notices(files)
     try:  # MC3: never blocks the check (D-MC8)
         identity = model_identity(files, timeout_seconds=float(context.config.get("files.model_timeout_seconds") or 600))
     except Exception as exc:  # noqa: BLE001
@@ -92,6 +89,8 @@ def expand(context, inputs: dict):
         model_context = {"values": {}, "sources": {}, "conflicts": {}, "missing": list(ASK_KEYS),
                          "error": f"{type(exc).__name__}: {str(exc)[:200]}"}
     lines += describe_context(model_context)
+    from champion.core.requests import remember_result_notices
+    remember_result_notices(context, str(readable[0].path), [*lines, "Engineering correctness: not verified"])
     tree = json.dumps({"root": readable[0].path, "files": [f.as_dict() for f in files],
                        "identity": {k: identity[k] for k in ("fingerprint", "complete", "incomplete")}}, indent=1)
     return bound, {TREE_FILE: tree}, lines, {"model_identity": identity, "model_context": model_context}
@@ -206,6 +205,11 @@ def check_result(context, run, record):
     """After-run hook: the contract check, then (only with memory on) the check-history row (MC6). The history
     never changes the outcome: a memory problem adds one line and goes to /memory; the run folder is the evidence."""
     ok, lines = contract_check(context, run, record)
+    from champion.core.requests import remember_result_notices
+    # Only trusted status formatter output, never arbitrary strings from result.json.
+    start = next((i for i, line in enumerate(lines) if line == "Check status (Champion):"), None)
+    if start is not None:
+        remember_result_notices(context, "latest-check-status", lines[start:])
     first = lines[0] if lines else ""
     schema = "valid" if ok or "reports status failed" in first else "missing" if "MISSING" in first else "invalid"
     return ok, [*lines, *history_lines(context, run, record, schema)]

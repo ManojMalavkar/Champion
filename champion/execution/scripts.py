@@ -475,6 +475,9 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
         raise ToolError(f"{file.name}: {backend.name} runs {', '.join(backend.suffixes)} files only")
     data = _read(file)
     digest = _sha(data)
+    # CR-24.9: remember the already-readable task script even if approval is declined.
+    # This is a reuse hint, never authorization; every later run rechecks everything.
+    context.task_script = {"path": str(file), "sha256": digest}
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as exc:
