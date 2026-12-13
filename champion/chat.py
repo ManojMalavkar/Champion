@@ -79,7 +79,7 @@ def format_event(event: ToolEvent, orchestrator: str = "Champion") -> str:
     prefix = "  " if event.agent in (orchestrator, "") else f"      {'    ' * depth}[{event.agent}] "
     if event.phase == "start":
         return f"{prefix}-> {event.tool}({event.arguments})"
-    for marker in ("BLOCKED", "ERROR", "STOPPED"):
+    for marker in ("BLOCKED", "ERROR", "STOPPED", "Not run"):  # CR-24.13: "Not run" says why, too
         if event.result_preview.startswith(marker + ":"):
             # CR-24.1: whole first line only (AM5 round 1 showed a header cut after "passed on unchanged by")
             first = event.result_preview.split("\n", 1)[0][:300]

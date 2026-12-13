@@ -272,15 +272,34 @@ def read_status_problems(results, record, run) -> list[str]:
         read = {os.path.realpath(p) for p in json.loads((run / ".champion_reads.json").read_text(encoding="utf-8"))}
     except (OSError, ValueError, TypeError):
         read = set()
+    # CR-24.13: Champion's own list of what was not read (run.json, written by Champion, not by the script)
+    identity = (record.get("input_facts") or {}).get("model_identity") or {}
+    unread = {str(e).rsplit(": ", 1)[0] for e in identity.get("incomplete") or ()}
     problems = []
     for item in listed:
-        name = item.get("file") if isinstance(item, dict) else item
-        if isinstance(name, str) and os.path.isabs(name) and os.path.realpath(name) in bound:
-            how = "and the script read it (Champion's read log)" if os.path.realpath(name) in read else "to the run"
-            problems.append(f"files_not_read lists {name[:160]!r}, but Champion bound it {how}; a repeated include "
-                            "(status \"already listed\") is read once - take files_not_read from model_files.json "
-                            "\"not_read\"")
+        # CR-24.13 (AM5 round 4: entries named the file under "path" / "name"): file, path and name alike
+        names = ([item[k] for k in ("file", "path", "name") if isinstance(item.get(k), str) and item[k].strip()]
+                 if isinstance(item, dict) else [item] if isinstance(item, str) else [])
+        if not names or any(n in unread for n in names):
+            continue  # one of Champion's NOT READ entries (missing / not authorized / not a file)
+        hit = next((b for n in names for b in [_bound_match(n, bound)] if b), None)
+        if hit:
+            how = "and the script read it (Champion's read log)" if hit in read else "to the run"
+            problems.append(f"files_not_read lists {names[0][:160]!r}, but Champion bound it {how}; a repeated "
+                            "include (status \"already listed\") is read once - take files_not_read from "
+                            "model_files.json \"not_read\"")
     return problems[:10]
+
+
+def _bound_match(name: str, bound: set[str]) -> str:
+    """The bound file ``name`` denotes: an absolute path, or a relative one (without "..") that ends a bound path."""
+    if os.path.isabs(name):
+        real = os.path.realpath(name)
+        return real if real in bound else ""
+    rel = os.path.normpath(name)
+    if rel.startswith("..") or rel in (".", ""):
+        return ""
+    return next((b for b in sorted(bound) if b.endswith(os.sep + rel)), "")
 
 
 def status_block(record, checks) -> list[str]:

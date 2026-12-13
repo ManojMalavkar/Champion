@@ -258,6 +258,9 @@ async def run_guarded_async(ctx: RunContextWrapper[ChampionContext], tool: str, 
         text = str(await action())
         if text.startswith("ERROR:"):  # the work reported its own error (e.g. a failed specialist)
             decision, reason = "error", text[len("ERROR:"):].strip()[:500]  # CR-11: room for the reason
+        elif text.startswith("Not run:"):  # CR-24.13 (AM5 round 4: a reviewer refusal was audited as "allow"
+            # with no reason and shown only as "454 chars"): a refusal by Champion's own checks is a block
+            decision, reason = "block", " ".join(text.split())[:500]
     except PolicyDenied as exc:
         decision, reason = "block", str(exc)
         text = f"BLOCKED: {exc}"

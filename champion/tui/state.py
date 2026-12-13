@@ -85,7 +85,7 @@ def files_affected(audit: Any) -> int:
 # ------------------------------------------------------------ live agent states (T9.5)
 # A tool event names the caller (``event.agent``) and the tool. A specialist or group member is a
 # tool of its parent, so its row is found by (parent, tool); the caller's row is found by name.
-FAILED_MARKERS = ("ERROR:", "BLOCKED:")
+FAILED_MARKERS = ("ERROR:", "BLOCKED:", "Not run:")  # CR-24.13: a refusal by Champion's checks
 
 
 def parent_name(row: AgentRow) -> str:
