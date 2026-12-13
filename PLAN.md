@@ -2727,6 +2727,24 @@ tests/pydyna/test_cr24_12_am5_round3.py FAIL on 5dd19ec (the 10th tests the new 
 Next: Linux AM5 round 4, Q1 only (same procedure); pass = C1-C10, recorded answers carry every warning, tokens
 and calls measured from the answer records; then resume steps 8-16.
 
+AM5 round 4 (Linux 13 Dec 2026, 2e70240, Q1 only; evidence reviewed): PASSED. Linux suite 1377 passed; preflight
+passed; access 1.2 + 1 folder (am5_r4/model read), working folder am5_r2_work (a first attempt started in the repo
+at 1.1 - config default_level 1.1, working_directory "." - was aborted and excluded by the start time).
+* C1 both turns Champion -> PyDyna -> Model with the original words; the confirmation carried Champion's note
+  (earlier previews, script + SHA). C2 read log = the 6 bound files; no restricted/expected reads. C3 one script,
+  repaired once with expected_sha256, the confirmation reran the same SHA (c628b4e0). C4 static [], reviewer allow,
+  code_check. C5 bwrap, no network, ask, x re-asked, n not run, y approved; 1 of 3 runs, exit 0. C6 schema 1.0,
+  engineering_verified false. C7 6/6 exact (MID 2 *MAT_PIECEWISE_LINEAR_PLASTICITY_TITLE, base kept separately),
+  "Source check: 6 record(s)", parts.k not in files_not_read, no material 6. C8 final_answer_02.txt (record #3,
+  SHA-256 47640db5... matches, same as the tokens line) has both NOT READ lines, the INCOMPLETE line and
+  "Engineering correctness: not verified" in the Model text and in Champion's block. C9 as C5. C10 confirmed turn
+  27512 tokens / 3 calls (round 2: 291794 / 18; round 3: 153218 / 10); Q1 total 135245 / 11 (round 3: 215837 / 16).
+* Observations (not blocking): the declined first turn grew to 107733 / 8 (all 6 small files previewed, a script
+  with an extra unrequested PART check that was then removed, one run_model_script call without a run folder and
+  without a prompt, 454 chars - its text is not in the evidence); read_status_problems recognises a listed file
+  only under "file" (this script used "path" / "name"; its entries were correct).
+AM5 done: steps 8-16 may resume (CR-23.8 first), on the user's go.
+
 Final CR-23 implementation sequence (each a separate commit with its tests; review before start):
 Progress (9 Dec 2026, serverless): step 1 CR-23.1 DONE 37778f7 (8 tests; 2 fail with the fail-closed filter off;
 suite 1164 passed, 7 skipped); step 2 CR-23.2 DONE 6db2426 (13 tests; 1 fails with the shared literal check off;
