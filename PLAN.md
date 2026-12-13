@@ -2744,6 +2744,18 @@ at 1.1 - config default_level 1.1, working_directory "." - was aborted and exclu
   without a prompt, 454 chars - its text is not in the evidence); read_status_problems recognises a listed file
   only under "file" (this script used "path" / "name"; its entries were correct).
 AM5 done: steps 8-16 may resume (CR-23.8 first), on the user's go.
+AM5 ACCEPTED by the user (13 Dec 2026, round-4 evidence). Go for steps 8-16 given; T1.5a stays without
+checklist-driven model checking (coordinated later with the Skills and Memory tracks); autonomy stays off until
+the final Linux acceptance (step 16).
+CR-24.13 DONE 848e7a7 (before step 8; 5 tests in tests/pydyna/test_cr24_13_am5_round4.py, 4 fail on 9a28cf1, the
+5th guards against false positives; suite 1375 passed, 7 skipped):
+* read-status check: a files_not_read entry names its file under "file", "path" or "name" (or is a string);
+  absolute paths and relative ones without ".." are matched to the bound files; Champion's own NOT READ entries
+  (run.json input_facts, written by Champion) are always accepted.
+* the unexplained 67 s run_model_script call of round 4 was a script reviewer refusal ("Not run: the script
+  reviewer refused ..."; the 67 s are the reviewer model call): the guard audited it as "allow" with no reason and
+  the tool line showed only "454 chars". Now every "Not run:" result is audited as decision "block" with its
+  text as the reason, and the chat / TUI tool line shows its first line (red in the TUI), like BLOCKED / ERROR.
 
 Final CR-23 implementation sequence (each a separate commit with its tests; review before start):
 Progress (9 Dec 2026, serverless): step 1 CR-23.1 DONE 37778f7 (8 tests; 2 fail with the fail-closed filter off;
