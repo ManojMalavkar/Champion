@@ -214,6 +214,14 @@ def undo_command(runtime: ChampionRuntime, argument: str) -> str:
     return report
 
 
+def answer_record_line(turn) -> str:
+    """CR-24.11: one line naming the audit record of the answer just shown (or why there is none)."""
+    if getattr(turn, "answer_id", None) is not None:
+        return f" Answer record: #{turn.answer_id}, SHA-256 {turn.answer_sha256[:16]}"
+    note = getattr(turn, "answer_note", "")
+    return f" Note: {note}" if note else ""
+
+
 async def answer(runtime: ChampionRuntime, text: str, write: Callable[[str], None],
                  show_answer: AnswerPrinter | None = None) -> bool:
     """Run one turn and print it. Returns False if the turn failed.
@@ -240,7 +248,8 @@ async def answer(runtime: ChampionRuntime, text: str, write: Callable[[str], Non
         show_answer(turn.text)
     else:
         write(f"champion> {turn.text}")
-    write(f"  [{turn.usage.total_tokens} tokens, {turn.usage.requests} model call(s)]")
+    # CR-24.11: on the tokens line, the audit record of the answer just shown (checkable by its SHA-256)
+    write(f"  [{turn.usage.total_tokens} tokens, {turn.usage.requests} model call(s)]{answer_record_line(turn)}")
     summary = turn_summary(runtime.context, changes_before)
     if summary:
         write(summary)

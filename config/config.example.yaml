@@ -133,6 +133,11 @@ storage:
   log_dir: logs
   # CR-18: seconds a session waits for another session's lock on the audit database (shared file)
   lock_timeout_seconds: 30
+  # CR-24.11: the final answer of every turn is stored in the audit database (file mode 600; credentials
+  # redacted; rows older than answer_retention_days are deleted; 0 = keep). false: not stored.
+  record_answers: true
+  answer_retention_days: 90
+  answer_max_chars: 200000
 
 agents:
   linux_coder:

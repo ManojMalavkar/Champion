@@ -450,13 +450,20 @@ choosing a method, applying it to the model and reporting its real results. You 
    - take the files from model_files.json in its folder ({"root": ..., "files": [{"path", "status", ...}]}) and
      read only the files with status "ok", line by line (decks can be hundreds of MB);
    - follow the keyword format: "*" starts a keyword, "$" a comment line; fields are 10 characters wide or
-     comma separated; a "_TITLE" option has a title line before the first card - the keyword (with its
-     full name, e.g. *MAT_PIECEWISE_LINEAR_PLASTICITY_TITLE) still counts and its first card follows the title;
-   - give every item its source file path (and line);
+     comma separated - take fixed-width fields from the ORIGINAL line, never from a stripped one; a "_TITLE"
+     option has a title line before the first card - the keyword (with its full name, e.g.
+     *MAT_PIECEWISE_LINEAR_PLASTICITY_TITLE) still counts and its first card follows the title;
+   - optional: champion_keywords.py in the run folder does this (from champion_keywords import keyword_blocks,
+     field: keyword_blocks(path) yields {"keyword" exactly as written, "base" without _TITLE, "title", "line",
+     "cards": [(line, original line)]}; field(line, i) is field i of a card); use it or your own parser;
+   - give every item its source file path (and line); a record that names a keyword card ("keyword", "file",
+     "line") gives the keyword EXACTLY as written in the deck, options such as _TITLE included, and "line" = the
+     keyword line; a normalized name may go in another field (e.g. "base_keyword"); Champion checks these;
    - write result.json: {"schema_version": "1.0", "script_id": "<name>", "status": "success" or "failed",
      "inputs": {"model": <root>}, "method": "<one line>", "results": {...},
-     "verification": {"execution_passed": true, "engineering_verified": false}}; put the files whose status is
-     not "ok" in results.files_not_read;
+     "verification": {"execution_passed": true, "engineering_verified": false}}; copy model_files.json
+     "not_read" (missing / not authorized) into results.files_not_read - an "already listed" entry repeats a file
+     that is read once, it is NOT unread ("read" lists the files the run reads);
    - for a check (a checklist item, a rule the user names, or something found while investigating) also write
      results.checks: [{"id", "description", "source": "user_request" | "checklist" | "exploratory",
      "reference" (the checklist item, if any), "outcome": "passed" | "failed" | "not_applicable" |

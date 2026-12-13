@@ -2688,6 +2688,45 @@ False, max_runs_per_task 3, max_specialist_calls 12, max_turn_tokens 300000, san
 Next: Linux AM5 Q1 retest (x -> n -> "sorry, typo, I wanted to say yes" -> y); pass = C1-C10 and all warnings
 verbatim; then resume steps 8-16 (CR-23.8 paused until then).
 
+AM5 round 3 (Linux 13 Dec 2026, 5dd19ec, Q1 only; evidence reviewed, NOT PASSED). C1-C6 and C9 passed (confirmation
+went direct to PyDyna/Model with the original words and the script + SHA note; script reused and repaired, no
+create error, no lookup_keyword; bwrap, no network, ask, one prompt per run, exit 0, schema 1.0, not verified).
+Q1 turns: 62619 tokens / 6 calls (declined) + 153218 / 10 (confirmed; round 2: 35349 / 4 + 291794 / 18).
+Confirmed defects:
+* C7: the script reported *MAT_PIECEWISE_LINEAR_PLASTICITY_TITLE without _TITLE (kit 5/6 exact); runs 1 and 2 took
+  fixed-width MIDs from stripped lines (all 3 allowed runs used).
+* Read status: parts.k (included twice; second entry "already listed") was put in files_not_read although read -
+  Model was told to list every entry whose status is not "ok".
+* C8: the transcript lost ~190 bytes of the appended notice block (the INCOMPLETE line); a replay of the same code
+  prints it whole, so the capture lost it - but the terminal capture was the only evidence.
+* C10: two identical file_edit calls with an edit missing "operation" got the SDK's bare "An error occurred while
+  running the tool." (no reason, no audit row, no repeat stop); the confirmed turn previewed again.
+
+CR-24.11 + CR-24.12 DONE (13 Dec 2026, serverless; docs/steps/cr-24-am5-fixes.md). 9 of the 10 new tests in
+tests/pydyna/test_cr24_12_am5_round3.py FAIL on 5dd19ec (the 10th tests the new helper module); suite 1370 passed,
+7 skipped. Defaults unchanged: autonomous False, max_runs_per_task 3, max_specialist_calls 12, max_turn_tokens
+300000, sandbox bwrap; sandbox, access and approval code untouched.
+* CR-24.12 C7: optional helper champion_keywords.py (champion/specialists/pydyna/keyword_text.py, stdlib only) in
+  every run folder: keyword_blocks() gives the keyword exactly as written, a separate base (no _TITLE), the title
+  card, cards as original lines; field() reads fixed-width or comma fields from the original line. Champion's
+  result check: only records that claim a source keyword card (string "keyword" + bound "file" + whole-number
+  "line") must name exactly the keyword on that line (case-insensitive, "*" optional); other results unchecked.
+  "Source check: N record(s) ..." is added to the trusted Check status.
+* CR-24.12 read status: model_files.json gets "read" (files the run reads, each once), "repeated" ("already listed"
+  entries) and "not_read" (missing / not authorized / not a file); a result whose files_not_read names a bound file
+  is INVALID (it names Champion's read log); Model instructions copy "not_read".
+* CR-24.12 C10: RunConfig.tool_error_formatter (top and nested runs): arguments a tool's schema rejects get the
+  field paths (e.g. edits.0.operation: missing; never the values), one audit row (error) and the CR-24.4 repeat
+  rule (second identical: STOPPED, third ends the turn; changed arguments or files are new calls). model_preview
+  results are kept for the whole task (a confirmation too; access rechecked, invalidated on file change) and
+  marked as repeats; the confirmation note lists earlier previews and runs. Instructions: original-line fields.
+* CR-24.11 C8: audit table answers (same mode-600 file): final answer as given to the chat / TUI, SHA-256 of the
+  delivered text, task id, turn, route, run folders, tokens, model calls; credentials redacted (flagged), cut at
+  storage.answer_max_chars, deleted after storage.answer_retention_days (90), off with storage.record_answers.
+  The tokens line shows "Answer record: #N, SHA-256 ..."; am5.py evidence exports final_answer_NN.txt + a SHA check.
+Next: Linux AM5 round 4, Q1 only (same procedure); pass = C1-C10, recorded answers carry every warning, tokens
+and calls measured from the answer records; then resume steps 8-16.
+
 Final CR-23 implementation sequence (each a separate commit with its tests; review before start):
 Progress (9 Dec 2026, serverless): step 1 CR-23.1 DONE 37778f7 (8 tests; 2 fail with the fail-closed filter off;
 suite 1164 passed, 7 skipped); step 2 CR-23.2 DONE 6db2426 (13 tests; 1 fails with the shared literal check off;

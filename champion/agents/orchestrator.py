@@ -243,11 +243,13 @@ def display_name(spec: SpecialistSpec, parent: SpecialistSpec | None = None) -> 
 def nested_run_config(config: Config | None, spec: SpecialistSpec,
                       parent: SpecialistSpec | None = None) -> RunConfig:
     from champion.core.hooks import compact_model_input
+    from champion.tools.guard import tool_error_formatter
 
     tracing = bool(config.get("llm.tracing")) if config is not None else False
     return RunConfig(tracing_disabled=not tracing, trace_include_sensitive_data=False,
                      workflow_name=f"Champion/{display_name(spec, parent)}",
-                     call_model_input_filter=compact_model_input if spec.name == "pydyna_model" else None)
+                     call_model_input_filter=compact_model_input if spec.name == "pydyna_model" else None,
+                     tool_error_formatter=tool_error_formatter)  # CR-24.12
 
 
 def with_configured_checks(render):

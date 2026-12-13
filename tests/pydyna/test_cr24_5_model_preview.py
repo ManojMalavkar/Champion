@@ -76,7 +76,7 @@ def test_instructions_and_tools():
 
 
 def test_title_rule():  # CR-24.7: round 1's script skipped every *_TITLE material block
-    assert "the keyword (with its\n     full name, e.g. *MAT_PIECEWISE_LINEAR_PLASTICITY_TITLE) still counts" in MODEL.instructions
+    assert "the keyword (with its full name, e.g.\n     *MAT_PIECEWISE_LINEAR_PLASTICITY_TITLE) still counts" in MODEL.instructions
 
 
 def test_cr24_9_identical_preview_scans_once_but_rechecks_access_and_changes(tmp_path, monkeypatch):
@@ -93,7 +93,8 @@ def test_cr24_9_identical_preview_scans_once_but_rechecks_access_and_changes(tmp
     monkeypatch.setattr(mf, "open", counted, raising=False)
     begin_turn(ctx, "count nodes")
     first = invoke(model_preview, ctx, path=str(file))
-    assert invoke(model_preview, ctx, path=str(file)) == first
+    again = invoke(model_preview, ctx, path=str(file))  # CR-24.12: the earlier preview, marked as such
+    assert again.endswith(first) and again.startswith("[Champion: the same preview was already given")
     assert len(opened) == 1, "identical preview re-read the entire deck"
     file.write_text("*KEYWORD\n*PART\nbody\n1,1,1\n*END\n")
     assert "*PART 1" in invoke(model_preview, ctx, path=str(file)) and len(opened) == 2

@@ -150,7 +150,9 @@ DEFAULTS: dict[str, Any] = {
     # Checks the Coder Agent may run with run_check (the user approves every run), e.g.
     # tests: ["/path/to/venv/bin/python", "-m", "pytest", "-q"]
     "coder": {"checks": {}, "check_env": ["LD_LIBRARY_PATH"]},
-    "storage": {"audit_db": "champion.db", "log_dir": "logs", "lock_timeout_seconds": 30},  # CR-18
+    "storage": {"audit_db": "champion.db", "log_dir": "logs", "lock_timeout_seconds": 30,  # CR-18
+                # CR-24.11: final answers in the audit database (redacted, mode 600), kept this many days
+                "record_answers": True, "answer_retention_days": 90, "answer_max_chars": 200000},
     "agents": {"linux_coder": {"enabled": True}, "coder": {"enabled": True}},
     "files": {  # M1: limits of the core file tools (were pydyna.*)
         "large_file_bytes": 100 * MiB,  # files this size or larger: no whole read, grep skips them

@@ -27,12 +27,14 @@ from __future__ import annotations
 
 import json
 import math
+import os
+from pathlib import Path
 
 from champion.engineering.context import ASK_KEYS, describe_context, infer_context  # D-MC6
 from champion.execution.scripts import Finding, default_reviewer, host_python, make_script_tool
 from champion.policy.scope import PolicyDenied
-from champion.specialists.pydyna.model_files import (DENIED, MISSING, NOT_FILE, OK, describe, describe_identity,
-                                                     model_identity, model_tree)
+from champion.specialists.pydyna.model_files import (DENIED, MISSING, NOT_FILE, OK, REPEATED, describe,
+                                                     describe_identity, model_identity, model_tree)
 
 SCHEMA_VERSIONS = ("1.0",)
 OUTCOMES = ("passed", "failed", "not_applicable", "not_verified")
@@ -91,9 +93,22 @@ def expand(context, inputs: dict):
     lines += describe_context(model_context)
     from champion.core.requests import remember_result_notices
     remember_result_notices(context, str(readable[0].path), [*lines, "Engineering correctness: not verified"])
+    # CR-24.12 (AM5 round 3: a repeated include, status "already listed", was reported as not read): the manifest
+    # says which files the run reads, which entries repeat a file already listed (read once), which are not read.
     tree = json.dumps({"root": readable[0].path, "files": [f.as_dict() for f in files],
+                       "read": [f.path for f in readable],
+                       "repeated": [f.path for f in files if f.status == REPEATED],
+                       "not_read": [{"file": f.name, "status": f.status} for f in problems],
                        "identity": {k: identity[k] for k in ("fingerprint", "complete", "incomplete")}}, indent=1)
-    return bound, {TREE_FILE: tree}, lines, {"model_identity": identity, "model_context": model_context}
+    return (bound, {TREE_FILE: tree, HELPER_FILE: helper_source()}, lines,
+            {"model_identity": identity, "model_context": model_context})
+
+
+HELPER_FILE = "champion_keywords.py"  # CR-24.12: optional keyword-text helper a script may import
+
+
+def helper_source() -> str:
+    return (Path(__file__).parent / "keyword_text.py").read_text(encoding="utf-8")
 
 
 def _finite(value) -> bool:
@@ -179,6 +194,93 @@ def check_problems(checks, model_paths: set[str]) -> list[str]:
     if findings_total > MAX_FINDINGS:
         problems.append(f"more than {MAX_FINDINGS} findings in total")
     return problems[:20]
+
+
+MAX_SOURCE_RECORDS = 500  # CR-24.12: records with a source keyword card checked per run
+
+
+def source_records(value, out: list) -> list:
+    """Result records that claim a specific source keyword card: an object with a string "keyword", a string
+    "file" and a whole-number "line" (the keyword line). Other results are not checked."""
+    if len(out) >= MAX_SOURCE_RECORDS:
+        return out
+    if isinstance(value, dict):
+        if (isinstance(value.get("keyword"), str) and isinstance(value.get("file"), str)
+                and isinstance(value.get("line"), int) and not isinstance(value.get("line"), bool)):
+            out.append(value)
+        for item in value.values():
+            source_records(item, out)
+    elif isinstance(value, list):
+        for item in value:
+            source_records(item, out)
+    return out
+
+
+def _bound_paths(record) -> set[str]:
+    return {os.path.realpath(str(item.get("path"))) for item in (record.get("inputs") or {}).values()
+            if isinstance(item, dict) and item.get("path")}
+
+
+def source_problems(results, record) -> tuple[list[str], int]:
+    """CR-24.12 (AM5 round 3, C7: *MAT_PIECEWISE_LINEAR_PLASTICITY_TITLE reported without _TITLE): a record that
+    names a keyword at file:line must name the keyword exactly as written on that line of a bound model file.
+    Champion reads only bound (authorized) files, only up to the named lines. Returns (problems, records checked)."""
+    records = source_records(results, [])
+    bound = _bound_paths(record)
+    wanted: dict[str, dict[int, list[dict]]] = {}
+    problems = []
+    for rec in records:
+        path = os.path.realpath(rec["file"])
+        if path not in bound:
+            problems.append(f"record keyword {rec['keyword']!r}: file {rec['file'][:160]!r} is not one of the model "
+                            "files Champion bound to the run")
+            continue
+        wanted.setdefault(path, {}).setdefault(rec["line"], []).append(rec)
+    for path, lines in wanted.items():
+        last, found = max(lines), {}
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            for number, raw in enumerate(handle, start=1):
+                if number in lines:
+                    found[number] = raw.rstrip("\r\n")
+                if number >= last:
+                    break
+        for number, recs in lines.items():
+            text = found.get(number)
+            for rec in recs:
+                given = rec["keyword"].strip().lstrip("*")
+                if text is None or not text.startswith("*"):
+                    problems.append(f"record keyword {rec['keyword']!r}: line {number} of {Path(path).name} is not a "
+                                    "keyword line (\"line\" must be the line of the keyword)")
+                    continue
+                words = text[1:].split()
+                written = words[0].split(",")[0] if words else ""
+                if given.upper() != written.upper():
+                    problems.append(f"record keyword {rec['keyword']!r} at {Path(path).name}:{number} differs from the "
+                                    f"deck, which has *{written}; report keywords exactly as written (options such "
+                                    "as _TITLE included; a base keyword may be given in another field)")
+    return problems[:20], len(records)
+
+
+def read_status_problems(results, record, run) -> list[str]:
+    """CR-24.12 (AM5 round 3: parts.k, included twice, was listed as not read): a file that a result lists under
+    "files_not_read" must not be a bound file the run read. A repeated include of a readable file was read."""
+    listed = results.get("files_not_read") if isinstance(results, dict) else None
+    if not isinstance(listed, list):
+        return []
+    bound = _bound_paths(record)
+    try:
+        read = {os.path.realpath(p) for p in json.loads((run / ".champion_reads.json").read_text(encoding="utf-8"))}
+    except (OSError, ValueError, TypeError):
+        read = set()
+    problems = []
+    for item in listed:
+        name = item.get("file") if isinstance(item, dict) else item
+        if isinstance(name, str) and os.path.isabs(name) and os.path.realpath(name) in bound:
+            how = "and the script read it (Champion's read log)" if os.path.realpath(name) in read else "to the run"
+            problems.append(f"files_not_read lists {name[:160]!r}, but Champion bound it {how}; a repeated include "
+                            "(status \"already listed\") is read once - take files_not_read from model_files.json "
+                            "\"not_read\"")
+    return problems[:10]
 
 
 def status_block(record, checks) -> list[str]:
@@ -271,6 +373,10 @@ def contract_check(context, run, record):
     if checks is not None:  # MC2: model files from Champion's run record (the script can write the run folder)
         bound = {str(item.get("path")) for item in (record.get("inputs") or {}).values() if isinstance(item, dict)}
         problems += check_problems(checks, bound)
+    checked = 0
+    if isinstance(data.get("results"), dict) and not problems:  # CR-24.12
+        found, checked = source_problems(data["results"], record)
+        problems += found + read_status_problems(data["results"], record, run)
     verification = data.get("verification") or {}
     if isinstance(verification, dict) and verification.get("engineering_verified") is True:
         problems.append("engineering_verified cannot be set by a script (only Champion's verification step can)")
@@ -283,7 +389,9 @@ def contract_check(context, run, record):
     shown = json.dumps(data["results"], ensure_ascii=False)
     return True, ["result.json: valid (contract " + data["schema_version"] + "); results: "
                   + (shown[:6000] + (" ... (cut; all of it in result.json)" if len(shown) > 6000 else "")),
-                  *status_block(record, checks or [])]
+                  *status_block(record, checks or []),
+                  *([f"  Source check: {checked} record(s) with a keyword card match the deck lines exactly"]
+                    if checked else [])]
 
 
 run_model_script = make_script_tool(

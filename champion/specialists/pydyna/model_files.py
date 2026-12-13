@@ -299,8 +299,12 @@ def preview(context, path: str, keyword: str = "", lines: int = 30) -> str:
     cache = getattr(context, "preview_cache", None)
     if cache is None:
         context.preview_cache = cache = {}
-    if key in cache:
-        return cache[key]
+    if key in cache:  # CR-24.12: kept for the task (a confirmation turn too); the file is unchanged
+        return ("[Champion: the same preview was already given in this task and the file has not changed; "
+                "use it - do not preview it again]\n" + cache[key])
+    previews = getattr(context, "task_previews", None)
+    if previews is not None:
+        previews.append(f"{target.name} ({'*' + wanted if wanted else 'start'}, {lines} lines)")
     counts: dict[str, int] = {}
     shown: list[str] = []
     start = 0

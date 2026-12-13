@@ -122,7 +122,14 @@ def make_run_config(config: Config, memory: Any = None) -> RunConfig:
         trace_include_sensitive_data=False,
         workflow_name="Champion",
         session_input_callback=callback,
+        tool_error_formatter=_tool_error_formatter,  # CR-24.12
     )
+
+
+def _tool_error_formatter(args):
+    from champion.tools.guard import tool_error_formatter
+
+    return tool_error_formatter(args)
 
 
 @dataclass
@@ -145,6 +152,32 @@ class TurnResult:
     tool_events: list[ToolEvent] = field(default_factory=list)
     usage: TurnUsage = field(default_factory=TurnUsage)
     verbatim: bool = False  # CR-13.1: a specialist's answer shown unchanged; printed as plain text
+    answer_id: int | None = None  # CR-24.11: row of the recorded answer (audit database), None if not recorded
+    answer_sha256: str = ""  # CR-24.11: SHA-256 of ``text`` as delivered
+    answer_note: str = ""  # CR-24.11: why it was not recorded, if it was not
+
+
+def record_answer(context, turn: TurnResult, route: str) -> TurnResult:
+    """CR-24.11: store the final answer exactly as it goes to the interface (chat or TUI print ``turn.text``),
+    with task, turn, route and run folders. Off with storage.record_answers: false. A storage problem never
+    changes the answer; it is said in ``answer_note``."""
+    import hashlib
+
+    turn.answer_sha256 = hashlib.sha256(turn.text.encode("utf-8")).hexdigest()
+    audit, config = getattr(context, "audit", None), context.config
+    if audit is None or not config.get("storage.record_answers") or not hasattr(audit, "record_answer"):
+        return turn
+    try:
+        turn.answer_id, sha = audit.record_answer(
+            text=turn.text, task_id=getattr(context, "task_id", ""), turn=getattr(context, "turn_number", 0),
+            route=route, user_request=getattr(context, "user_request", "") or "",
+            run_folders=list(getattr(context, "turn_run_folders", None) or []), tokens=turn.usage.total_tokens,
+            model_calls=turn.usage.requests, max_chars=int(config.get("storage.answer_max_chars") or 200000),
+            retention_days=int(config.get("storage.answer_retention_days") or 0))
+        assert sha == turn.answer_sha256
+    except Exception as exc:  # noqa: BLE001 - the answer is still shown
+        turn.answer_note = f"answer record not written: {type(exc).__name__}: {exc}"[:300]
+    return turn
 
 
 def check_agent_model_names(config: Config) -> None:
@@ -405,7 +438,8 @@ class ChampionRuntime:
                 await self.session.add_items([{"role": "user", "content": text},
                                               {"role": "assistant", "content": direct}])
                 status = "done"
-                return TurnResult(text=direct, tool_events=recorder.events, usage=TurnUsage(), verbatim=True)
+                return record_answer(self.context, TurnResult(text=direct, tool_events=recorder.events,
+                                                              usage=TurnUsage(), verbatim=True), "direct")
             routed = await self.direct_route(route_text + note, recorder, changes_before)  # CR-16
             if routed is not None:
                 reply, verbatim, usage = routed
@@ -414,7 +448,8 @@ class ChampionRuntime:
                                               {"role": "assistant", "content": reply}])
                 status = "done"
                 self.total_usage.add(usage)
-                return TurnResult(text=reply, tool_events=recorder.events, usage=usage, verbatim=verbatim)
+                return record_answer(self.context, TurnResult(text=reply, tool_events=recorder.events, usage=usage,
+                                                              verbatim=verbatim), "routed")
             result = await Runner.run(
                 self.routed_agent(route_text + note),
                 text,
@@ -455,7 +490,8 @@ class ChampionRuntime:
 
             text = f"{text.rstrip()}\n\n{NO_TOOL_NOTE}"
         text = enforce_result_notices(self.context, text)
-        return TurnResult(text=text, tool_events=recorder.events, usage=usage, verbatim=verbatim)
+        return record_answer(self.context, TurnResult(text=text, tool_events=recorder.events, usage=usage,
+                                                      verbatim=verbatim), "orchestrator")
 
     async def _call_summary_model(self, instructions: str, text: str) -> str:
         """One model call without tools for an L2 summary (same model, tracing as the main run)."""

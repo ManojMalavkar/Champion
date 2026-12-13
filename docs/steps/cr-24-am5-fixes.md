@@ -141,6 +141,30 @@ All 10 new or changed tests fail on baf93bf source (checked) and pass now; suite
 Unchanged: autonomous False, max_runs_per_task 3, max_specialist_calls 12, max_turn_tokens 300000, sandbox bwrap,
 reviewer, approval prompt, CR-24.3 model-file read block.
 
+## CR-24.11 + CR-24.12 (AM5 round 3 defects, 13 Dec 2026)
+Round 3 evidence: C7 (_TITLE dropped; MIDs from stripped lines in runs 1-2), parts.k (a repeated include) listed
+in files_not_read, the transcript lost part of the notice block (C8 evidence), identical invalid file_edit calls
+with the SDK's bare error (C10), repeated previews on the confirmed turn.
+* Keyword helper (optional): champion_keywords.py is copied into every run folder (source
+  champion/specialists/pydyna/keyword_text.py); keyword_blocks(path) / field(line, i). A script may use it or its
+  own parser.
+* Source check: only records with a string "keyword", a bound "file" and a whole-number "line" are checked; the
+  keyword must equal the one written on that line (options such as _TITLE included). Mismatch or a non-keyword
+  line -> result.json INVALID with the reason. Counts, summaries and other results are not checked.
+* Read status: model_files.json "read" / "repeated" / "not_read"; files_not_read naming a bound file -> INVALID.
+* Invalid tool arguments: RunConfig.tool_error_formatter -> "ERROR: the arguments do not match <tool>'s
+  parameters: <field>: <problem>" (field paths only), an audit row, CR-24.4 repeat rule.
+* Previews: kept for the task (confirmation included), access checked first, invalidated when the file changes,
+  marked "[Champion: the same preview was already given ...]"; the confirmation note lists them and the runs.
+* CR-24.11 answer record: table answers in the audit database (mode 600), written from runtime.ask's TurnResult
+  (the text the chat and TUI print); SHA-256 of the delivered text; credentials redacted (redacted = 1); cut at
+  storage.answer_max_chars (cut = 1); rows older than storage.answer_retention_days deleted; record_answers:
+  false turns it off. The tokens line ends with "Answer record: #N, SHA-256 <16 hex>". am5.py evidence writes
+  evidence/final_answer_NN.txt (stored text byte for byte) and a table with "SHA-256 matches".
+Tests: tests/pydyna/test_cr24_12_am5_round3.py (10; 9 fail on 5dd19ec, the 10th tests the new helper); test
+scripts m0_materials_script.py / mc_missing_material_script.py had the same files_not_read defect and now copy
+"not_read". Suite 1370 passed, 7 skipped. Sandbox, access, reviewer, approval and limits unchanged.
+
 ## AM5 round 3: focused Linux retest (Q1 only)
 Q2 and Q3 are not repeated: their direct-route path only gains the appended notice block (they already showed the
 lines). Use a new base folder (am5.py make refuses an existing one) and an empty working folder (the round-2

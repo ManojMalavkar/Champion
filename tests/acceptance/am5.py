@@ -227,6 +227,34 @@ def _aware(text: str) -> datetime:
     return when if when.tzinfo else when.astimezone()
 
 
+def export_answers(audit: Path, start, out: Path) -> list[str]:
+    """CR-24.11: the final answers Champion recorded (audit table ``answers``), exported exactly: one file per
+    answer (final_answer_NN.txt, the stored text byte for byte) and a summary with the SHA-256 check."""
+    import hashlib
+
+    db = sqlite3.connect(f"file:{audit}?mode=ro", uri=True)
+    try:
+        rows = db.execute("SELECT id, ts, task_id, turn, route, text, sha256, chars, redacted, cut, run_folders, "
+                          "tokens, model_calls FROM answers ORDER BY id").fetchall()
+    except sqlite3.OperationalError:
+        return ["## Final answers (Champion's record)", "", "No answers table (Champion before CR-24.11)."]
+    rows = [r for r in rows if _aware(r[1]) >= start]
+    lines = ["## Final answers (Champion's record)", "",
+             "| # | record | time (UTC) | task | turn | route | chars | tokens | calls | runs | SHA-256 | text check | file |",
+             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for n, (rid, ts, task, turn, route, text, sha, chars, redacted, cut, runs, tokens, calls) in enumerate(rows, 1):
+        name = f"final_answer_{n:02d}.txt"
+        (out / name).write_bytes(text.encode("utf-8"))
+        same = hashlib.sha256(text.encode("utf-8")).hexdigest() == sha
+        check = ("SHA-256 matches" if same else "redacted: SHA is of the delivered text" if redacted
+                 else "cut at the size limit" if cut else "SHA-256 MISMATCH")
+        lines.append(f"| {n} | {rid} | {ts} | {task} | {turn} | {route} | {chars} | {tokens} | {calls} | "
+                     f"{', '.join(json.loads(runs or '[]')) or '-'} | {sha[:16]} | {check} | {name} |")
+    if not rows:
+        lines.append("No answer recorded since the start time.")
+    return lines
+
+
 def evidence(folder: Path, work: Path, since: str, audit: Path | None) -> None:
     folder, work = folder.resolve(), work.resolve()
     start = _aware(since)
@@ -279,6 +307,7 @@ def evidence(folder: Path, work: Path, since: str, audit: Path | None) -> None:
                    "| --- | --- | --- | --- | --- | --- |"]
         report += [f"| {r[0]} | {r[1]} | {r[2]} | {r[3]} | {str(r[5] or '').replace('|', '/')[:300]} | "
                    f"{str(r[4]).replace('|', '/')[:200]} |" for r in rows]
+        report += ["", *export_answers(audit, start, out)]
     (out / "AM5_EVIDENCE.md").write_text("\n".join(report) + "\n")
     print(f"{count} run(s) collected; report: {out / 'AM5_EVIDENCE.md'}")
 

@@ -41,13 +41,19 @@ def begin_turn(context, text: str) -> bool:
     confirming = bool(earlier) and is_confirmation(text)
     context.user_request = text
     context.result_notices = {}  # CR-24.10: trusted, current-turn evidence only
-    context.preview_cache = {}  # CR-24.9: never reuse previews across turns
     context.turn_refused, context.turn_stop = {}, ""  # CR-24.4: per turn
     context.turn_specialist_calls = context.turn_tokens = context.turn_model_calls = 0
+    context.turn_number = getattr(context, "turn_number", 0) + 1  # CR-24.11: for the answer record
+    context.turn_run_folders = []
+    if not confirming or not getattr(context, "task_id", ""):
+        import uuid
+
+        context.task_id = uuid.uuid4().hex[:16]
     if not confirming:
         context.task_request = text
         context.task_runs = []  # CR-23.6: a new task starts a new count
         context.task_script = None  # CR-24.9: keep the existing script only for confirmations
+        context.preview_cache, context.task_previews = {}, []  # CR-24.12: previews are kept for the task
     return confirming
 
 
@@ -71,6 +77,13 @@ def confirmation_note(context) -> str:
     if not task or task.strip() == words.strip() or not is_confirmation(words):
         return ""
     note = f"\n\n[Champion note, not typed by the user: the user confirmed this earlier request with: {words!r}."
+    previews = list(dict.fromkeys(getattr(context, "task_previews", None) or []))
+    if previews:  # CR-24.12 (AM5 round 3: the confirmed turn previewed again)
+        note += (f" Already previewed in this task (same file and keyword: Champion returns the earlier preview): "
+                 f"{'; '.join(previews[:12])}.")
+    runs = getattr(context, "task_runs", None) or []
+    if runs:
+        note += f" Script runs already made in this task: {len(runs)}."
     script = getattr(context, "task_script", None)
     if script:
         note += (f" This task already has the script {script['path']} (SHA-256 {script['sha256']}). Run it again "
