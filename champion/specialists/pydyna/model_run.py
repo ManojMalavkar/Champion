@@ -335,6 +335,14 @@ def check_result(context, run, record):
     schema = "valid" if ok or "reports status failed" in first else "missing" if "MISSING" in first else "invalid"
     from champion.specialists.pydyna.library import record_run  # T1.5a-F: the version and its execution record
     library = record_run(context, record, passed=ok, schema=schema)
+    from champion.specialists.pydyna.test_models import trial_lines  # T1.5a-B: test / reference deck runs
+    results = None
+    if ok:
+        try:
+            results = json.loads((run / RESULT_FILE).read_text(encoding="utf-8")).get("results")
+        except (OSError, ValueError):
+            results = None
+    library += trial_lines(context, record, results if isinstance(results, dict) else None)
     if start is not None and library:
         remember_result_notices(context, "latest-check-status", [*lines[start:], *library])
     return ok, [*lines, *library, *history_lines(context, run, record, schema)]

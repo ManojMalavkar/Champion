@@ -90,7 +90,8 @@ def test_pydyna_group_has_five_sub_agents_and_every_tool_a_policy_entry():  # T1
                                             "lookup_api", "search_pydyna_api", "filesystem_read", "file_create",
                                             "file_edit", "file_write", "code_check", "run_model_script",
                                             "file_hash", "model_edit",  # T1.5a-MC5
-                                            "library_search", "library_use"]  # T1.5a-F
+                                            "library_search", "library_use",  # T1.5a-F
+                                            "model_test_deck"]  # T1.5a-B
     assert PYDYNA.members[0].tool_names == ["keyword_fields", "lookup_keyword", "search_keyword", "validate_keyword_params",
                                             "lookup_api"]
     assert PYDYNA.members[1].tool_names == ["pydyna_template", "lookup_api", "search_pydyna_api", "docs_hits", "lookup_keyword",
@@ -107,7 +108,8 @@ def test_pydyna_group_has_five_sub_agents_and_every_tool_a_policy_entry():  # T1
                                                               "model_files", "run_model_script",
                                                               "model_preview",  # T1.5a-M0, CR-24.5
                                                               "model_edit", "file_hash",  # T1.5a-MC5
-                                                              "library_search", "library_use"}  # T1.5a-F
+                                                              "library_search", "library_use",  # T1.5a-F
+                                                              "model_test_deck"}  # T1.5a-B
     assert rule_for("model_files").right == "read" and rule_for("run_model_script").right == "edit"
     assert rule_for("model_edit").right == "edit"  # as file_edit (ToolRule stores write as edit)
     assert rule_for("run_model_script").approval == "always"  # approval as the run policy decides (CR-23.3)

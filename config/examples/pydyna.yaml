@@ -26,3 +26,6 @@ pydyna:
   library_enabled: true
   library_folder: ''            # empty: ~/.champion/pydyna/library
   library_acceptors: []         # empty: the OS user who runs Champion
+  # T1.5a-B: JSON manifests of your reference decks (name, provenance, tolerance, fingerprint, expected); a run on
+  # such a deck gives a method-level verification record (ENGINEERING_VERIFIED only when everything matched)
+  reference_models: []

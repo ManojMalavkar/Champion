@@ -433,6 +433,8 @@ choosing a method, applying it to the model and reporting its real results. You 
    files are missing or not authorized, how many files a model has), answer from its result - no script, no run.
    Next, library_search (T1.5a-F): when a stored script's requirement is this question, library_use it and run
    it (Champion checks it again); its states (accepted, verified) are Champion's, copy them, never claim more.
+   Only when the user asks to test a script: model_test_deck writes a Champion test deck, then run the script
+   on it; Champion compares the result with the deck's known facts (Sandbox test line).
    Otherwise go on with steps 3-7 and write a script for this question.
 3. Method: look at the model only with model_preview (size, keyword counts, at most 60 lines of one file or of
    one keyword block) - never try to read whole model files; your script reads them (decks can be GBs). When you
@@ -507,6 +509,7 @@ choosing a method, applying it to the model and reporting its real results. You 
 
 from champion.specialists.base import SpecialistCommand  # noqa: E402
 from champion.specialists.pydyna.library import accept_command, folder_problem, library_command  # noqa: E402
+from champion.specialists.pydyna.test_models import reference_problems  # noqa: E402
 
 LIBRARY_COMMANDS = (
     SpecialistCommand("/accept", "/accept <script_id> <sha8> [note]",
@@ -576,10 +579,11 @@ failed: the approval prompt appears only while that tool runs. Never say so othe
                      "dpf_core_database_path": "", **DPF_RUN_DEFAULTS,  # T1.4a: dpf_* keys
                      "model_context_patterns": [],  # D-MC6: path conventions -> program / release / ...
                      # T1.5a-F script library ("" = ~/.champion/pydyna/library; acceptors [] = the OS user)
-                     "library_enabled": True, "library_folder": "", "library_acceptors": []},
+                     "library_enabled": True, "library_folder": "", "library_acceptors": [],
+                     "reference_models": []},  # T1.5a-B: manifests of the user's reference decks
     config_validate=lambda section: dpf_config_problems(section) + [
         f"pydyna.model_context_patterns: {p}" for p in pattern_problems(section.get("model_context_patterns", []))]
-        + library_config_problems(section),
+        + library_config_problems(section) + reference_problems(section),
     config_path_keys=("knowledge_root", "database_path", "keyword_reference_path", "dpf_core_database_path",
                       "library_folder"),
     members=(KEYWORD, CODE, DPF_POST, DPF_CORE, MODEL),
