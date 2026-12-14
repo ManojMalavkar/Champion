@@ -32,6 +32,7 @@ from typing import Callable, TextIO
 
 from agents.exceptions import MaxTurnsExceeded
 
+from champion.specialists.commands import help_lines, run_command, specialist_commands  # CR-23.8
 from champion import __version__
 from champion.access_commands import chat_access
 from champion.core.config import ACCESS_LEVELS
@@ -320,7 +321,7 @@ async def chat_loop(runtime: ChampionRuntime, read_line: Callable[[str], str] = 
             break
         command, _, argument = line.partition(" ")
         if line == "/help":
-            write(HELP)
+            write(HELP + ("\n" + "\n".join(help_lines(runtime.specialists)) if help_lines(runtime.specialists) else ""))
         elif command == "/level":
             write(level_command(runtime, argument.strip()))
         elif command == "/access":
@@ -339,6 +340,8 @@ async def chat_loop(runtime: ChampionRuntime, read_line: Callable[[str], str] = 
         elif line == "/usage":
             u = runtime.total_usage
             write(f"{u.total_tokens} tokens ({u.input_tokens} in, {u.output_tokens} out), {u.requests} model calls")
+        elif command in (registered := specialist_commands(runtime.specialists)):  # CR-23.8
+            write(run_command(registered[command], runtime.context, argument))
         elif line.startswith("/"):
             write(f"Unknown command {line}. {HELP}")
         else:

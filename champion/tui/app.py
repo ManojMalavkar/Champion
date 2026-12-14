@@ -42,7 +42,7 @@ from textual.widgets import Button, TabbedContent, TabPane
 from champion.chat import answer, describe_error, format_event
 from champion.core.hooks import ToolEvent
 from champion.agents.orchestrator import DECLINED_ANSWER
-from champion.tui.commands import SlashCommand, parse as parse_command
+from champion.tui.commands import SlashCommand, parse as parse_command, specialist_slash_commands
 from champion.tui.conversation import (BUSY_HINT, HINT, SEND_LABEL, STOP_LABEL, ActionBlock, ApprovalScreen,
                                        ChatInput, ConversationView, HintBar, SlashSuggestions, TeeRuntime,
                                        WelcomeCard, command_word)
@@ -206,6 +206,9 @@ class ChampionApp(App):
     def command_note(self, text: str) -> None:
         self.base_query(ConversationView).add_note(text, "unavailable")
 
+    def specialist_note(self, text: str) -> None:  # CR-23.8: the answer of /accept, /library, ...
+        self.base_query(ConversationView).add_note(text)
+
     def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated) -> None:
         """Back on Conversation the input gets the focus; on other tabs the hidden input lets it go."""
         chat_input = self.base_query(ChatInput)
@@ -308,6 +311,12 @@ class ChampionApp(App):
             command, argument = parsed
             view.add_user(text)
             command.handler(self, argument)
+            return
+        name, _, argument = text.strip().partition(" ")
+        registered = {c.name: c for c in specialist_slash_commands(self.runtime)}  # CR-23.8
+        if name.lower() in registered and "\n" not in text.strip():
+            view.add_user(text)
+            registered[name.lower()].handler(self, argument.strip())
             return
         word = command_word(text)
         if word in ("/exit", "/quit"):

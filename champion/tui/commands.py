@@ -61,6 +61,18 @@ REGISTRY: tuple[SlashCommand, ...] = (
 )
 
 
+def specialist_slash_commands(runtime: Any) -> tuple[SlashCommand, ...]:
+    """CR-23.8: the commands the enabled specialists register (/accept, /library), run on the core."""
+    from champion.specialists.commands import run_command, specialist_commands
+
+    def make(command):
+        def handler(app: Any, argument: str) -> None:
+            app.specialist_note(run_command(command, app.runtime.context, argument))
+        return handler
+    found = specialist_commands(getattr(runtime, "specialists", ()))
+    return tuple(SlashCommand(c.name, c.description, make(c)) for c in found.values())
+
+
 def find(name: str) -> SlashCommand | None:
     return next((command for command in REGISTRY if command.name == name.lower()), None)
 
