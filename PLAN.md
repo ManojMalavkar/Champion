@@ -2840,6 +2840,24 @@ Progress (14 Dec 2026, serverless; user go 13 Dec; autonomy off; no checklist-dr
   scripts; keyread refused by the static check before the prompt; escape write refused). Note: auto runs keep
   audit decision "allow"; the auto decision is in run.json "authorization" and the tool output line.
 Suite after step 12: 1407 passed, 7 skipped (serverless).
+T1.5a Linux acceptance, partial review L1-L5 (14 Dec 2026, evidence t15a_evidence_L1_L5, commit 0a8e04b):
+* L1 PASS: 1414 passed, 1 warning (371.8 s); doctor: off "every run asks", on "autonomous inside the OS sandbox
+  for: run_pydyna_script, run_model_script; DPF runs always ask".
+* L2 PASS (one sub-check open): /library empty first; Q1 used 3 of 3 runs (26913f36 INVALID - line field;
+  b1469346 VALID but 5/6, MID 2 missing; 3ff7d421 6/6); 144742 tokens / 10 calls; every /accept answer as
+  specified (no args, 1234, 26913f36 refused "no passed run", accepted, already accepted); modes 700 / 600.
+  L2b non-acceptor NOT DONE (the chat was only started and left).
+* L3 PASS: library_search + library_use 3ff7d421 reused, ran with a prompt, ACCEPTED shown; changed file ->
+  de4fb8e5 NOT ACCEPTED; tampered entry -> /accept "Not accepted: TAMPERED"; restore worked (later loads ok).
+* L4 PASS: model_test_deck (3 file_create approvals: "changes an engineering model"), "Sandbox test: PASSED on
+  materials_v1 ... 4/4 exact", /library TESTED, engineering NOT VERIFIED.
+* L5a PASS: "Reference values: DIFFERENT on t15a_reference_bad ... 5/6 exact", no verification. L5b (ref_ok,
+  MATCHED) NOT DONE: L5b_chat.txt holds the evidence collection, not the chat.
+* Findings: (1) a valid result.json can still miss records (b1469346: 5/6) - EXECUTION_PASSED is not
+  completeness; only reference / test decks catch it. (2) The run's "Script library:" line is written before
+  the test record of the same run, so it lacks TESTED in that run (shown from the next run on). (3) The shared
+  audit DB has 3 other answers in the window (#8-#10, EJ_ICE model, not part of the guide): #10 325669 tokens /
+  22 calls (above max_turn_tokens 300000) and ~40 model_files calls guessing file names - to be checked.
 Future: DPF isolation (U1 c / U2): DPF server and sandbox in one network namespace that reaches only the server,
 server reads limited to the bound inputs; security tests; then DPF tools may enter autonomous_tools.
 
