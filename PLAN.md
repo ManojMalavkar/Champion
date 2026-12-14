@@ -2979,6 +2979,7 @@ T8.9, PyDyna T1.9a-d, Skills, ANSA notes), not built.
   when safe; a checklist execution budget separate from the three-run repair limit; every item PASSED / FAILED /
   NOT APPLICABLE / NOT VERIFIED / NOT CHECKED with source reference and execution evidence; read-only first
   (corrections later). Detailed design reviewed with the user after Phase V passes.
+* Phase V Linux test commit: ee9be7d on work/model-check (or this PLAN commit after it); suite 1413 passed, 7 skipped (serverless, twice).
 Linux checks after MC6 (user): a real deck with a known missing material reference: check, proposal,
 "no" (nothing changed), then "yes" (one approval per change), recheck clean, /undo restores the deck;
 with memory on, /memory checks lists both runs with different fingerprints.
