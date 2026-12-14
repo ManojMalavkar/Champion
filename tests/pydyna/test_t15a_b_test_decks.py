@@ -50,7 +50,8 @@ def test_a_wrong_result_on_a_test_deck_fails_the_test(tmp_path):
 def test_the_user_model_gives_no_test_line(tmp_path):
     ctx, work, model, *_ = setup(tmp_path, script=HELPER_SCRIPT)
     out = call(ctx, "extract_materials.py", [f"model={model / 'main.k'}"])
-    assert "Run: PASSED" in out and "Sandbox test:" not in out and "Reference values:" not in out
+    assert "Run: PASSED" in out and "Sandbox test: PASSED" not in out and "Reference values: MATCHED" not in out
+    assert "Sandbox test: NOT PERFORMED (no trial run" in out  # T1.5a-G: shown with its reason
 
 
 def test_install_never_overwrites(tmp_path):

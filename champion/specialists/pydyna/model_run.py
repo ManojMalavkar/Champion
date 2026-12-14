@@ -343,9 +343,44 @@ def check_result(context, run, record):
         except (OSError, ValueError):
             results = None
     library += trial_lines(context, record, results if isinstance(results, dict) else None)
+    library += evidence_lines(context, record, library)  # T1.5a-G: every status line, NOT PERFORMED with a reason
     if start is not None and library:
         remember_result_notices(context, "latest-check-status", [*lines[start:], *library])
     return ok, [*lines, *library, *history_lines(context, run, record, schema)]
+
+
+def evidence_lines(context, record, shown) -> list[str]:
+    """T1.5a-G (AC7, AC8): the status lines that are not already shown - built from run.json and the library's
+    records (trusted code), never from result.json or the model."""
+    from champion.specialists.pydyna.library import LibraryError, library_for, script_id_of, verified
+
+    entry = None
+    library = library_for(context)
+    if library is not None and record.get("sha256"):
+        try:
+            entry = library.load(script_id_of(str(record.get("script"))), str(record["sha256"]))
+        except LibraryError:
+            entry = None
+    records = (entry or {}).get("records") or {}
+    lines = []
+    if not any(line.lstrip().startswith("Sandbox test:") for line in shown):
+        tests = [r for r in records.get("test") or [] if r.get("outcome") == "passed"]
+        lines.append(f"  Sandbox test: PASSED earlier on {tests[-1].get('deck')} ({tests[-1].get('at', '')[:10]}, "
+                     "this exact version)" if tests else
+                     "  Sandbox test: NOT PERFORMED (no trial run of this version on a Champion test deck)")
+    if not any(line.lstrip().startswith("Reference values:") for line in shown):
+        checks = [r for r in records.get("verification") or [] if verified(r)]
+        lines.append(f"  Reference values: MATCHED earlier on {checks[-1]['evidence'].get('reference')} "
+                     f"(method level; provenance {checks[-1]['evidence'].get('provenance')}; tolerance "
+                     f"{checks[-1]['evidence'].get('tolerance')}) - not a verification of this model's results"
+                     if checks else "  Reference values: NONE (no reference deck with known values for this method)")
+    reads = record.get("read_files") or {}
+    paths = reads.get("paths") or []
+    lines.append(f"  File reads logged: {len(paths)} file(s) (partial: Python-level opens only; native code and "
+                 "server reads are not seen)" if reads else "  File reads logged: NOT AVAILABLE (no read log)")
+    if entry is None and not any("Script library:" in line for line in shown):
+        lines.append("  Script acceptance: NOT ACCEPTED (not in the script library)")
+    return lines
 
 
 # Platform review: only what this implementation knows for certain; program / release / variant / load case
