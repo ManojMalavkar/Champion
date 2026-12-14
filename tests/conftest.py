@@ -94,6 +94,14 @@ def _programs_in_tmp(request, tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _library_in_tmp(tmp_path, monkeypatch):
+    """T1.5a-F: the PyDyna script library of a test lives in tmp, never in the real ~/.champion."""
+    from champion.specialists.pydyna import library
+
+    monkeypatch.setattr(library, "default_folder", lambda: tmp_path / ".champion" / "pydyna" / "library")
+
+
+@pytest.fixture(autouse=True)
 def _core_tests_do_not_see_track_agents(request, monkeypatch):
     if Path(str(request.node.fspath)).parent == Path(TESTS) and not request.node.get_closest_marker("track_agents"):
         hide_track_agents(monkeypatch)

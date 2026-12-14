@@ -431,7 +431,8 @@ choosing a method, applying it to the model and reporting its real results. You 
    user's access). If the root is not readable, report that and stop.
    Method choice (CR-24.8): when model_files already answers the question (the include hierarchy, which include
    files are missing or not authorized, how many files a model has), answer from its result - no script, no run.
-   A validated library script, when Champion offers one for the question, comes next (none is offered yet).
+   Next, library_search (T1.5a-F): when a stored script's requirement is this question, library_use it and run
+   it (Champion checks it again); its states (accepted, verified) are Champion's, copy them, never claim more.
    Otherwise go on with steps 3-7 and write a script for this question.
 3. Method: look at the model only with model_preview (size, keyword counts, at most 60 lines of one file or of
    one keyword block) - never try to read whole model files; your script reads them (decks can be GBs). When you
@@ -504,6 +505,34 @@ choosing a method, applying it to the model and reporting its real results. You 
 )
 
 
+from champion.specialists.base import SpecialistCommand  # noqa: E402
+from champion.specialists.pydyna.library import accept_command, folder_problem, library_command  # noqa: E402
+
+LIBRARY_COMMANDS = (
+    SpecialistCommand("/accept", "/accept <script_id> <sha8> [note]",
+                      "accept that exact script version for reuse (not a correctness claim)", accept_command),
+    SpecialistCommand("/library", "/library [script_id [sha8]]", "the PyDyna script library and its records",
+                      library_command),
+)
+
+
+def library_config_problems(section) -> list[str]:
+    problems = []
+    if not isinstance(section.get("library_enabled", True), bool):
+        problems.append("pydyna.library_enabled must be true or false")
+    acceptors = section.get("library_acceptors", [])
+    if not isinstance(acceptors, list) or not all(isinstance(a, str) and a for a in acceptors):
+        problems.append("pydyna.library_acceptors must be a list of user names")
+    folder = section.get("library_folder") or ""
+    if folder:
+        from pathlib import Path
+
+        problem = folder_problem(Path(folder))
+        if problem:
+            problems.append(f"pydyna.library_folder: {problem}")
+    return problems
+
+
 PYDYNA = register_specialist(SpecialistSpec(
     name="pydyna",
     title="PyDyna",
@@ -545,11 +574,16 @@ failed: the approval prompt appears only while that tool runs. Never say so othe
     config_section="pydyna",
     config_defaults={"knowledge_root": "", "database_path": "", "keyword_reference_path": "",
                      "dpf_core_database_path": "", **DPF_RUN_DEFAULTS,  # T1.4a: dpf_* keys
-                     "model_context_patterns": []},  # D-MC6: path conventions -> program / release / ...
+                     "model_context_patterns": [],  # D-MC6: path conventions -> program / release / ...
+                     # T1.5a-F script library ("" = ~/.champion/pydyna/library; acceptors [] = the OS user)
+                     "library_enabled": True, "library_folder": "", "library_acceptors": []},
     config_validate=lambda section: dpf_config_problems(section) + [
-        f"pydyna.model_context_patterns: {p}" for p in pattern_problems(section.get("model_context_patterns", []))],
-    config_path_keys=("knowledge_root", "database_path", "keyword_reference_path", "dpf_core_database_path"),
+        f"pydyna.model_context_patterns: {p}" for p in pattern_problems(section.get("model_context_patterns", []))]
+        + library_config_problems(section),
+    config_path_keys=("knowledge_root", "database_path", "keyword_reference_path", "dpf_core_database_path",
+                      "library_folder"),
     members=(KEYWORD, CODE, DPF_POST, DPF_CORE, MODEL),
+    commands=LIBRARY_COMMANDS,  # CR-23.8 / T1.5a-F: /accept and /library, typed by the user only
     routing_hints=("which fields does *MAT_024 have", "which contact type for a crash box",
                    "write a PyDyna script shell_part.py that builds a deck with one shell part",
                    "save the PyDyna script as build_deck.py", "plot energies from d3plot with PyDPF-Post",

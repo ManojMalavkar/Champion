@@ -333,7 +333,11 @@ def check_result(context, run, record):
         remember_result_notices(context, "latest-check-status", lines[start:])
     first = lines[0] if lines else ""
     schema = "valid" if ok or "reports status failed" in first else "missing" if "MISSING" in first else "invalid"
-    return ok, [*lines, *history_lines(context, run, record, schema)]
+    from champion.specialists.pydyna.library import record_run  # T1.5a-F: the version and its execution record
+    library = record_run(context, record, passed=ok, schema=schema)
+    if start is not None and library:
+        remember_result_notices(context, "latest-check-status", [*lines[start:], *library])
+    return ok, [*lines, *library, *history_lines(context, run, record, schema)]
 
 
 # Platform review: only what this implementation knows for certain; program / release / variant / load case
@@ -344,7 +348,9 @@ HISTORY_CONTEXT = {"solver": "LS-DYNA", "preprocessor": "PyDyna"}
 def record_failure(context, run, record):
     """CR-MC7 after_failure: a run that exited non-zero or hit the time limit is evidence too (result schema
     \"not_checked\", the error from Champion's run record and run.log). Memory off: nothing."""
-    return history_lines(context, run, record, "not_checked")
+    from champion.specialists.pydyna.library import record_run  # T1.5a-F: a failed run is a record too
+    return [*record_run(context, record, passed=False, schema="not_checked"),
+            *history_lines(context, run, record, "not_checked")]
 
 
 def history_lines(context, run, record, schema) -> list[str]:
