@@ -2832,6 +2832,13 @@ Progress (14 Dec 2026, serverless; user go 13 Dec; autonomy off; no checklist-dr
   PASSED earlier / NOT PERFORMED + reason), Reference values (MATCHED / DIFFERENT / MATCHED earlier at method
   level / NONE + reason), File reads logged (partial), acceptance (3 tests).
 * step 16: Linux procedure docs/acceptance/t15a-linux.md (L1-L8); autonomy only after it passes (AC11).
+  14 Dec 2026: docs/acceptance/t15a-linux.md rewritten as the complete copy-paste guide (environment, kit data
+  via am5.py make, temporary config copies with their own library folder, L1-L8 with expected lines and pass /
+  fail rules, reuse, tamper, test deck, reference deck ok / bad, keyread / escape / DPF computed path / grant
+  expiry / session grant, autonomy on / sandbox none / reviewer off, evidence and packaging, cleanup). Helper
+  scripts dry-run on serverless (config variants load; manifest, tamper/restore, key-leak and authorization
+  scripts; keyread refused by the static check before the prompt; escape write refused). Note: auto runs keep
+  audit decision "allow"; the auto decision is in run.json "authorization" and the tool output line.
 Suite after step 12: 1407 passed, 7 skipped (serverless).
 Future: DPF isolation (U1 c / U2): DPF server and sandbox in one network namespace that reaches only the server,
 server reads limited to the bound inputs; security tests; then DPF tools may enter autonomous_tools.
