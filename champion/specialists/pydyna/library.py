@@ -376,10 +376,26 @@ def record_run(context, record: dict, *, passed: bool, schema: str, tool: str = 
             "run_folder": record.get("run_folder"), "static_errors": 0,
             "static_findings": len(record.get("findings") or []),
             "model_fingerprint": identity.get("fingerprint"), "model_complete": identity.get("complete"),
-            "model_root": identity.get("root"), "review": (record.get("review") or {}).get("decision")})
+            "model_root": identity.get("root"), "review": (record.get("review") or {}).get("decision"),
+            # Phase R (O1): the versions the run's interpreter had, as measured once for run.json (CR-MC8);
+            # "dependencies" above stays the reuse-compatibility key (Champion's Python, T1.5a-F)
+            "environment": record.get("environment")})
     except (LibraryError, OSError, UnicodeDecodeError) as exc:
         return [f"  Script library: not recorded ({str(exc)[:200]})"]
-    return [f"  Script library: {status_line(entry)}"]
+    lines = [f"  Script library: {status_line(entry)}"]
+    differ = version_difference(entry.get("dependencies") or {}, record.get("environment") or {})
+    if differ:
+        lines.append(f"  Script library: the run's interpreter has other versions than Champion's: {differ}")
+    return lines
+
+
+def version_difference(dependencies: dict, environment: dict) -> str:
+    """'' or "name: Champion x, run y; ..." for the tracked packages both name (Phase R, O1)."""
+    packages = dict(environment.get("packages") or {})
+    if environment.get("python"):
+        packages["python"] = environment["python"]
+    return "; ".join(f"{name}: Champion {dependencies[name]}, run {packages[name]}" for name in sorted(dependencies)
+                     if name in packages and packages[name] != dependencies[name])
 
 
 # ---------------------------------------------------------------------- user commands (CR-23.8 handlers)

@@ -2959,6 +2959,26 @@ trace check -> correction -> recheck; CR-MC8 package versions); infer_context(ex
 sources (confirmed identities, verified metadata); Linux validation checklist docs/acceptance/mc-linux-validation.md
 (gate for Memory Stage B); API Experience Learning reviewed and planned (platform-architecture section 10; Memory
 T8.9, PyDyna T1.9a-d, Skills, ANSA notes), not built.
+14 Dec 2026 (user, Phase R / V / C plan approved; C only after V passes and a detailed review):
+* Phase R DONE (work/model-check, not merged into main): main 44cd1e7 merged (no text conflicts). Ownership: the
+  script library (T1.5a-F) owns script versions, acceptance and verification evidence; memory check history owns
+  checks, findings, corrections, rechecks, decisions; linked by script SHA-256 + run folder (execution id),
+  neither copies the other's states. O2: one rule for the engineering request (model_trace.engineering_request =
+  task_request, else the message; CR-24.2) for run.json request, check-history requests and context words
+  (plus the latest message when it differs). O1: the run interpreter's versions are measured once (CR-MC8,
+  run.json environment) and referenced by the library's execution record; library "dependencies" stays its
+  reuse key; one package list (library.TRACKED_PACKAGES); a line when Champion's and the run's versions differ.
+  Combined test tests/pydyna/test_t15a_mc_library_memory.py (check, library records, check history, rejected and
+  approved correction in separate turns, recheck, undo, request kept across "yes").
+* Phase V prepared: docs/acceptance/t15a-mc-linux.md = t15a-linux.md L1-L8 unchanged + deltas (branch checkout,
+  config_t15a_mem.yaml with memory on, real-model copy, M1-M6 between L7 and L8, two-store link check,
+  evidence). The user's config.yaml is never edited (autonomy off). mc-linux-validation.md superseded.
+* Phase C (personal checklists) approved in direction, NOT started: YAML first, Excel import later; items keep
+  version, owner, source, applicability, severity, acceptance criteria, checking method, methodology reference
+  (Markdown first, Skills later); incremental processing of large models and reuse of include-file scan results
+  when safe; a checklist execution budget separate from the three-run repair limit; every item PASSED / FAILED /
+  NOT APPLICABLE / NOT VERIFIED / NOT CHECKED with source reference and execution evidence; read-only first
+  (corrections later). Detailed design reviewed with the user after Phase V passes.
 Linux checks after MC6 (user): a real deck with a known missing material reference: check, proposal,
 "no" (nothing changed), then "yes" (one approval per change), recheck clean, /undo restores the deck;
 with memory on, /memory checks lists both runs with different fingerprints.

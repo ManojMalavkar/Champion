@@ -199,7 +199,7 @@ Two concepts, never merged:
 | Knowledge (Platform, `champion/knowledge`) + specialist catalogs | API Knowledge | `api_catalog.py` (installed ansys-dyna-core, version, signatures, no import), `pydyna_api` / `lsdyna_keywords` / `pydpf_*` collections, `lookup_api` | experiences |
 | Specialists (PyDyna; later ANSA, META, PRIMER) | generation, validation, execution for one software; their catalog and validator | `api_check.check_source` (unknown member / call = error against the installed catalog), run tools, run folders | storage of experiences |
 | Memory | API Experience records, their status and links | run evidence only (below) | API facts, scripts |
-| Script library (per specialist today) | validated reusable implementations | `templates.py`: immutable, SHA-256, `provenance`, `checked_with` versions, tests | workflows |
+| Script library (PyDyna `library.py`, T1.5a-F; `templates.py` = checked starters) | script versions (id + SHA-256), execution / test / verification / acceptance records, states up to ENGINEERING_VERIFIED / ACCEPTED | `library.py` store `~/.champion/pydyna/library` (HMAC), `/library`, `/accept`, `library_search`; linked to check history by SHA-256 + run folder (Phase R, 14 Dec) | findings, corrections, rechecks (memory) |
 | Skills | reusable multi-step workflows built on library scripts | plan only | single scripts |
 | Orchestrator | retrieval before generation, capability selection | routing only | storing |
 

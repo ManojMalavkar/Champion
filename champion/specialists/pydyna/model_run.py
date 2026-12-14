@@ -32,7 +32,8 @@ from pathlib import Path
 
 from champion.engineering.context import ASK_KEYS, describe_context, infer_context  # D-MC6
 from champion.memory.storage import cut, redact
-from champion.specialists.pydyna.model_trace import note_run
+from champion.specialists.pydyna.library import TRACKED_PACKAGES
+from champion.specialists.pydyna.model_trace import context_words, engineering_request, note_run
 from champion.execution.scripts import Finding, default_reviewer, host_python, make_script_tool
 from champion.policy.scope import PolicyDenied
 from champion.specialists.pydyna.model_files import (DENIED, MISSING, NOT_FILE, OK, REPEATED, describe,
@@ -87,7 +88,7 @@ def expand(context, inputs: dict):
                     "incomplete": [f"identity not computed: {type(exc).__name__}: {str(exc)[:200]}"]}
     lines.append(describe_identity(identity))
     try:  # D-MC6: context only from the user's words and the configured path conventions; never blocks
-        model_context = infer_context(readable[0].path, getattr(context, "user_request", "") or "",
+        model_context = infer_context(readable[0].path, context_words(context),
                                       context.config.get("pydyna.model_context_patterns") or [])
     except Exception as exc:  # noqa: BLE001
         model_context = {"values": {}, "sources": {}, "conflicts": {}, "missing": list(ASK_KEYS),
@@ -390,7 +391,7 @@ def evidence_lines(context, record, shown) -> list[str]:
 HISTORY_CONTEXT = {"solver": "LS-DYNA", "preprocessor": "PyDyna"}
 
 
-PACKAGES = ("ansys-dyna-core", "numpy")  # CR-MC8: versions kept in run.json "environment" (API evidence)
+PACKAGES = TRACKED_PACKAGES  # CR-MC8: the library's list (one list); the run interpreter's versions -> run.json
 
 
 def record_failure(context, run, record):
@@ -404,7 +405,7 @@ def record_failure(context, run, record):
 def history_lines(context, run, record, schema) -> list[str]:
     try:  # traceability in the run folder itself, memory on or off (written into run.json after this hook)
         identity = (record.get("input_facts") or {}).get("model_identity") or {}
-        record["request"] = cut(redact(getattr(context, "user_request", "") or ""), 4000)
+        record["request"] = cut(redact(engineering_request(context)), 4000)  # CR-24.2 task, not "yes"
         record["trace"] = note_run(context, identity.get("root") or "", record.get("script") or "", str(run))
     except Exception as exc:  # noqa: BLE001 - never fails the check
         record["trace"] = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
@@ -416,7 +417,7 @@ def history_lines(context, run, record, schema) -> list[str]:
         known = ((record.get("input_facts") or {}).get("model_context") or {}).get("values") or {}
         run_id = memory.check_run(record, data, schema, context={**known, **HISTORY_CONTEXT}, capability="model_check",
                                   implementation="pydyna.run_model_script",
-                                  request_text=getattr(context, "user_request", "") or "")
+                                  request_text=engineering_request(context))
     except Exception as exc:  # noqa: BLE001 - a history problem never fails the check
         memory.problem(f"check history: {type(exc).__name__}: {exc}")
         run_id = None

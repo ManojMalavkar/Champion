@@ -7,6 +7,7 @@ from importlib import metadata
 
 from champion.engineering.context import infer_context
 from champion.execution.scripts import package_versions
+from champion.specialists.pydyna.library import TRACKED_PACKAGES
 from test_m3_scripts import runs
 from test_t15a_mc_check_memory import check, correction, make
 from test_t15a_mc_correction import call
@@ -29,7 +30,7 @@ def test_the_run_folders_link_check_correction_and_recheck_without_memory(tmp_pa
     environment = second["environment"]
     assert environment["python"] == sys.version.split()[0]
     assert environment["packages"]["numpy"] == metadata.version("numpy")
-    assert set(environment["packages"]) == {"ansys-dyna-core", "numpy"}
+    assert set(environment["packages"]) == set(TRACKED_PACKAGES)  # Phase R: the script library's list
 
 
 def test_a_check_of_another_model_is_not_a_recheck(tmp_path):

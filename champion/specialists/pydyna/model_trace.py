@@ -42,3 +42,18 @@ def note_run(context: Any, root: str, script: str, run_folder: str) -> dict:
     trace["runs"].append({"root": str(root), "script": name, "run_folder": str(run_folder),
                           "corrections_seen": len(trace["corrections"])})
     return {"recheck_of": previous["run_folder"] if previous else None, "corrections_since": corrections}
+
+
+def engineering_request(context: Any) -> str:
+    """The engineering request being worked on: CR-24.2 ``task_request`` (kept when the message only confirms
+    it, e.g. "yes"), else the message itself. Same rule as the script library's requirement (T1.5a-F)."""
+    return (getattr(context, "task_request", "") or getattr(context, "user_request", "") or "").strip()
+
+
+def context_words(context: Any) -> str:
+    """Text the model context is read from: the request, plus the latest message when it differs (an answer to
+    Champion's question, e.g. "release R07")."""
+    request = engineering_request(context)
+    latest = (getattr(context, "user_request", "") or "").strip()
+    return request if latest in ("", request) else f"{request}\n{latest}"
+
