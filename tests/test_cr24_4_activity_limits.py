@@ -136,3 +136,43 @@ def test_other_inputs_are_another_call(context):
     a = call(context, not_run, {"path": "model_x.py", "requested_inputs": ["model=/a/main.k"]})
     b = call(context, not_run, {"path": "model_x.py", "requested_inputs": ["model=/b/main.k"]})
     assert a.startswith("Not run:") and b.startswith("Not run:")
+
+
+def test_cr24_9_model_replay_bounds_aged_lookup_context():
+    """Replay the observed sizes, not invented live usage. Keep latest evidence and all result output."""
+    import copy
+    import json
+    from agents.run_config import ModelInputData, CallModelData
+    from champion.specialists.pydyna import MODEL
+
+    config = orch.nested_run_config(None, MODEL)
+    callback = config.call_model_input_filter
+    assert callback is not None, "Model has no per-call context compaction"
+    sizes = [2346, 7768, 12000, 3035]
+    history, before, after = [], 0, 0
+    for i in range(18):
+        name = "lookup_keyword" if i < 4 else "model_preview"
+        size = sizes[i] if i < 4 else 4000
+        history += [{"type": "function_call", "name": name, "arguments": json.dumps({"index": i}), "call_id": str(i)},
+                    {"type": "function_call_output", "call_id": str(i), "output": (f"evidence-{i} " * size)[:size]}]
+        original = copy.deepcopy(history)
+        result = callback(CallModelData(ModelInputData(copy.deepcopy(history), "engineering instructions"), None, None))
+        before += len(json.dumps(history))
+        after += len(json.dumps(result.input))
+        assert history == original and result.input[-1] == history[-1]
+        assert [x.get("call_id") for x in result.input] == [x.get("call_id") for x in history]
+    assert after < before * .55, (before, after)
+    result_item = {"type": "function_call_output", "call_id": "run", "output": "result.json: checked\n" + "N" * 30000}
+    protected = history + [{"type": "function_call", "name": "run_model_script", "arguments": "{}", "call_id": "run"}, result_item]
+    result = callback(CallModelData(ModelInputData(protected, "general engineering"), None, None))
+    assert result.input[-1] == result_item and result.instructions == "general engineering"
+
+
+def test_cr24_9_model_instructions_prefer_compact_layout_and_script_repair():
+    from champion.specialists.pydyna import MODEL
+    instructions = MODEL.instructions
+    assert "keyword_fields before lookup_keyword" in instructions
+    assert "Reuse" in instructions and "expected_sha256" in instructions
+    assert "Do not repeat identical model_preview" in instructions
+    assert "nodes, elements" in instructions or "any engineering" in instructions
+

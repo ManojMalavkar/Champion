@@ -74,3 +74,54 @@ def test_a_confirmation_never_overrides_a_reviewer_refusal(tmp_path):
     again = run_script(ctx, "job.py", spec)
     assert "A confirmation does not override a reviewer refusal" in again and "reads ~/.ssh/id_rsa" in again
     assert len(model.calls) == 1 and asked == []  # no new review, no prompt, nothing ran
+
+
+# CR-24.10: a confirmation must bypass both routing models, not just keep task_request.
+def test_cr24_10_confirmation_reaches_original_member_without_routing_models(tmp_path):
+    import asyncio
+    from champion.specialists.base import SpecialistSpec
+    from test_cr16_direct_route import make_config, runtime
+
+    member = SpecialistSpec(name="cr2410_model", title="Model", description="Model", instructions="Answer",
+                            route_patterns=(r"(?i)materials",))
+    group = SpecialistSpec(name="cr2410_pydyna", title="PyDyna", description="Group", instructions="Route",
+                           route_patterns=(r"(?i)materials",), members=(member,))
+    top, parent, specialist = FakeModel([text("CHAMPION REWRITE")]), FakeModel([text("GROUP REWRITE")]), FakeModel([text("SIX MATERIALS")])
+    rt = runtime(make_config(tmp_path), top, [group], {group.name: parent, member.name: specialist})
+    begin_turn(rt.context, TASK)
+    rt.context.task_runs.append("earlier-run")
+    rt.context.declined = {"run_model_script"}  # previous turn's no is not this turn's approval
+    confirmation = "sorry, typo, I wanted to say yes"
+    result = asyncio.run(rt.ask(confirmation))
+    assert top.calls == [] and parent.calls == [], "confirmation fell back to a routing LLM"
+    assert len(specialist.calls) == 1 and TASK in str(specialist.calls[0]["input"])
+    assert rt.context.user_request == confirmation and rt.context.task_request == TASK
+    assert rt.context.task_runs == ["earlier-run"] and "SIX MATERIALS" in result.text
+    assert result.verbatim
+    assert "the user confirmed this earlier request" in str(specialist.calls[0]["input"])
+
+
+def test_cr24_9_a_confirmation_names_the_existing_task_script_and_a_new_task_forgets_it(tmp_path):
+    from champion.core.requests import confirmation_note
+    config, work = make(tmp_path)
+    ctx = ChampionContext.from_config(config, level="1.2", audit=AuditLog())
+    begin_turn(ctx, TASK)
+    assert confirmation_note(ctx) == ""
+    ctx.task_script = {"path": str(work / "model_materials.py"), "sha256": "ab" * 32}
+    begin_turn(ctx, "sorry, typo, I wanted to say yes")
+    note = confirmation_note(ctx)
+    assert "model_materials.py" in note and "ab" * 32 in note and "do not write a new script" in note
+    assert "not typed by the user" in note
+    begin_turn(ctx, "Show the include hierarchy of /data/am5/model/main.k")
+    assert confirmation_note(ctx) == "" and ctx.task_script is None
+
+
+def test_cr24_9_a_declined_run_still_records_the_task_script(tmp_path):
+    ctx, spec, model, asked = setup_run(tmp_path, [ALLOW])
+    ctx.approver = lambda request: False
+    begin_turn(ctx, "Write done into out.txt with a script and run it")
+    from champion.policy.scope import PolicyDenied
+    with pytest.raises(PolicyDenied, match="did not approve"):
+        run_script(ctx, "job.py", spec)
+    assert ctx.task_script and ctx.task_script["path"].endswith("job.py") and len(ctx.task_script["sha256"]) == 64
+

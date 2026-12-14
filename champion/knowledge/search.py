@@ -65,7 +65,8 @@ def search(config: Any, agent: str, collection: str, text: str, n_results: int =
     found = target(config, agent, collection)
     max_results, factor = _limits(config)
     n = max(1, min(int(n_results or 8), max_results))
-    vector = embedder_for(found.collection.model, bool(config.get("knowledge.offline", True))).embed([text])[0]
+    vector = embedder_for(found.collection.model, bool(config.get("knowledge.offline", True)),
+                          config.get("knowledge.models_dir")).embed([text])[0]
     if len(vector) != found.info.dimension:
         raise KnowledgeError(f"{agent}/{collection}: the model gives vectors of length {len(vector)}, "
                              f"the database has {found.info.dimension}")

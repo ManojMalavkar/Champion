@@ -122,7 +122,8 @@ def test_tui_question_right_answer_left_no_labels(tmp_path):
         assert reply.message == no_tool("**Found** 4 duplicate PART IDs.")
         assert reply.region.x < user.region.x + user.region.width - len(user.message)  # answer starts further left
         notes = [n.message for n in items(app, NoteLine)]
-        assert notes == ["[120 tokens, 1 model call(s)]"]  # the chat's own tokens line
+        assert len(notes) == 1 and notes[0].startswith("[120 tokens, 1 model call(s)]")  # the chat's tokens line
+        assert " Answer record: #" in notes[0]  # CR-24.11: with the audit record of the answer
         shown = " ".join([user.message, reply.message, *notes])
         assert "you>" not in shown and "champion>" not in shown  # no speaker labels
         assert items(app, ActionBlock) == []  # no tool call, no action block

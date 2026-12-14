@@ -609,6 +609,63 @@ def input_paths(text: str) -> list[str]:
     return literal_paths(text)
 
 
+DPF_PATH_CALLS = {"DataSources": (0, "result_path"), "set_result_file_path": (0, "filepath"),
+                  "add_file_path": (0, "filepath"), "Model": (0, "data_sources"),
+                  "load_simulation": (0, "data_sources"), "add_upstream": (None, None)}
+
+
+def computed_dpf_paths(text: str) -> list[str]:
+    """T1.5a-D (U2): DPF calls whose result-file path is not a string literal (a computed path), as
+    "line N: call(...)". The DPF server opens these paths itself, outside the sandbox and the guard, so only
+    literal paths (checked against the user's access before the prompt) are allowed - also with a yes."""
+    import ast
+
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []  # check_dpf_script reports it
+
+    def literal(arg) -> bool:  # "x", Path("x"), str(Path("x")), or a module-level name bound once to one
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            return True
+        if isinstance(arg, ast.Name):
+            return arg.id in constants
+        if isinstance(arg, ast.Call) and len(arg.args) == 1 and not arg.keywords:
+            name = arg.func.attr if isinstance(arg.func, ast.Attribute) else getattr(arg.func, "id", "")
+            return name in ("str", "Path", "PurePath", "PosixPath") and literal(arg.args[0])
+        return False
+
+    assigned: dict[str, int] = {}
+    for node in ast.walk(tree):  # a name assigned more than once anywhere is not a constant
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(
+            node, (ast.AugAssign, ast.AnnAssign, ast.For, ast.NamedExpr)) else []
+        for target in targets:
+            for name in ast.walk(target):
+                if isinstance(name, ast.Name):
+                    assigned[name.id] = assigned.get(name.id, 0) + 1
+    constants: set[str] = set()
+    for node in tree.body:  # module level, in order
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                and assigned.get(node.targets[0].id) == 1 and literal(node.value)):
+            constants.add(node.targets[0].id)
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+        if name not in DPF_PATH_CALLS or DPF_PATH_CALLS[name][0] is None:
+            continue
+        index, keyword = DPF_PATH_CALLS[name]
+        args = [node.args[index]] if len(node.args) > index else []
+        args += [k.value for k in node.keywords if k.arg == keyword]
+        for arg in args:
+            if name in ("Model", "load_simulation") and isinstance(arg, ast.Name):
+                continue  # a DataSources object made earlier (its own call is checked)
+            if not literal(arg):
+                found.append(f"line {node.lineno}: {name}(...) with a computed path")
+    return found
+
+
 def review_facts(paths: list[str]) -> str:
     """M3b.1: what Champion itself does around a DPF run (for the reviewer); no server state, so the review
     record stays the same from run to run."""
@@ -696,6 +753,13 @@ async def run_script(ctx: Any, path: str, audit: dict) -> str:
     if problems:
         raise ToolError("not run: the script does not pass the checks now; fix it first.\n" + "\n".join(problems))
     paths = input_paths(file.read_text(errors="replace"))  # T1.4j
+    computed = computed_dpf_paths(file.read_text(errors="replace"))  # T1.5a-D (U2)
+    if computed:
+        raise ToolError(f"not run: {file.name} gives the DPF server a computed result-file path "
+                        f"({'; '.join(computed[:5])}). The DPF server reads these files itself, outside the sandbox, "
+                        "so only literal paths that Champion checks against your access are allowed - an approval "
+                        "cannot allow this. Write the result-file path as a literal string.")
+    audit["requested_paths"] = paths[:50]  # T1.5a-D: what the DPF server is asked to read (server reads unseen)
     for value in paths:
         try:
             check_path(context.level, context.working_directory, value, "read")

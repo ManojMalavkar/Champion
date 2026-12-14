@@ -21,3 +21,11 @@ pydyna:
   # T1.5a-MC D-MC6: your model path convention -> program / release / variant / iteration / load_case
   # (regular expressions, named groups = context dimensions). Empty: no convention assumed; Champion asks.
   model_context_patterns: []    # e.g. ['/(?P<program>[^/]+)/(?P<release>R\d+)/it(?P<iteration>\d+)/']
+  # T1.5a-F script library: every model script that ran, with its records; /library lists it, /accept accepts a
+  # version (only the users below; acceptance is not a correctness claim). The folder needs a .champion part.
+  library_enabled: true
+  library_folder: ''            # empty: ~/.champion/pydyna/library
+  library_acceptors: []         # empty: the OS user who runs Champion
+  # T1.5a-B: JSON manifests of your reference decks (name, provenance, tolerance, fingerprint, expected); a run on
+  # such a deck gives a method-level verification record (ENGINEERING_VERIFIED only when everything matched)
+  reference_models: []

@@ -115,3 +115,38 @@ class SpecialistHooks(RunHooks):
         recorder = self._recorder(context)
         if recorder:
             await recorder.on_tool_end(context, agent, tool, result)
+
+
+# CR-24.9: descriptive evidence only. Never compact checked results, file hashes/edits,
+# approval decisions, script errors or model_files. General engineering tools stay available.
+COMPACT_EVIDENCE = frozenset({"lookup_keyword", "keyword_fields", "search_keyword", "lookup_api",
+                              "search_pydyna_api", "model_preview"})
+
+
+def compact_model_input(data):
+    """Bound retransmission of older descriptive outputs; keep the newest two in full.
+
+    Operate on copies of request items, not session/audit evidence. Tool-call/output pairs,
+    instructions and user messages are never removed. A marked excerpt is not complete evidence;
+    the agent can request a targeted field/preview again when needed.
+    """
+    from agents.run_config import ModelInputData
+
+    items = data.model_data.input
+    names = {item.get("call_id"): item.get("name") for item in items
+             if isinstance(item, dict) and item.get("type") == "function_call"}
+    eligible = [i for i, item in enumerate(items) if isinstance(item, dict)
+                and item.get("type") == "function_call_output"
+                and names.get(item.get("call_id")) in COMPACT_EVIDENCE]
+    aged = set(eligible[:-2])
+    result = []
+    for i, item in enumerate(items):
+        output = item.get("output") if isinstance(item, dict) else None
+        if (i in aged and isinstance(output, str) and len(output) > 1200
+                and not output.lstrip().startswith(("ERROR:", "BLOCKED:", "STOPPED:", "Not run:"))):
+            text = (output[:1000] + "\n[Champion: older descriptive output excerpted for context efficiency; "
+                    "not complete evidence. Use a targeted keyword_fields/lookup/preview if more is needed.]")
+            result.append({**item, "output": text})
+        else:
+            result.append(item)
+    return ModelInputData(input=result, instructions=data.model_data.instructions)

@@ -62,6 +62,17 @@ class DirectAnswer:
 
 
 @dataclass(frozen=True)
+class SpecialistCommand:
+    """CR-23.8: a slash command a specialist registers (for example /accept, /library). Only the user at the
+    terminal types it: it is never a model tool. ``handler(context, argument) -> text``; Champion writes one
+    audit row (agent \"user\") for every call."""
+    name: str  # "/accept"
+    usage: str  # "/accept <script_id> <sha8>"
+    description: str
+    handler: Callable[[Any, str], str]
+
+
+@dataclass(frozen=True)
 class SpecialistSpec:
     name: str  # config key agents.<name>.enabled and tool name <name>_agent, e.g. "linux_coder"
     title: str  # agent name shown in tool lines and the audit log, e.g. "Linux"
@@ -73,6 +84,7 @@ class SpecialistSpec:
     max_turns: int | None = None  # None = orchestration.specialist_max_turns
     extra: dict[str, Any] = field(default_factory=dict, compare=False)  # for later steps (skills, MCP)
     members: tuple["SpecialistSpec", ...] = ()  # M0: sub-agents of a group (one level only)
+    commands: tuple[SpecialistCommand, ...] = ()  # CR-23.8: slash commands for the user (chat + TUI)
     config_section: str | None = None  # M0: own top-level config section, e.g. "hpc"
     config_defaults: Mapping[str, Any] = field(default_factory=dict, hash=False)  # every key of that section
     config_validate: Callable[[Mapping[str, Any]], list[str]] | None = field(default=None, compare=False)

@@ -32,6 +32,7 @@ from typing import Callable, TextIO
 
 from agents.exceptions import MaxTurnsExceeded
 
+from champion.specialists.commands import help_lines, run_command, specialist_commands  # CR-23.8
 from champion import __version__
 from champion.access_commands import chat_access
 from champion.core.config import ACCESS_LEVELS
@@ -79,7 +80,7 @@ def format_event(event: ToolEvent, orchestrator: str = "Champion") -> str:
     prefix = "  " if event.agent in (orchestrator, "") else f"      {'    ' * depth}[{event.agent}] "
     if event.phase == "start":
         return f"{prefix}-> {event.tool}({event.arguments})"
-    for marker in ("BLOCKED", "ERROR", "STOPPED"):
+    for marker in ("BLOCKED", "ERROR", "STOPPED", "Not run"):  # CR-24.13: "Not run" says why, too
         if event.result_preview.startswith(marker + ":"):
             # CR-24.1: whole first line only (AM5 round 1 showed a header cut after "passed on unchanged by")
             first = event.result_preview.split("\n", 1)[0][:300]
@@ -214,6 +215,14 @@ def undo_command(runtime: ChampionRuntime, argument: str) -> str:
     return report
 
 
+def answer_record_line(turn) -> str:
+    """CR-24.11: one line naming the audit record of the answer just shown (or why there is none)."""
+    if getattr(turn, "answer_id", None) is not None:
+        return f" Answer record: #{turn.answer_id}, SHA-256 {turn.answer_sha256[:16]}"
+    note = getattr(turn, "answer_note", "")
+    return f" Note: {note}" if note else ""
+
+
 async def answer(runtime: ChampionRuntime, text: str, write: Callable[[str], None],
                  show_answer: AnswerPrinter | None = None) -> bool:
     """Run one turn and print it. Returns False if the turn failed.
@@ -240,7 +249,8 @@ async def answer(runtime: ChampionRuntime, text: str, write: Callable[[str], Non
         show_answer(turn.text)
     else:
         write(f"champion> {turn.text}")
-    write(f"  [{turn.usage.total_tokens} tokens, {turn.usage.requests} model call(s)]")
+    # CR-24.11: on the tokens line, the audit record of the answer just shown (checkable by its SHA-256)
+    write(f"  [{turn.usage.total_tokens} tokens, {turn.usage.requests} model call(s)]{answer_record_line(turn)}")
     summary = turn_summary(runtime.context, changes_before)
     if summary:
         write(summary)
@@ -311,7 +321,7 @@ async def chat_loop(runtime: ChampionRuntime, read_line: Callable[[str], str] = 
             break
         command, _, argument = line.partition(" ")
         if line == "/help":
-            write(HELP)
+            write(HELP + ("\n" + "\n".join(help_lines(runtime.specialists)) if help_lines(runtime.specialists) else ""))
         elif command == "/level":
             write(level_command(runtime, argument.strip()))
         elif command == "/access":
@@ -330,6 +340,8 @@ async def chat_loop(runtime: ChampionRuntime, read_line: Callable[[str], str] = 
         elif line == "/usage":
             u = runtime.total_usage
             write(f"{u.total_tokens} tokens ({u.input_tokens} in, {u.output_tokens} out), {u.requests} model calls")
+        elif command in (registered := specialist_commands(runtime.specialists)):  # CR-23.8
+            write(run_command(registered[command], runtime.context, argument))
         elif line.startswith("/"):
             write(f"Unknown command {line}. {HELP}")
         else:

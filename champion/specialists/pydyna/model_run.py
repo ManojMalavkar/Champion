@@ -27,14 +27,16 @@ from __future__ import annotations
 
 import json
 import math
+import os
+from pathlib import Path
 
 from champion.engineering.context import ASK_KEYS, describe_context, infer_context  # D-MC6
 from champion.memory.storage import cut, redact
 from champion.specialists.pydyna.model_trace import note_run
 from champion.execution.scripts import Finding, default_reviewer, host_python, make_script_tool
 from champion.policy.scope import PolicyDenied
-from champion.specialists.pydyna.model_files import (DENIED, MISSING, NOT_FILE, OK, describe, describe_identity,
-                                                     model_identity, model_tree)
+from champion.specialists.pydyna.model_files import (DENIED, MISSING, NOT_FILE, OK, REPEATED, describe,
+                                                     describe_identity, model_identity, model_tree)
 
 SCHEMA_VERSIONS = ("1.0",)
 OUTCOMES = ("passed", "failed", "not_applicable", "not_verified")
@@ -76,11 +78,8 @@ def expand(context, inputs: dict):
     problems = [f for f in files if f.status in (MISSING, DENIED, NOT_FILE)]
     lines = [f"Model files (Champion's include check): {len(readable)} readable and bound to the run, "
              f"{len(problems)} not read"]
-    for f in problems[:50]:
-        lines.append(f"NOT READ [{f.status}]: {f.name} (from {f.included_by} line {f.line}, {f.keyword})"
-                     f"{': ' + _whole(f.reason) if f.reason else ''}")
-    if problems:
-        lines.append("The results above do not include the content of these files: they are INCOMPLETE.")
+    from champion.specialists.pydyna.model_files import unread_notices
+    lines += unread_notices(files)
     try:  # MC3: never blocks the check (D-MC8)
         identity = model_identity(files, timeout_seconds=float(context.config.get("files.model_timeout_seconds") or 600))
     except Exception as exc:  # noqa: BLE001
@@ -94,9 +93,24 @@ def expand(context, inputs: dict):
         model_context = {"values": {}, "sources": {}, "conflicts": {}, "missing": list(ASK_KEYS),
                          "error": f"{type(exc).__name__}: {str(exc)[:200]}"}
     lines += describe_context(model_context)
+    from champion.core.requests import remember_result_notices
+    remember_result_notices(context, str(readable[0].path), [*lines, "Engineering correctness: not verified"])
+    # CR-24.12 (AM5 round 3: a repeated include, status "already listed", was reported as not read): the manifest
+    # says which files the run reads, which entries repeat a file already listed (read once), which are not read.
     tree = json.dumps({"root": readable[0].path, "files": [f.as_dict() for f in files],
+                       "read": [f.path for f in readable],
+                       "repeated": [f.path for f in files if f.status == REPEATED],
+                       "not_read": [{"file": f.name, "status": f.status} for f in problems],
                        "identity": {k: identity[k] for k in ("fingerprint", "complete", "incomplete")}}, indent=1)
-    return bound, {TREE_FILE: tree}, lines, {"model_identity": identity, "model_context": model_context}
+    return (bound, {TREE_FILE: tree, HELPER_FILE: helper_source()}, lines,
+            {"model_identity": identity, "model_context": model_context})
+
+
+HELPER_FILE = "champion_keywords.py"  # CR-24.12: optional keyword-text helper a script may import
+
+
+def helper_source() -> str:
+    return (Path(__file__).parent / "keyword_text.py").read_text(encoding="utf-8")
 
 
 def _finite(value) -> bool:
@@ -184,6 +198,112 @@ def check_problems(checks, model_paths: set[str]) -> list[str]:
     return problems[:20]
 
 
+MAX_SOURCE_RECORDS = 500  # CR-24.12: records with a source keyword card checked per run
+
+
+def source_records(value, out: list) -> list:
+    """Result records that claim a specific source keyword card: an object with a string "keyword", a string
+    "file" and a whole-number "line" (the keyword line). Other results are not checked."""
+    if len(out) >= MAX_SOURCE_RECORDS:
+        return out
+    if isinstance(value, dict):
+        if (isinstance(value.get("keyword"), str) and isinstance(value.get("file"), str)
+                and isinstance(value.get("line"), int) and not isinstance(value.get("line"), bool)):
+            out.append(value)
+        for item in value.values():
+            source_records(item, out)
+    elif isinstance(value, list):
+        for item in value:
+            source_records(item, out)
+    return out
+
+
+def _bound_paths(record) -> set[str]:
+    return {os.path.realpath(str(item.get("path"))) for item in (record.get("inputs") or {}).values()
+            if isinstance(item, dict) and item.get("path")}
+
+
+def source_problems(results, record) -> tuple[list[str], int]:
+    """CR-24.12 (AM5 round 3, C7: *MAT_PIECEWISE_LINEAR_PLASTICITY_TITLE reported without _TITLE): a record that
+    names a keyword at file:line must name the keyword exactly as written on that line of a bound model file.
+    Champion reads only bound (authorized) files, only up to the named lines. Returns (problems, records checked)."""
+    records = source_records(results, [])
+    bound = _bound_paths(record)
+    wanted: dict[str, dict[int, list[dict]]] = {}
+    problems = []
+    for rec in records:
+        path = os.path.realpath(rec["file"])
+        if path not in bound:
+            problems.append(f"record keyword {rec['keyword']!r}: file {rec['file'][:160]!r} is not one of the model "
+                            "files Champion bound to the run")
+            continue
+        wanted.setdefault(path, {}).setdefault(rec["line"], []).append(rec)
+    for path, lines in wanted.items():
+        last, found = max(lines), {}
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            for number, raw in enumerate(handle, start=1):
+                if number in lines:
+                    found[number] = raw.rstrip("\r\n")
+                if number >= last:
+                    break
+        for number, recs in lines.items():
+            text = found.get(number)
+            for rec in recs:
+                given = rec["keyword"].strip().lstrip("*")
+                if text is None or not text.startswith("*"):
+                    problems.append(f"record keyword {rec['keyword']!r}: line {number} of {Path(path).name} is not a "
+                                    "keyword line (\"line\" must be the line of the keyword)")
+                    continue
+                words = text[1:].split()
+                written = words[0].split(",")[0] if words else ""
+                if given.upper() != written.upper():
+                    problems.append(f"record keyword {rec['keyword']!r} at {Path(path).name}:{number} differs from the "
+                                    f"deck, which has *{written}; report keywords exactly as written (options such "
+                                    "as _TITLE included; a base keyword may be given in another field)")
+    return problems[:20], len(records)
+
+
+def read_status_problems(results, record, run) -> list[str]:
+    """CR-24.12 (AM5 round 3: parts.k, included twice, was listed as not read): a file that a result lists under
+    "files_not_read" must not be a bound file the run read. A repeated include of a readable file was read."""
+    listed = results.get("files_not_read") if isinstance(results, dict) else None
+    if not isinstance(listed, list):
+        return []
+    bound = _bound_paths(record)
+    try:
+        read = {os.path.realpath(p) for p in json.loads((run / ".champion_reads.json").read_text(encoding="utf-8"))}
+    except (OSError, ValueError, TypeError):
+        read = set()
+    # CR-24.13: Champion's own list of what was not read (run.json, written by Champion, not by the script)
+    identity = (record.get("input_facts") or {}).get("model_identity") or {}
+    unread = {str(e).rsplit(": ", 1)[0] for e in identity.get("incomplete") or ()}
+    problems = []
+    for item in listed:
+        # CR-24.13 (AM5 round 4: entries named the file under "path" / "name"): file, path and name alike
+        names = ([item[k] for k in ("file", "path", "name") if isinstance(item.get(k), str) and item[k].strip()]
+                 if isinstance(item, dict) else [item] if isinstance(item, str) else [])
+        if not names or any(n in unread for n in names):
+            continue  # one of Champion's NOT READ entries (missing / not authorized / not a file)
+        hit = next((b for n in names for b in [_bound_match(n, bound)] if b), None)
+        if hit:
+            how = "and the script read it (Champion's read log)" if hit in read else "to the run"
+            problems.append(f"files_not_read lists {names[0][:160]!r}, but Champion bound it {how}; a repeated "
+                            "include (status \"already listed\") is read once - take files_not_read from "
+                            "model_files.json \"not_read\"")
+    return problems[:10]
+
+
+def _bound_match(name: str, bound: set[str]) -> str:
+    """The bound file ``name`` denotes: an absolute path, or a relative one (without "..") that ends a bound path."""
+    if os.path.isabs(name):
+        real = os.path.realpath(name)
+        return real if real in bound else ""
+    rel = os.path.normpath(name)
+    if rel.startswith("..") or rel in (".", ""):
+        return ""
+    return next((b for b in sorted(bound) if b.endswith(os.sep + rel)), "")
+
+
 def status_block(record, checks) -> list[str]:
     """Champion's own status lines (MC2): from the run record and the checked result, never from the script."""
     lines = ["Check status (Champion):",
@@ -208,9 +328,61 @@ def check_result(context, run, record):
     """After-run hook: the contract check, then (only with memory on) the check-history row (MC6). The history
     never changes the outcome: a memory problem adds one line and goes to /memory; the run folder is the evidence."""
     ok, lines = contract_check(context, run, record)
+    from champion.core.requests import remember_result_notices
+    # Only trusted status formatter output, never arbitrary strings from result.json.
+    start = next((i for i, line in enumerate(lines) if line == "Check status (Champion):"), None)
+    if start is not None:
+        remember_result_notices(context, "latest-check-status", lines[start:])
     first = lines[0] if lines else ""
     schema = "valid" if ok or "reports status failed" in first else "missing" if "MISSING" in first else "invalid"
-    return ok, [*lines, *history_lines(context, run, record, schema)]
+    from champion.specialists.pydyna.library import record_run  # T1.5a-F: the version and its execution record
+    library = record_run(context, record, passed=ok, schema=schema)
+    from champion.specialists.pydyna.test_models import trial_lines  # T1.5a-B: test / reference deck runs
+    results = None
+    if ok:
+        try:
+            results = json.loads((run / RESULT_FILE).read_text(encoding="utf-8")).get("results")
+        except (OSError, ValueError):
+            results = None
+    library += trial_lines(context, record, results if isinstance(results, dict) else None)
+    library += evidence_lines(context, record, library)  # T1.5a-G: every status line, NOT PERFORMED with a reason
+    if start is not None and library:
+        remember_result_notices(context, "latest-check-status", [*lines[start:], *library])
+    return ok, [*lines, *library, *history_lines(context, run, record, schema)]
+
+
+def evidence_lines(context, record, shown) -> list[str]:
+    """T1.5a-G (AC7, AC8): the status lines that are not already shown - built from run.json and the library's
+    records (trusted code), never from result.json or the model."""
+    from champion.specialists.pydyna.library import LibraryError, library_for, script_id_of, verified
+
+    entry = None
+    library = library_for(context)
+    if library is not None and record.get("sha256"):
+        try:
+            entry = library.load(script_id_of(str(record.get("script"))), str(record["sha256"]))
+        except LibraryError:
+            entry = None
+    records = (entry or {}).get("records") or {}
+    lines = []
+    if not any(line.lstrip().startswith("Sandbox test:") for line in shown):
+        tests = [r for r in records.get("test") or [] if r.get("outcome") == "passed"]
+        lines.append(f"  Sandbox test: PASSED earlier on {tests[-1].get('deck')} ({tests[-1].get('at', '')[:10]}, "
+                     "this exact version)" if tests else
+                     "  Sandbox test: NOT PERFORMED (no trial run of this version on a Champion test deck)")
+    if not any(line.lstrip().startswith("Reference values:") for line in shown):
+        checks = [r for r in records.get("verification") or [] if verified(r)]
+        lines.append(f"  Reference values: MATCHED earlier on {checks[-1]['evidence'].get('reference')} "
+                     f"(method level; provenance {checks[-1]['evidence'].get('provenance')}; tolerance "
+                     f"{checks[-1]['evidence'].get('tolerance')}) - not a verification of this model's results"
+                     if checks else "  Reference values: NONE (no reference deck with known values for this method)")
+    reads = record.get("read_files") or {}
+    paths = reads.get("paths") or []
+    lines.append(f"  File reads logged: {len(paths)} file(s) (partial: Python-level opens only; native code and "
+                 "server reads are not seen)" if reads else "  File reads logged: NOT AVAILABLE (no read log)")
+    if entry is None and not any("Script library:" in line for line in shown):
+        lines.append("  Script acceptance: NOT ACCEPTED (not in the script library)")
+    return lines
 
 
 # Platform review: only what this implementation knows for certain; program / release / variant / load case
@@ -224,7 +396,9 @@ PACKAGES = ("ansys-dyna-core", "numpy")  # CR-MC8: versions kept in run.json "en
 def record_failure(context, run, record):
     """CR-MC7 after_failure: a run that exited non-zero or hit the time limit is evidence too (result schema
     \"not_checked\", the error from Champion's run record and run.log). Memory off: nothing."""
-    return history_lines(context, run, record, "not_checked")
+    from champion.specialists.pydyna.library import record_run  # T1.5a-F: a failed run is a record too
+    return [*record_run(context, record, passed=False, schema="not_checked"),
+            *history_lines(context, run, record, "not_checked")]
 
 
 def history_lines(context, run, record, schema) -> list[str]:
@@ -278,6 +452,10 @@ def contract_check(context, run, record):
     if checks is not None:  # MC2: model files from Champion's run record (the script can write the run folder)
         bound = {str(item.get("path")) for item in (record.get("inputs") or {}).values() if isinstance(item, dict)}
         problems += check_problems(checks, bound)
+    checked = 0
+    if isinstance(data.get("results"), dict) and not problems:  # CR-24.12
+        found, checked = source_problems(data["results"], record)
+        problems += found + read_status_problems(data["results"], record, run)
     verification = data.get("verification") or {}
     if isinstance(verification, dict) and verification.get("engineering_verified") is True:
         problems.append("engineering_verified cannot be set by a script (only Champion's verification step can)")
@@ -290,7 +468,9 @@ def contract_check(context, run, record):
     shown = json.dumps(data["results"], ensure_ascii=False)
     return True, ["result.json: valid (contract " + data["schema_version"] + "); results: "
                   + (shown[:6000] + (" ... (cut; all of it in result.json)" if len(shown) > 6000 else "")),
-                  *status_block(record, checks or [])]
+                  *status_block(record, checks or []),
+                  *([f"  Source check: {checked} record(s) with a keyword card match the deck lines exactly"]
+                    if checked else [])]
 
 
 run_model_script = make_script_tool(

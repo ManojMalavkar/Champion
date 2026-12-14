@@ -3,6 +3,8 @@
 config/config.yaml
 
 # runtime data
+# CR-25: embedding models placed in the installation (knowledge.models_dir)
+/models/
 *.db
 *.db-journal
 logs/

@@ -348,7 +348,7 @@ class ActionBlock(Static):
         self.update(text)
 
     def add(self, line: str, event: ToolEvent) -> None:
-        style = "red" if ("BLOCKED:" in line or "ERROR:" in line) else "grey62"
+        style = "red" if ("BLOCKED:" in line or "ERROR:" in line or "Not run:" in line) else "grey62"
         self.lines.append((line, style))
         if event.phase == "start":
             self.tool_calls += 1

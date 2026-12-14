@@ -57,4 +57,6 @@ def test_a_follow_up_gets_the_model_file_named_earlier():
 def test_the_orchestrator_rule_and_the_runtime_wiring():
     assert "CR-23.7" in BASE_INSTRUCTIONS and "made up" in BASE_INSTRUCTIONS
     source = inspect.getsource(ChampionRuntime.ask)
-    assert "model_note(self.context, text)" in source and "self.context.user_request + note" in source
+    assert "model_note(self.context, text)" in source
+    # CR-24.10: confirmations route using the original task, ordinary turns keep their own words.
+    assert "route_text = routing_request(self.context)" in source and "route_text + note" in source

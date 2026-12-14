@@ -163,7 +163,7 @@ def test_t113_the_fields_question_is_answered_with_no_model_call(config):
                 f"no model was used):\n{pt.fields_table(config, '*MAT_024')}")
     assert lines[0] == '          [PyDyna/Keyword] -> keyword_fields({"keyword_name": "*MAT_024"})'
     assert lines[lines.index("champion>") + 1] == expected and shown == [] and top.calls == []
-    assert "  [0 tokens, 0 model call(s)]" in lines
+    assert any(line.startswith("  [0 tokens, 0 model call(s)]") for line in lines)  # CR-24.11: + answer record
     assert [(r["tool"], r["agent"], r["decision"]) for r in rt.audit.recent(5)] == [
         ("keyword_fields", "PyDyna/Keyword", "allow")]
     assert KEYWORD.direct_answers[0].tool == "keyword_fields" and check_spec(PYDYNA) == []

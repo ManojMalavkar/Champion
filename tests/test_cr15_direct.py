@@ -104,7 +104,7 @@ def test_the_chat_prints_it_as_plain_text_with_the_tool_lines(make):
     assert shown == [] and lines[0] == '          [Demo/Fields] -> cr15_fields({"name": "*MAT_024"})'
     assert lines[1].startswith("          [Demo/Fields] <- cr15_fields: ")
     assert lines[2] == "champion>" and lines[3] == f"{HEADER}\n{TABLE}"
-    assert lines[4] == "  [0 tokens, 0 model call(s)]"
+    assert lines[4].startswith("  [0 tokens, 0 model call(s)] Answer record: #")  # CR-24.11
 
 
 @pytest.mark.parametrize("message", ["hello", "Show the fields of *MAT_024 and *SECTION_SHELL.", "Explain *MAT_024."])

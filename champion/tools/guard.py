@@ -83,6 +83,142 @@ def repeat_key(context, agent: str, tool: str, arguments: dict) -> str:
     return "|".join([agent, tool, text, level, *stats])
 
 
+_TYPES = {"object": dict, "array": list, "string": str, "boolean": bool, "null": type(None)}
+
+
+def schema_problems(schema, raw: str, limit: int = 3) -> list[str]:
+    """CR-24.12: why ``raw`` does not fit a tool's JSON schema (required, type, enum, extra keys), as field paths
+    only. A small subset of JSON Schema - enough to name the usual mistake (e.g. edits.0.operation: missing)."""
+    import json
+
+    if not isinstance(schema, dict):
+        return []
+    try:
+        value = json.loads(raw) if raw else {}
+    except ValueError:
+        return ["the arguments are not valid JSON"]
+    defs, out = schema.get("$defs") or {}, []
+
+    def nullable(node) -> bool:
+        if not isinstance(node, dict):
+            return True
+        if "$ref" in node:
+            return nullable(defs.get(node["$ref"].rsplit("/", 1)[-1], {}))
+        kind = node.get("type")
+        return ("default" in node or kind == "null" or (isinstance(kind, list) and "null" in kind)
+                or any(isinstance(o, dict) and o.get("type") == "null"
+                       for o in node.get("anyOf") or node.get("oneOf") or ()))
+
+    def fits(node, item, where) -> bool:
+        before = len(out)
+        walk(node, item, where)
+        ok = len(out) == before
+        del out[before:]
+        return ok
+
+    def walk(node, item, where):
+        if len(out) >= limit or not isinstance(node, dict):
+            return
+        if "$ref" in node:
+            return walk(defs.get(node["$ref"].rsplit("/", 1)[-1], {}), item, where)
+        options = node.get("anyOf") or node.get("oneOf")
+        if options:
+            if not any(fits(o, item, where) for o in options):
+                real = [o for o in options if o.get("type") != "null"]
+                if len(real) == 1:
+                    walk(real[0], item, where)
+                else:
+                    out.append(f"{where or 'arguments'}: does not match any allowed form")
+            return
+        kind = node.get("type")
+        kinds = kind if isinstance(kind, list) else [kind] if kind else []
+        if kinds:
+            number = isinstance(item, (int, float)) and not isinstance(item, bool)
+            if not any((k == "integer" and isinstance(item, int) and not isinstance(item, bool)) or
+                       (k == "number" and number) or (k in _TYPES and isinstance(item, _TYPES[k])) for k in kinds):
+                out.append(f"{where or 'arguments'}: must be {' or '.join(kinds)}")
+                return
+        if "enum" in node and item not in node["enum"]:
+            out.append(f"{where}: must be one of {', '.join(map(str, node['enum']))[:200]}")
+        if isinstance(item, dict):
+            props = node.get("properties") or {}
+            for key in node.get("required") or ():  # strict schemas list optional (nullable) keys as required
+                if key not in item and not nullable(props.get(key)):
+                    out.append(f"{where + '.' if where else ''}{key}: missing")
+            if node.get("additionalProperties") is False:
+                for key in item:
+                    if key not in props:
+                        out.append(f"{where + '.' if where else ''}{key}: not a parameter")
+            for key, sub in props.items():
+                if key in item:
+                    walk(sub, item[key], f"{where + '.' if where else ''}{key}")
+        elif isinstance(item, list) and isinstance(node.get("items"), dict):
+            for i, element in enumerate(item[:50]):
+                walk(node["items"], element, f"{where}.{i}")
+
+    walk(schema, value, "")
+    return out[:limit]
+
+
+def tool_error_formatter(args) -> str | None:
+    """CR-24.12 (AM5 round 3: two identical file_edit calls with an edit missing "operation" got the SDK's bare
+    "An error occurred while running the tool.", no audit row and no repeat stop): RunConfig.tool_error_formatter.
+    Arguments the tool's schema rejects (or a tool that raised) give the reason, one audit row (decision error)
+    and the CR-24.4 repeat rule: the same failing call again is not retried and the third ends the turn. A call
+    with other arguments, or naming a file that changed, is a new call. Nothing else changes."""
+    import hashlib
+
+    if getattr(args, "kind", "") != "tool_exception":
+        return None
+    ctx = args.run_context
+    context = getattr(ctx, "context", None)
+    if context is None or not hasattr(context, "config"):
+        return None
+    tool = args.tool_name or getattr(ctx, "tool_name", "") or "tool"
+    raw = str(getattr(ctx, "tool_arguments", "") or "")
+    detail = " ".join(str(args.error or "").split())
+    invalid = detail.startswith("Invalid JSON input for tool")
+    if invalid:  # the SDK hides the details; name the fields and problems (never the values sent)
+        tool_obj = next((t for t in getattr(getattr(ctx, "agent", None), "tools", None) or ()
+                         if getattr(t, "name", "") == tool), None)
+        found = schema_problems(getattr(tool_obj, "params_json_schema", None), raw)
+        detail = "; ".join(found) if found else "see the tool description"
+    reason = (f"the arguments do not match {tool}'s parameters: {detail[:400]}" if invalid
+              else f"{tool} failed: {type(args.error).__name__}: {detail[:300]}")
+    agent = getattr(getattr(ctx, "agent", None), "name", "") or ""
+    try:
+        import json
+        parsed = json.loads(raw)
+    except ValueError:
+        parsed = {"raw_sha256": hashlib.sha256(raw.encode()).hexdigest()}
+    key = repeat_key(context, agent, tool, parsed if isinstance(parsed, dict) else {"raw": raw})
+    refused = getattr(context, "turn_refused", None)
+    seen = refused.get(key) if key and refused is not None else None
+    if seen is not None:
+        seen["count"] += 1
+        text = (f"STOPPED: this exact {tool} call failed before in this turn and nothing has changed since "
+                f"({seen['first'][:200]}); repeating it cannot succeed. Change the call or report the problem")
+        if seen["count"] >= REPEAT_STOP:
+            from champion.core.limits import stop
+
+            stop(context, f"{tool} was called {seen['count']} times with the same arguments and failed each time "
+                          f"({seen['first'][:200]})")
+    else:
+        text = (f"ERROR: {reason}. Nothing was run or changed. Fix the arguments as the tool description says; "
+                "the same call fails the same way")
+        if key and refused is not None:
+            refused[key] = {"count": 1, "first": text}
+    audit = getattr(context, "audit", None)
+    if audit is not None:
+        try:
+            audit.record(tool=tool, arguments={"invalid_arguments": invalid, "chars": len(raw)},
+                         access_level=getattr(getattr(context, "level", None), "name", ""), decision="error",
+                         reason=reason, result_chars=len(text), agent=agent)
+        except Exception:  # noqa: BLE001 - the message still reaches the model
+            pass
+    return text
+
+
 async def run_guarded(ctx: RunContextWrapper[ChampionContext], tool: str, arguments: dict,
                       action: Callable[[], str]) -> str:
     """Guard a blocking action; it runs in a thread so the event loop stays free."""
@@ -122,6 +258,9 @@ async def run_guarded_async(ctx: RunContextWrapper[ChampionContext], tool: str, 
         text = str(await action())
         if text.startswith("ERROR:"):  # the work reported its own error (e.g. a failed specialist)
             decision, reason = "error", text[len("ERROR:"):].strip()[:500]  # CR-11: room for the reason
+        elif text.startswith("Not run:"):  # CR-24.13 (AM5 round 4: a reviewer refusal was audited as "allow"
+            # with no reason and shown only as "454 chars"): a refusal by Champion's own checks is a block
+            decision, reason = "block", " ".join(text.split())[:500]
     except PolicyDenied as exc:
         decision, reason = "block", str(exc)
         text = f"BLOCKED: {exc}"

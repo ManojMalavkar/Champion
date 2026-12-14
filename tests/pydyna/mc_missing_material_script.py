@@ -5,10 +5,9 @@
 import json
 
 tree = json.load(open("model_files.json"))
-materials, parts, not_read = set(), [], []
+materials, parts, not_read = set(), [], tree["not_read"]  # CR-24.12: "already listed" entries were read once
 for entry in tree["files"]:
     if entry["status"] != "ok":
-        not_read.append({"file": entry["path"], "status": entry["status"]})
         continue
     keyword, skip, text = None, 0, []
     with open(entry["path"], encoding="latin-1") as handle:

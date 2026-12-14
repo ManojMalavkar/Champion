@@ -506,6 +506,9 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
         raise ToolError(f"{file.name}: {backend.name} runs {', '.join(backend.suffixes)} files only")
     data = _read(file)
     digest = _sha(data)
+    # CR-24.9: remember the already-readable task script even if approval is declined.
+    # This is a reuse hint, never authorization; every later run rechecks everything.
+    context.task_script = {"path": str(file), "sha256": digest}
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -618,6 +621,9 @@ def run_script(context: ChampionContext, path: str, spec: ScriptRun, audit: dict
             raise ToolError(f"not run: input {name} ({entry['path']}) changed after the check; ask again")
     if done is not None:
         done.append(f"{spec.tool}:{digest[:16]}")  # CR-23.6: counted when it really runs
+    folders = getattr(context, "turn_run_folders", None)
+    if folders is not None:  # CR-24.11: the run folders of this turn, for the answer record
+        folders.append(run.name)
     (run / "tmp").mkdir(parents=True)
     script = run / file.name
     script.write_bytes(data)

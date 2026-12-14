@@ -67,6 +67,30 @@ CHANGE_COLUMNS = ("id", "session_id", "ts", "agent", "tool", "action", "path", "
 ACTIONS = ("created", "modified", "moved", "renamed", "copied", "permissions", "deleted", "compressed",
            "extracted", "undone")
 
+# CR-24.11 (AM5 round 3: the terminal capture lost part of the final answer): the final answer of every turn as
+# given to the interface (credentials redacted), with task, turn, route, run folders and usage. Same file (mode
+# 600, never readable by the file tools); rows older than storage.answer_retention_days are deleted.
+ANSWERS_SCHEMA = """CREATE TABLE IF NOT EXISTS answers (
+    id INTEGER PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    ts TEXT NOT NULL,
+    task_id TEXT,
+    turn INTEGER,
+    route TEXT,
+    user_request TEXT,
+    text TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    chars INTEGER,
+    redacted INTEGER,
+    cut INTEGER,
+    run_folders TEXT,
+    tokens INTEGER,
+    model_calls INTEGER
+)"""
+
+ANSWER_COLUMNS = ("session_id", "ts", "task_id", "turn", "route", "user_request", "text", "sha256", "chars",
+                  "redacted", "cut", "run_folders", "tokens", "model_calls")
+
 
 BUSY_WARNING = "audit database busy (another Champion session?); change count not shown"
 START_WARNING = ("audit database busy at start (another Champion session?); Champion goes on, and each tool "
@@ -113,6 +137,7 @@ class AuditLog:
         if not self._ready:
             self._db.execute(SCHEMA)
             self._db.execute(CHANGES_SCHEMA)
+            self._db.execute(ANSWERS_SCHEMA)
             self._db.commit()
             self._ready = True
 
@@ -193,6 +218,45 @@ class AuditLog:
             self._db.commit()
             return cursor.lastrowid
         return self._write(insert)
+
+    def record_answer(self, *, text: str, task_id: str, turn: int, route: str, user_request: str = "",
+                      run_folders: list[str] | None = None, tokens: int = 0, model_calls: int = 0,
+                      max_chars: int = 200_000, retention_days: int = 90) -> tuple[int | None, str]:
+        """CR-24.11: the final answer exactly as given to the interface, with its SHA-256 (of the delivered text).
+        Credentials are redacted before storing (``redacted`` = 1 then; the SHA stays the one of the delivered
+        text); longer answers are cut at ``max_chars`` (``cut`` = 1). Rows older than ``retention_days`` days are
+        deleted. Returns (row id, SHA-256)."""
+        import hashlib
+
+        from champion.execution.commands import redact
+
+        sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        stored, hidden = redact(text)
+        request, hidden_request = redact(user_request or "")
+        cut = len(stored) > max_chars
+        now = datetime.now(timezone.utc)
+        row = (self.session_id, now.isoformat(timespec="milliseconds"), task_id, int(turn), route,
+               request[:MAX_ARGUMENT_CHARS], stored[:max_chars], sha, len(text), int(bool(hidden or hidden_request)),
+               int(cut), json.dumps(run_folders or []), int(tokens), int(model_calls))
+
+        def insert() -> int | None:
+            if retention_days and retention_days > 0:
+                limit = (now.timestamp() - retention_days * 86400)
+                self._db.execute("DELETE FROM answers WHERE ts < ?",
+                                 (datetime.fromtimestamp(limit, timezone.utc).isoformat(timespec="milliseconds"),))
+            cursor = self._db.execute(f"INSERT INTO answers ({', '.join(ANSWER_COLUMNS)}) VALUES "
+                                      f"({', '.join('?' * len(ANSWER_COLUMNS))})", row)
+            self._db.commit()
+            return cursor.lastrowid
+        return self._write(insert), sha
+
+    def answers(self, *, this_session: bool = True) -> list[dict]:
+        query = f"SELECT id, {', '.join(ANSWER_COLUMNS)} FROM answers"
+        params: tuple = ()
+        if this_session:
+            query, params = query + " WHERE session_id = ?", (self.session_id,)
+        rows = self._read(query + " ORDER BY id", params, None)
+        return [dict(zip(("id", *ANSWER_COLUMNS), row)) for row in rows]
 
     def recent(self, limit: int = 20, *, this_session: bool = True) -> list[dict]:
         query = f"SELECT {', '.join(COLUMNS)} FROM tool_events"

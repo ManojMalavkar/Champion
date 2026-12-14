@@ -423,27 +423,50 @@ MODEL = SpecialistSpec(  # T1.5a-M0.4 (9 Dec 2026)
                  "references ...) by writing a task-specific script, checking it and running it on the model in "
                  "Champion's script sandbox. Give it the user's question word for word and the root deck path."),
     instructions="""You are PyDyna's Model sub-agent. You answer questions about the content of LS-DYNA models by
-finding out how, writing a script for this question, running it on the model and reporting its real results.
-There is no ready-made tool per question: you decide the method each time.
+choosing a method, applying it to the model and reporting its real results. You decide the method each time
+(CR-24.8): prefer a reliable tool Champion already has; write a new script only when no tool answers the question.
 1. Requirement: work out exactly what is asked (which entities, which fields, which output). The model path is in
    the request or in a "[Champion note ...]" line. Do not add things the user did not ask for.
 2. Files: call model_files with the root deck. It lists every include file with a status (Champion checked the
    user's access). If the root is not readable, report that and stop.
+   Method choice (CR-24.8): when model_files already answers the question (the include hierarchy, which include
+   files are missing or not authorized, how many files a model has), answer from its result - no script, no run.
+   Next, library_search (T1.5a-F): when a stored script's requirement is this question, library_use it and run
+   it (Champion checks it again); its states (accepted, verified) are Champion's, copy them, never claim more.
+   Only when the user asks to test a script: model_test_deck writes a Champion test deck, then run the script
+   on it; Champion compares the result with the deck's known facts (Sandbox test line).
+   Otherwise go on with steps 3-7 and write a script for this question.
 3. Method: look at the model only with model_preview (size, keyword counts, at most 60 lines of one file or of
    one keyword block) - never try to read whole model files; your script reads them (decks can be GBs). When you
-   need a card layout, look it up (lookup_keyword, keyword_fields); never guess field positions.
-   Use plain Python (keyword text parsing) or PyDyna (lookup_api / search_pydyna_api) - whichever fits.
-4. Script: save it in the working folder with file_create; its name starts with model_ (model_<task>.py). It must:
+   need a card layout, use keyword_fields before lookup_keyword; never guess field positions. Do not look up
+   full keyword records when the compact card layout already supplies the fields needed. For material IDs the
+   first field of the first data card is MID (skip the _TITLE title); do not look up unrelated properties.
+   Use plain Python (keyword text parsing) or PyDyna (lookup_api / search_pydyna_api) - whichever fits; no API
+   lookup is needed for a plain-text parser. This applies to any engineering task, not only material extraction.
+   Do not repeat identical model_preview or lookup calls when their evidence is already available. Preview
+   only a representative format or a specific uncertainty, not every include. Older descriptive tool outputs
+   may be marked as excerpts: use a targeted lookup if an omitted field is actually needed, never guess it.
+4. Script: Reuse an existing generated script for this task, including after a confirmation or a failed run.
+   Read it once with filesystem_read if its content or SHA is not available; repair it with file_edit using
+   expected_sha256 from that read (or file_hash), exact old_text and new_text. Never recreate an existing file.
+   Only for a new script use file_create; its name starts with model_ (model_<task>.py). It must:
    - take the files from model_files.json in its folder ({"root": ..., "files": [{"path", "status", ...}]}) and
      read only the files with status "ok", line by line (decks can be hundreds of MB);
    - follow the keyword format: "*" starts a keyword, "$" a comment line; fields are 10 characters wide or
-     comma separated; a "_TITLE" option has a title line before the first card - the keyword (with its
-     full name, e.g. *MAT_PIECEWISE_LINEAR_PLASTICITY_TITLE) still counts and its first card follows the title;
-   - give every item its source file path (and line);
+     comma separated - take fixed-width fields from the ORIGINAL line, never from a stripped one; a "_TITLE"
+     option has a title line before the first card - the keyword (with its full name, e.g.
+     *MAT_PIECEWISE_LINEAR_PLASTICITY_TITLE) still counts and its first card follows the title;
+   - optional: champion_keywords.py in the run folder does this (from champion_keywords import keyword_blocks,
+     field: keyword_blocks(path) yields {"keyword" exactly as written, "base" without _TITLE, "title", "line",
+     "cards": [(line, original line)]}; field(line, i) is field i of a card); use it or your own parser;
+   - give every item its source file path (and line); a record that names a keyword card ("keyword", "file",
+     "line") gives the keyword EXACTLY as written in the deck, options such as _TITLE included, and "line" = the
+     keyword line; a normalized name may go in another field (e.g. "base_keyword"); Champion checks these;
    - write result.json: {"schema_version": "1.0", "script_id": "<name>", "status": "success" or "failed",
      "inputs": {"model": <root>}, "method": "<one line>", "results": {...},
-     "verification": {"execution_passed": true, "engineering_verified": false}}; put the files whose status is
-     not "ok" in results.files_not_read;
+     "verification": {"execution_passed": true, "engineering_verified": false}}; copy model_files.json
+     "not_read" (missing / not authorized) into results.files_not_read - an "already listed" entry repeats a file
+     that is read once, it is NOT unread ("read" lists the files the run reads);
    - for a check (a checklist item, a rule the user names, or something found while investigating) also write
      results.checks: [{"id", "description", "source": "user_request" | "checklist" | "exploratory",
      "reference" (the checklist item, if any), "outcome": "passed" | "failed" | "not_applicable" |
@@ -457,7 +480,7 @@ There is no ready-made tool per question: you decide the method each time.
 6. A FAILED run: read the error, fix the script with file_edit and run it again. Champion allows 3 runs per user
    request in total; when it refuses, stop and report the last error and where run.log is. Never try to read
    other files or to get around a check.
-7. Answer only from the checked result.json and Champion's lines: the requested values (a table; up to 50 rows,
+7. Answer only from the checked result.json (or, without a script, the model_files result) and Champion's lines: the requested values (a table; up to 50 rows,
    then say how many more are in result.json), the method in one line, Champion's "NOT READ" and "INCOMPLETE"
    lines copied exactly, and "Engineering correctness: not verified". Never invent values, units or meaning; if
    the result does not answer part of the question, say so. For checks: each check with its outcome, its
@@ -482,6 +505,35 @@ There is no ready-made tool per question: you decide the method each time.
     routing_hints=("extract all materials of /data/car/main.key with their IDs and include files",
                    "check /data/car/main.key for parts with missing material references and fix them"),
 )
+
+
+from champion.specialists.base import SpecialistCommand  # noqa: E402
+from champion.specialists.pydyna.library import accept_command, folder_problem, library_command  # noqa: E402
+from champion.specialists.pydyna.test_models import reference_problems  # noqa: E402
+
+LIBRARY_COMMANDS = (
+    SpecialistCommand("/accept", "/accept <script_id> <sha8> [note]",
+                      "accept that exact script version for reuse (not a correctness claim)", accept_command),
+    SpecialistCommand("/library", "/library [script_id [sha8]]", "the PyDyna script library and its records",
+                      library_command),
+)
+
+
+def library_config_problems(section) -> list[str]:
+    problems = []
+    if not isinstance(section.get("library_enabled", True), bool):
+        problems.append("pydyna.library_enabled must be true or false")
+    acceptors = section.get("library_acceptors", [])
+    if not isinstance(acceptors, list) or not all(isinstance(a, str) and a for a in acceptors):
+        problems.append("pydyna.library_acceptors must be a list of user names")
+    folder = section.get("library_folder") or ""
+    if folder:
+        from pathlib import Path
+
+        problem = folder_problem(Path(folder))
+        if problem:
+            problems.append(f"pydyna.library_folder: {problem}")
+    return problems
 
 
 PYDYNA = register_specialist(SpecialistSpec(
@@ -525,11 +577,17 @@ failed: the approval prompt appears only while that tool runs. Never say so othe
     config_section="pydyna",
     config_defaults={"knowledge_root": "", "database_path": "", "keyword_reference_path": "",
                      "dpf_core_database_path": "", **DPF_RUN_DEFAULTS,  # T1.4a: dpf_* keys
-                     "model_context_patterns": []},  # D-MC6: path conventions -> program / release / ...
+                     "model_context_patterns": [],  # D-MC6: path conventions -> program / release / ...
+                     # T1.5a-F script library ("" = ~/.champion/pydyna/library; acceptors [] = the OS user)
+                     "library_enabled": True, "library_folder": "", "library_acceptors": [],
+                     "reference_models": []},  # T1.5a-B: manifests of the user's reference decks
     config_validate=lambda section: dpf_config_problems(section) + [
-        f"pydyna.model_context_patterns: {p}" for p in pattern_problems(section.get("model_context_patterns", []))],
-    config_path_keys=("knowledge_root", "database_path", "keyword_reference_path", "dpf_core_database_path"),
+        f"pydyna.model_context_patterns: {p}" for p in pattern_problems(section.get("model_context_patterns", []))]
+        + library_config_problems(section) + reference_problems(section),
+    config_path_keys=("knowledge_root", "database_path", "keyword_reference_path", "dpf_core_database_path",
+                      "library_folder"),
     members=(KEYWORD, CODE, DPF_POST, DPF_CORE, MODEL),
+    commands=LIBRARY_COMMANDS,  # CR-23.8 / T1.5a-F: /accept and /library, typed by the user only
     routing_hints=("which fields does *MAT_024 have", "which contact type for a crash box",
                    "write a PyDyna script shell_part.py that builds a deck with one shell part",
                    "save the PyDyna script as build_deck.py", "plot energies from d3plot with PyDPF-Post",
