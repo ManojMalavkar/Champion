@@ -2800,6 +2800,39 @@ PyDyna (champion/specialists/pydyna/, after the shared step it needs):
   checks (SHA, dependencies, static, grants, sandbox, contract) (after 8). Tests: H, I.
 15 T1.5a-G status block from run.json and library records. Tests: AC7, AC8.
 16 Linux acceptance (AC9-AC11); then autonomy on in the user's config.
+Progress (14 Dec 2026, serverless; user go 13 Dec; autonomy off; no checklist-driven checking):
+* step 8 CR-23.8 DONE b788051: SpecialistCommand (specialists/base.py) + specialists/commands.py; chat and TUI
+  dispatch, /help lists them, one audit row (agent "user") per call, never a model tool (4 tests; suite 1379).
+* step 9 T1.5a-A: already built in model_run.contract_check (M0.3, MC2, CR-24.12/13: version, fields, types,
+  finite numbers, size, engineering_verified refused, source and read-status checks); not moved into a
+  results.py to avoid refactoring AM5-tested code. No new code.
+* step 10 T1.5a-B DONE c995ca5: pydyna/test_models.py - generated deck materials_v1 (v1, manifest with SHA-256
+  per file and the model_identity fingerprint), model_test_deck tool (writes it into the working folder with
+  create_file), reference deck manifests (pydyna.reference_models: name, provenance, tolerance, fingerprint,
+  expected), comparison (materials exact; values within an absolute or relative tolerance); a run on a deck is
+  recognised by the fingerprint Champion bound, never by path or script -> library "test" record (TESTED) or a
+  method-level "verification" record (ENGINEERING_VERIFIED only when matched; generated decks never verify).
+* step 11 T1.5a-C: run_model_script, Model sub-agent, routes, group rules already built (M0.3/M0.4, CR-24.x);
+  trial runs come from step 10. No new code.
+* step 12 T1.5a-D DONE bffcfa4: run_dpf_script refuses a computed DataSources / set_result_file_path /
+  add_file_path / Model path before any prompt (an approval cannot allow it); module-level literal constants
+  (BINOUT = Path("...")) pass and are checked by the literal-path check; requested paths in the audit row
+  (4 tests; the two DPF templates pass). Requested paths are not in run.json (audit only).
+* step 13 T1.5a-E: already built (CR-23.6 cap: 1 run + 2 repairs per task, refusal before the prompt with the
+  stop message; every rerun goes through all checks, reviewer and approval; CR-22 unchanged). No new code.
+* step 14 T1.5a-F DONE ca3e698: pydyna/library.py - store ~/.champion/pydyna/library (a .champion part required:
+  agent file tools refuse it; not inside the working folder; 0700/0600; links refused), one entry per script
+  SHA with the code, metadata and records (execution, test, verification, acceptance), HMAC integrity
+  (TAMPERED blocks /accept and reuse), states GENERATED .. ACCEPTED, /library and /accept (acceptors:
+  pydyna.library_acceptors, default the OS user; needs a passed run; another SHA is not accepted),
+  library_search (read) and library_use (writes the stored version with create_file, never over other
+  content; integrity, dependency, static and contract checks first). Every run_model_script run is recorded
+  (13 tests; tests keep the library in tmp).
+* step 15 T1.5a-G DONE 05c5acb: status lines from run.json and the library: Sandbox test (PASSED / FAILED /
+  PASSED earlier / NOT PERFORMED + reason), Reference values (MATCHED / DIFFERENT / MATCHED earlier at method
+  level / NONE + reason), File reads logged (partial), acceptance (3 tests).
+* step 16: Linux procedure docs/acceptance/t15a-linux.md (L1-L8); autonomy only after it passes (AC11).
+Suite after step 12: 1407 passed, 7 skipped (serverless).
 Future: DPF isolation (U1 c / U2): DPF server and sandbox in one network namespace that reaches only the server,
 server reads limited to the bound inputs; security tests; then DPF tools may enter autonomous_tools.
 
