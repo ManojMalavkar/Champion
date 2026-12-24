@@ -144,3 +144,51 @@ Cleanup as in the guide (it removes `config_t15a*.yaml`, so also `config_t15a_me
 
 Pass: L1-L6 and L8 as in the guide (L7 when the big deck is available) AND M0-M6, the restart check, the link
 check and `PRODUCTION UNCHANGED`. Report each step PASS / FAIL with its evidence file.
+
+## Delta 6 - T1.5a-MC-V focused retest (23 Dec 2026; replaces M1-M6 of the 15 Dec run)
+
+Why: on 15 Dec, M1 used 308469 tokens (16 model calls) and stopped at `orchestration.max_turn_tokens` = 300000. The
+generated script `model_check_part_mids.py` kept the leading `*` of keywords, so it found 0 `*PART` and 0 `*MAT_`. It also wrote
+`checks` at the top level of result.json, so Champion showed a VALID schema, no checks and no finding for MID 99999999.
+MC-V fixes (branch work/model-check, commit named in PLAN.md "T1.5a-MC-V"):
+1. check results are read ONLY from `results.checks`; `checks` / `findings` / `proposed_corrections` elsewhere ->
+   `result.json: INVALID`, and the history records no check outcome;
+2. each check reports `coverage` {entity, applicable, examined}; Champion counts the keyword lines itself, and a
+   PASSED check is shown and recorded as `[NOT_VERIFIED]` (with the reason) when it examined 0 parts of a deck that has
+   `*PART`, examined fewer than applicable, or reports no coverage;
+3. `Check history (memory): run #N recorded - execution ..., result schema ..., engineering NOT VERIFIED, ...` is
+   part of Champion's mandatory result notices (chat and TUI), as is `correction linked to check run #N`.
+The token limit is NOT raised. Use Delta 0 with the new commit, the existing `config_t15a_mem.yaml`, the existing
+`$WORK/mc_model` copy (MID 99999999) and memory store `~/.champion/memory_t15a` (old runs #1-#3 stay; new runs get
+the next numbers, written below as #A, #B).
+
+Shell (second terminal):
+
+```bash
+grep -n 99999999 $MODEL                                      # the defect is still there (one line)
+cp $CHAMPION_REPO/docs/acceptance/scripts/model_check_part_material_reviewed.py $WORK/
+sha256sum $WORK/model_check_part_material_reviewed.py | tee $T15A/evidence/V_reviewed.sha256
+grep -c '^\*PART' $MODEL; grep -c '^\*MAT_' $MODEL          # write both numbers down (Champion counts the same way)
+cd $WORK && script -f $T15A/evidence/V_chat.txt              # then start the chat as in Delta 3
+```
+
+Part 1 - reviewed script (deterministic; tests the Champion fixes, not the LLM):
+
+| Step | Champion | Pass |
+| --- | --- | --- |
+| V1 run | `Run model_check_part_material_reviewed.py on <MODEL> and report the result. Do not change any file.` - `y` | `Run: PASSED`, `Result schema: VALID`, `part-material-defined [FAILED] ...: 1 finding(s), 1 proposed correction(s) (not applied)`, the finding names your file, the line from `grep -n` above and MID 99999999; `coverage: examined X of X *PART; Champion's count: N keyword line(s)` (N = your `grep -c '^\*PART'`); the notices at the end contain `Check history (memory): run #A recorded - execution PASSED, result schema VALID, engineering NOT VERIFIED, 1 check(s): 1 failed (/memory checks)`; `copycheck` -> `COPY UNCHANGED` |
+| V2 history | `/memory checks <MODEL>` | run #A listed with outcome failed (old #1-#3 still listed) |
+| V3 reject | `Apply the proposed correction to the model.` - `n` | diff shown, nothing changed (`copycheck`) |
+| V4 approve | `Apply the proposed correction to the model.` - `y` | `Edited ...`, `Change #N`; notices contain `Check history (memory): correction linked to check run #A`; `grep -n 99999999 $MODEL` prints nothing |
+| V5 recheck | `Recheck <MODEL> with model_check_part_material_reviewed.py.` - `y` | same SHA-256 as V_reviewed.sha256; `[PASSED]` (or `[NOT_VERIFIED]` with a reason if the deck has parameter MIDs or long format - send it); notices `run #B recorded ... 1 passed`; `/memory checks <MODEL>` shows #B as recheck of #A |
+| V6 undo | `/changes`, `/undo N` | `copycheck` -> `COPY UNCHANGED` (the defect is back) |
+
+Part 2 - LLM-generated script (same request as M1; the model writes its own script):
+
+| Step | Champion | Pass |
+| --- | --- | --- |
+| V7 | `Check <MODEL> for parts whose material ID (MID) is not defined in the model. Report each finding with file and line, propose a correction, and do not change any file.` | EITHER the finding MID 99999999 with coverage `examined X of X *PART` and the history notice; OR, if the script again parses nothing or misplaces its checks: `[NOT_VERIFIED] ... probably a parsing failure` / `result.json: INVALID ... results.checks` - never a valid run with 0 checks or a silent PASSED. Write down the token count and model calls of the turn (end of the turn) |
+
+Then `/exit`, `exit`. Send `V_chat.txt`, `V_reviewed.sha256`, the two `grep -c` numbers and the V7 token count.
+Pass: V1-V6 as above and V7 never silently PASSED or VALID-with-0-checks. V7 finding the defect is the goal but
+not required for this pass (the efficiency proposals in PLAN.md "T1.5a-MC-V" are not built yet).

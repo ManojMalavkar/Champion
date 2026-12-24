@@ -2980,6 +2980,64 @@ T8.9, PyDyna T1.9a-d, Skills, ANSA notes), not built.
   NOT APPLICABLE / NOT VERIFIED / NOT CHECKED with source reference and execution evidence; read-only first
   (corrections later). Detailed design reviewed with the user after Phase V passes.
 * Phase V Linux test commit: ee9be7d on work/model-check (or this PLAN commit after it); suite 1413 passed, 7 skipped (serverless, twice).
+
+### T1.5a-MC-V Phase V findings and fixes (user, 22-23 Dec 2026; Option A + controlled validation; NOT merged)
+
+Phase V Linux (15 Dec, M1-M4, evidence M_chat.txt): FAILED on M1. Details:
+* M1 used 308469 tokens and 16 model calls, and stopped at orchestration.max_turn_tokens 300000. Its script model_check_part_mids.py
+  (257a2bed -> 2828a407 -> 3a1964a5) kept the leading "*" of keywords, so it found 0 *PART and 0 *MAT_ in a deck with 60 *PART
+  and 7 *MAT_*_TITLE. It wrote "checks" at the top level of result.json, so Champion showed schema VALID with no
+  checks, and MID 99999999 was not found. The history recorded #1-#3, but the history line was missing from the final notices. M2/M3
+  could not be tested; the M4 recheck used 130737 tokens and 11 calls.
+Fixes (champion/specialists/pydyna/model_run.py, model_edit.py, the Model-agent instructions):
+1. Contract: check results only in results.checks. Top-level checks/findings/proposed_corrections/check, or
+   results.findings/proposed_corrections/check -> result.json INVALID (never silently ignored); no check outcome
+   is recorded in the history (run_entry records checks only for a valid schema).
+2. Coverage: results.checks[].coverage {entity "*KEYWORD", applicable, examined} is validated (examined <= applicable).
+   keyword_counts() counts the entity's keyword lines in the BOUND files (Champion's own count; "*PART" also counts
+   *PART_TITLE; an entity ending in "_" is a family). assess_checks(): PASSED -> NOT_VERIFIED when there is no coverage, examined <
+   applicable, applicable < Champion's count, or 0 found while the deck has the keyword (parsing failure);
+   0 applicable with count 0 -> NOT_APPLICABLE; not_applicable with count > 0 -> NOT_VERIFIED; FAILED is never
+   changed. run.json "check_assessment" keeps reported and assessed outcomes. The history and status block show Champion's
+   outcome, a "coverage:" line and the reason. No keyword is assumed to exist in a model.
+3. Notices: "Check history (memory): run #N recorded - execution ..., result schema ..., engineering NOT VERIFIED,
+   n check(s): ..." (also for failed runs), "correction linked to check run #N" and the INVALID status line
+   are mandatory result notices (enforce_result_notices: chat and TUI, same runtime.ask path).
+Controlled validation: docs/acceptance/scripts/model_check_part_material_reviewed.py is a reviewed, read-only, plain-Python
+script (comma/fixed fields, multi-part *PART blocks, _TITLE materials; *MAT_ADD_/*MAT_THERMAL_/*MAT_NONLOCAL do
+not define a MID; long format or parameter MIDs -> not examined / NOT_VERIFIED; the correction is the lowest
+defined MID, TEST VALUE ONLY). tests/pydyna/test_t15a_mc_v_contract_coverage.py has 20 tests. On a fixture with includes
+and a *MAT_ADD_EROSION 99999999 trap it finds PART 3 MID 99999999 at parts.k line 9. Correction and recheck PASSED, with
+history #2 recheck_of #1. Mutation check: each rule disabled -> its tests fail (misplaced 3, coverage validation 1,
+assessment 6, keyword count 5, history notice 2, failed-run notice 1, correction notice 1). Serverless suite: 1433
+passed, 7 skipped (twice; accepted by the user 24 Dec). The script has not yet run on the user's real model (Linux
+retest: docs/acceptance/t15a-mc-linux.md Delta 6).
+
+Token analysis of M1 (no limit change proposed; NOT built, for review):
+* Waste in the transcript:
+  * keyword_fields("*PART") -> ERROR "not in the PyDyna knowledge base";
+  * code_check({"paths": []}) -> ERROR "paths must list 1 to 50 files";
+  * file_edit without "operation" -> argument ERROR, followed by the same call;
+  * filesystem_read max_chars 20000 retried (limit 12000);
+  * model_preview repeated 5+ times (keyword "", *PART, "PART", *SECTION_SHELL_TITLE, *MAT_RIGID_TITLE);
+  * lookup_api for Part/SectionShell, which a plain-Python text check does not use;
+  * a 10 kB script created and then rewritten by several large file_edit calls (each argument is output tokens, and
+    the growing history is re-sent on every model call);
+  * a reviewer refusal and rerun;
+  * orchestrator -> pydyna_agent -> pydyna_model_agent re-delegation (the context is re-sent at each level).
+* Proposals:
+  * (a) a library-first rule: for a common check (part MID, section ID, duplicate IDs), library_search first, and
+    run an ACCEPTED/reviewed script by name instead of writing one;
+  * (b) Model-agent hints: keyword_fields is for PyDyna keyword classes, not raw deck parsing; never call code_check
+    with empty paths; filesystem_read max_chars <= 12000; one model_preview per keyword;
+  * (c) a Champion-side guard: a second identical call that fails the same way is refused at once, without a model
+    call (the message already says "the same call fails the same way");
+  * (d) a script skeleton tool (model_files.json loop, keyword/field parser, results.checks with coverage) so the
+    model fills in only the rule;
+  * (e) a cap on model_preview output, and a turn summary of the tool-call counts.
+Decide after the Delta 6 retest.
+Status: branch work/model-check commit "T1.5a-MC-V" (+ this PLAN/doc commit); origin/main 44cd1e7 unchanged; Phase
+C NOT started (only after the corrected Phase V passes and a detailed review); Memory Stage B after Linux passes.
 Linux checks after MC6 (user): a real deck with a known missing material reference: check, proposal,
 "no" (nothing changed), then "yes" (one approval per change), recheck clean, /undo restores the deck;
 with memory on, /memory checks lists both runs with different fingerprints.
