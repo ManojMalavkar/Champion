@@ -21,6 +21,18 @@ model, on the existing M3 run (make_script_tool; no other execution framework).
   needs at least one finding. Champion then adds its own status block: script execution, result schema,
   engineering verification (always NOT VERIFIED here: a script never verifies engineering correctness) and
   the check implementation (script and SHA-256).
+* T1.5a-MC-V (22 Dec 2026, Phase V M1-M4: a script wrote its checks at the top level of result.json and examined
+  0 parts of a 60-part deck, and Champion showed a valid schema and no check problem):
+  - results.checks is the only place for check results: "checks", "findings", "proposed_corrections" or "check"
+    at the top level, or findings / corrections directly under results, make the result schema INVALID (never
+    silently ignored); an invalid result records no check outcome in the history;
+  - coverage: a check may give {"entity": "<keyword, e.g. *PART>", "applicable": n, "examined": n}; Champion
+    counts the entity's keyword lines in the bound files itself (a lower bound of the entities; "*MAT_" ending in
+    "_" counts the keyword family). A PASSED check is shown and recorded as NOT VERIFIED, with the reason, when it
+    reports no coverage, examined fewer than applicable, or found fewer entities than Champion's count (0 found
+    while the deck has the keyword = probably a parsing failure). 0 applicable with Champion's count 0 is NOT
+    APPLICABLE. Nothing is assumed about which keywords a model has;
+  - the check-history line (run #N, statuses) is part of Champion's mandatory result notices (chat and TUI).
 """
 
 from __future__ import annotations
@@ -165,6 +177,8 @@ def check_problems(checks, model_paths: set[str]) -> list[str]:
         for key in ("reference", "interpretation"):
             if key in check and check[key] is not None and not _text(check[key], empty=True):
                 problems.append(f"{where}: {key} must be a string")
+        if "coverage" in check:
+            problems += coverage_problems(where, check["coverage"])
         findings = check.get("findings", [])
         if not isinstance(findings, list):
             problems.append(f"{where}: findings must be a list")
@@ -197,6 +211,100 @@ def check_problems(checks, model_paths: set[str]) -> list[str]:
     if findings_total > MAX_FINDINGS:
         problems.append(f"more than {MAX_FINDINGS} findings in total")
     return problems[:20]
+
+
+MISPLACED_TOP = ("checks", "findings", "proposed_corrections", "check")  # MC-V: only results.checks counts
+MISPLACED_RESULTS = ("findings", "proposed_corrections", "check")
+
+
+def misplaced_problems(data: dict) -> list[str]:
+    """MC-V: check results anywhere but results.checks are rejected, never silently ignored."""
+    problems = [f"\"{key}\" is at the top level of result.json: check results belong in results.checks "
+                "(contract 1.0); Champion reads them nowhere else" for key in MISPLACED_TOP if key in data]
+    results = data.get("results")
+    if isinstance(results, dict):
+        problems += [f"results.{key} is outside results.checks: findings and proposed_corrections belong inside "
+                     "each check of results.checks" for key in MISPLACED_RESULTS if key in results]
+    return problems
+
+
+def coverage_problems(where: str, coverage) -> list[str]:
+    """MC-V: {"entity": "*KEYWORD", "applicable": n, "examined": n} with 0 <= examined <= applicable."""
+    if not isinstance(coverage, dict):
+        return [f"{where}: coverage must be an object {{entity, applicable, examined}}"]
+    problems = []
+    entity = coverage.get("entity")
+    if not _text(entity) or not entity.strip().startswith("*") or len(entity.split()) != 1:
+        problems.append(f"{where}: coverage.entity must be the LS-DYNA keyword the check examines (e.g. \"*PART\")")
+    for key in ("applicable", "examined"):
+        value = coverage.get(key)
+        if not (isinstance(value, int) and not isinstance(value, bool) and value >= 0):
+            problems.append(f"{where}: coverage.{key} must be a whole number of at least 0")
+    if not problems and coverage["examined"] > coverage["applicable"]:
+        problems.append(f"{where}: coverage.examined cannot be larger than coverage.applicable")
+    return problems
+
+
+def keyword_counts(paths, entities) -> dict[str, int]:
+    """MC-V: Champion's own count of keyword lines per entity in the bound (authorized) files only. "*PART" counts
+    *PART (and *PART_TITLE); an entity ending in "_" (e.g. "*MAT_") counts every keyword that starts with it."""
+    wanted = {str(e).strip().upper() for e in entities}
+    counts = dict.fromkeys(wanted, 0)
+    if not wanted:
+        return counts
+    for path in sorted(paths):
+        try:
+            handle = open(path, "rb")
+        except OSError:
+            continue
+        with handle:
+            for raw in handle:
+                if not raw.startswith(b"*"):
+                    continue
+                words = raw[1:].split()
+                word = "*" + (words[0].split(b",")[0].decode("latin-1").upper() if words else "")
+                for entity in wanted:
+                    if word in (entity, entity + "_TITLE") or (entity.endswith("_") and word.startswith(entity)):
+                        counts[entity] += 1
+    return counts
+
+
+def assess_checks(checks: list, record) -> list[dict]:
+    """MC-V: the outcome Champion shows and records for each (already valid) check. A check that examined
+    nothing, or less than the model has, never stays PASSED. Never changes a FAILED check (its findings are
+    evidence); the script's own outcome is kept as "reported_outcome"."""
+    entities = {c["coverage"]["entity"] for c in checks if isinstance(c.get("coverage"), dict)}
+    counts = keyword_counts(_bound_paths(record), entities) if entities else {}
+    assessed = []
+    for check in checks:
+        reported, coverage = check["outcome"], check.get("coverage")
+        outcome, reason, count = reported, "", None
+        if isinstance(coverage, dict):
+            entity, applicable, examined = coverage["entity"].strip(), coverage["applicable"], coverage["examined"]
+            count = counts.get(entity.upper())
+            if reported == "passed":
+                if applicable == 0 and count:
+                    outcome, reason = "not_verified", (
+                        f"the script found no {entity}, but the bound files have {count} {entity} keyword line(s) "
+                        "(Champion's count): probably a parsing failure - nothing was checked")
+                elif applicable == 0:
+                    outcome, reason = "not_applicable", f"the model has no {entity} (the script and Champion's count agree)"
+                elif examined < applicable:
+                    outcome, reason = "not_verified", (f"examined {examined} of {applicable} {entity}: not every "
+                                                       "applicable entity was checked")
+                elif count is not None and applicable < count:
+                    outcome, reason = "not_verified", (
+                        f"the script found {applicable} {entity}, fewer than the {count} {entity} keyword line(s) "
+                        "Champion counts: probably a parsing failure")
+            elif reported == "not_applicable" and count:
+                outcome, reason = "not_verified", (f"reported not applicable, but the bound files have {count} "
+                                                   f"{entity} keyword line(s) (Champion's count)")
+        elif reported == "passed":
+            outcome, reason = "not_verified", ("no coverage reported (results.checks[].coverage: entity, applicable, "
+                                               "examined) - a check must say what it examined to pass")
+        assessed.append({**check, "outcome": outcome, "reported_outcome": reported, "assessment": reason,
+                         "champion_count": count})
+    return assessed
 
 
 MAX_SOURCE_RECORDS = 500  # CR-24.12: records with a source keyword card checked per run
@@ -322,6 +430,15 @@ def status_block(record, checks) -> list[str]:
             lines.append(f"  - {c['id']} [{c['outcome'].upper()}] {c['source']}"
                          f"{' ' + c['reference'] if c.get('reference') else ''}: {len(c.get('findings') or [])} "
                          f"finding(s){f', {fixes} proposed correction(s) (not applied)' if fixes else ''}")
+            coverage = c.get("coverage") if isinstance(c.get("coverage"), dict) else None
+            if coverage:
+                counted = c.get("champion_count")
+                lines.append(f"    coverage: examined {coverage['examined']} of {coverage['applicable']} "
+                             f"{str(coverage['entity']).strip()}" + (f"; Champion's count: {counted} keyword line(s)"
+                                                                      if counted is not None else ""))
+            if c.get("assessment"):
+                lines.append(f"    {c['outcome'].upper().replace('_', ' ')} by Champion (the script reported "
+                             f"{str(c.get('reported_outcome')).upper().replace('_', ' ')}): {c['assessment']}")
     return lines
 
 
@@ -334,6 +451,9 @@ def check_result(context, run, record):
     start = next((i for i, line in enumerate(lines) if line == "Check status (Champion):"), None)
     if start is not None:
         remember_result_notices(context, "latest-check-status", lines[start:])
+    else:  # MC-V: an invalid result is a notice too (Champion's status line only, no script text)
+        remember_result_notices(context, "latest-check-status",
+                                [line for line in lines if line.startswith("Check status (Champion): ")])
     first = lines[0] if lines else ""
     schema = "valid" if ok or "reports status failed" in first else "missing" if "MISSING" in first else "invalid"
     from champion.specialists.pydyna.library import record_run  # T1.5a-F: the version and its execution record
@@ -349,7 +469,9 @@ def check_result(context, run, record):
     library += evidence_lines(context, record, library)  # T1.5a-G: every status line, NOT PERFORMED with a reason
     if start is not None and library:
         remember_result_notices(context, "latest-check-status", [*lines[start:], *library])
-    return ok, [*lines, *library, *history_lines(context, run, record, schema)]
+    history = history_lines(context, run, record, schema)
+    remember_result_notices(context, "latest-check-history", history)  # MC-V: chat and TUI (enforce_result_notices)
+    return ok, [*lines, *library, *history]
 
 
 def evidence_lines(context, record, shown) -> list[str]:
@@ -398,8 +520,10 @@ def record_failure(context, run, record):
     """CR-MC7 after_failure: a run that exited non-zero or hit the time limit is evidence too (result schema
     \"not_checked\", the error from Champion's run record and run.log). Memory off: nothing."""
     from champion.specialists.pydyna.library import record_run  # T1.5a-F: a failed run is a record too
-    return [*record_run(context, record, passed=False, schema="not_checked"),
-            *history_lines(context, run, record, "not_checked")]
+    from champion.core.requests import remember_result_notices
+    history = history_lines(context, run, record, "not_checked")
+    remember_result_notices(context, "latest-check-history", history)  # MC-V
+    return [*record_run(context, record, passed=False, schema="not_checked"), *history]
 
 
 def history_lines(context, run, record, schema) -> list[str]:
@@ -414,6 +538,7 @@ def history_lines(context, run, record, schema) -> list[str]:
         return []  # memory off: checking is the same, nothing is stored
     try:
         data = json.loads((run / RESULT_FILE).read_text(encoding="utf-8")) if schema == "valid" else None
+        data = assessed_result(data, record)  # MC-V: the history keeps Champion's outcome, not the script's
         known = ((record.get("input_facts") or {}).get("model_context") or {}).get("values") or {}
         run_id = memory.check_run(record, data, schema, context={**known, **HISTORY_CONTEXT}, capability="model_check",
                                   implementation="pydyna.run_model_script",
@@ -423,7 +548,29 @@ def history_lines(context, run, record, schema) -> list[str]:
         run_id = None
     if run_id is None:
         return ["Check history (memory): NOT recorded (/memory shows the problem); the evidence is in the run folder"]
-    return [f"Check history (memory): run #{run_id} recorded (/memory checks)"]
+    return [f"Check history (memory): run #{run_id} recorded - {history_status(record, data, schema)} (/memory checks)"]
+
+
+def assessed_result(data, record):
+    """A copy of result.json whose results.checks outcomes are the ones Champion assessed (MC-V)."""
+    decided = {a["id"]: a["outcome"] for a in record.get("check_assessment") or []}
+    results = data.get("results") if isinstance(data, dict) else None
+    if not decided or not isinstance(results, dict) or not isinstance(results.get("checks"), list):
+        return data
+    checks = [{**c, "outcome": decided.get(str(c.get("id"))[:200], c.get("outcome"))} if isinstance(c, dict) else c
+              for c in results["checks"]]
+    return {**data, "results": {**results, "checks": checks}}
+
+
+def history_status(record, data, schema) -> str:
+    """MC-V: the recorded statuses, from the run record and the assessed result (trusted code only)."""
+    execution = "PASSED" if record.get("exit_code") == 0 and not record.get("timed_out") else "FAILED"
+    text = f"execution {execution}, result schema {schema.upper().replace('_', ' ')}, engineering NOT VERIFIED"
+    checks = ((data or {}).get("results") or {}).get("checks") if schema == "valid" else None
+    if not checks:
+        return text + ", no check results recorded"
+    counts = {o: sum(1 for c in checks if c.get("outcome") == o) for o in OUTCOMES}
+    return text + f", {len(checks)} check(s): " + ", ".join(f"{n} {o.replace('_', ' ')}" for o, n in counts.items() if n)
 
 
 def contract_check(context, run, record):
@@ -449,6 +596,7 @@ def contract_check(context, run, record):
             problems.append(f"{key} must be a{'n object' if kind is dict else ' non-empty string'}")
     if not _finite(data):
         problems.append("numbers must be finite (no NaN or Infinity)")
+    problems += misplaced_problems(data)
     checks = data["results"].get("checks") if isinstance(data.get("results"), dict) else None
     if checks is not None:  # MC2: model files from Champion's run record (the script can write the run folder)
         bound = {str(item.get("path")) for item in (record.get("inputs") or {}).values() if isinstance(item, dict)}
@@ -466,10 +614,15 @@ def contract_check(context, run, record):
                        "result schema INVALID; engineering verification NOT VERIFIED"]
     if data["status"] == "failed":
         return False, [f"result.json: the script reports status failed: {str(data.get('error', ''))[:300]}"]
+    assessed = assess_checks(checks or [], record)  # MC-V: coverage; run.json keeps what Champion decided
+    record["check_assessment"] = [
+        {"id": str(c["id"])[:200], "reported_outcome": c["reported_outcome"], "outcome": c["outcome"],
+         "reason": c["assessment"], "coverage": c.get("coverage"), "champion_count": c["champion_count"]}
+        for c in assessed]
     shown = json.dumps(data["results"], ensure_ascii=False)
     return True, ["result.json: valid (contract " + data["schema_version"] + "); results: "
                   + (shown[:6000] + (" ... (cut; all of it in result.json)" if len(shown) > 6000 else "")),
-                  *status_block(record, checks or []),
+                  *status_block(record, assessed),
                   *([f"  Source check: {checked} record(s) with a keyword card match the deck lines exactly"]
                     if checked else [])]
 

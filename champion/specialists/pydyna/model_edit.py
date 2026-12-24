@@ -131,6 +131,9 @@ def make_model_edit_tool(file_edit: Any) -> Any:
             return f"BLOCKED: {reason}"
         result = await file_edit.on_invoke_tool(ctx, raw)
         line = link_line(context, path, result)
+        if line:  # MC-V: Champion's own history line is a mandatory result notice (chat and TUI)
+            from champion.core.requests import remember_result_notices
+            remember_result_notices(context, "latest-correction-link", [line])
         return f"{result}\n{line}" if line else result
 
     return dataclasses.replace(file_edit, name=TOOL, description=DESCRIPTION, on_invoke_tool=invoke)

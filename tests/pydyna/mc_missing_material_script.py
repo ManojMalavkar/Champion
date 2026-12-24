@@ -39,6 +39,7 @@ check = {
     "outcome": "failed" if missing else ("not_verified" if not_read else "passed"),
     "findings": [{"file": p["file"], "line": p["line"], "entity": f"PART {p['pid']}",
                   "observed": f"mid {p['mid']} has no *MAT_ card"} for p in missing],
+    "coverage": {"entity": "*PART", "applicable": len(parts), "examined": len(parts)},  # MC-V
     "interpretation": "a part without a defined material cannot run; the include that should define it may be missing",
     "proposed_corrections": [{"file": p["file"], "line": p["line"], "old": p["text"],
                               "new": p["text"].replace(f",{p['mid']}", f",{fallback}", 1),

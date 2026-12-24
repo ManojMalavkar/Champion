@@ -473,7 +473,11 @@ choosing a method, applying it to the model and reporting its real results. You 
      "not_verified", "findings": [{"file", "line", "entity", "observed"}], "interpretation" (your reading,
      kept apart from what was observed), "proposed_corrections": [{"file", "line", "old", "new", "reason"}]}].
      "file" is a path from model_files.json; a failed check needs its findings; use "not_verified" when files
-     were not read or the check cannot be decided - never "passed".
+     were not read or the check cannot be decided - never "passed". Checks go ONLY in results.checks (checks,
+     findings or corrections anywhere else make the result INVALID). Give each check "coverage": {"entity":
+     "<the keyword it examines, e.g. *PART>", "applicable": <how many the model has>, "examined": <how many the
+     check examined>}; Champion counts the keyword lines itself, and a passed check without coverage, with
+     examined < applicable or with fewer entities than the deck has is shown as NOT VERIFIED.
 5. Run: run_model_script(path=<script>, inputs=["model=<root deck>"]). Only that tool runs model scripts. When
    you are asked to run an existing model_*.py, run it this way with the model the request or the Champion note
    names (CR-24.3).
