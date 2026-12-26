@@ -113,6 +113,10 @@ def read_text_file(context: ChampionContext, path: str, max_chars: int | None = 
         raise PolicyDenied(problem)
     cap = context.config.get("execution.max_output_chars")
     max_chars = cap if max_chars is None else max_chars
+    clamped = ""
+    if isinstance(max_chars, int) and not isinstance(max_chars, bool) and max_chars > cap:
+        # T1.5a-MC-W P5 (F3): clamp instead of refusing, so the model does not retry with other numbers
+        clamped, max_chars = f" [max_chars {max_chars} is above the limit of {cap}; {cap} used]", cap
     if not isinstance(max_chars, int) or not 1 <= max_chars <= cap:
         raise ToolError(f"max_chars must be between 1 and {cap}")
     if start_line is not None and (not isinstance(start_line, int) or start_line < 1):
@@ -156,7 +160,7 @@ def read_text_file(context: ChampionContext, path: str, max_chars: int | None = 
             raise ToolError(f"{file} has {total} line(s); start_line {start_line} is after the end")
         last = start_line + shown.count("\n") - (1 if shown.endswith("\n") else 0) if len(text) > max_chars else last
         header = f"{file} ({human_size(info.st_size)}), lines {start_line}-{last} of {total}"
-    return f"{header}\nSHA-256 {digest}\n{shown}"
+    return f"{header}{clamped}\nSHA-256 {digest}\n{shown}"
 
 
 def hash_file(context: ChampionContext, path: str) -> str:
@@ -213,7 +217,8 @@ async def filesystem_read(ctx: RunContextWrapper[ChampionContext], path: str, ma
 
     Args:
         path: File to read; relative paths start at the working folder.
-        max_chars: Maximum characters to return (default and maximum: the configured output limit).
+        max_chars: Maximum characters to return (default and maximum: the configured output limit,
+            execution.max_output_chars, 12000 by default; a larger value is lowered to it).
         start_line: First line to show (1-based); leave out to read from the start.
     """
     return await run_guarded(ctx, "filesystem_read", {"path": path, "max_chars": max_chars, "start_line": start_line},

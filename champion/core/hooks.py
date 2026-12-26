@@ -30,7 +30,14 @@ class ToolEvent:
     arguments: str  # JSON text the model sent
     result_preview: str = ""
     result_chars: int = 0
-    seconds: float = 0.0
+    seconds: float = 0.0  # run time, without the approval wait
+    approval_seconds: float = 0.0  # T1.5a-MC-W P5 (F6): time the user took at approval prompts in this call
+
+
+def _approval_seconds(context: Any) -> float:
+    inner = getattr(context, "context", None)
+    value = getattr(inner, "approval_seconds", 0.0)
+    return float(value) if isinstance(value, (int, float)) else 0.0
 
 
 class ToolEventRecorder(RunHooks):
@@ -38,6 +45,7 @@ class ToolEventRecorder(RunHooks):
         self.events: list[ToolEvent] = []  # finished calls only
         self._on_event = on_event
         self._started: dict[str, float] = {}
+        self._waited: dict[str, float] = {}
 
     @staticmethod
     def _call_info(context: Any) -> tuple[str, str]:
@@ -56,15 +64,17 @@ class ToolEventRecorder(RunHooks):
     async def on_tool_start(self, context, agent, tool) -> None:
         call_id, arguments = self._call_info(context)
         self._started[call_id] = time.monotonic()
+        self._waited[call_id] = _approval_seconds(context)
         if self._on_event:
             self._on_event(ToolEvent("start", agent.name, tool.name, arguments))
 
     async def on_tool_end(self, context, agent, tool, result) -> None:
         call_id, arguments = self._call_info(context)
         seconds = time.monotonic() - self._started.pop(call_id, time.monotonic())
+        waited = max(0.0, _approval_seconds(context) - self._waited.pop(call_id, _approval_seconds(context)))
         text = str(result)
-        event = ToolEvent("end", agent.name, tool.name, arguments,
-                          result_preview=text[:PREVIEW_CHARS], result_chars=len(text), seconds=seconds)
+        event = ToolEvent("end", agent.name, tool.name, arguments, result_preview=text[:PREVIEW_CHARS],
+                          result_chars=len(text), seconds=max(0.0, seconds - waited), approval_seconds=waited)
         self.events.append(event)
         if self._on_event:
             self._on_event(event)

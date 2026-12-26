@@ -81,8 +81,9 @@ def test_read_text_file(setup):
         read_text_file(ctx(config, "2.2"), ".env")
     with pytest.raises(ToolError, match="does not exist"):
         read_text_file(ctx(config), "missing.k")
+    assert "is above the limit" in read_text_file(ctx(config), "notes.txt", max_chars=10**9)  # T1.5a-MC-W: clamped
     with pytest.raises(ToolError, match="max_chars"):
-        read_text_file(ctx(config), "model.k", max_chars=10**9)
+        read_text_file(ctx(config), "notes.txt", max_chars=0)
     with pytest.raises(PolicyDenied, match="outside the working folder"):
         read_text_file(ctx(config, "1.2"), str(outside / "far.txt"))
     assert "outside text" in read_text_file(ctx(config, "2.1"), str(outside / "far.txt"))

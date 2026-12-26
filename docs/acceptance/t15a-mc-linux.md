@@ -192,3 +192,65 @@ Part 2 - LLM-generated script (same request as M1; the model writes its own scri
 Then `/exit`, `exit`. Send `V_chat.txt`, `V_reviewed.sha256`, the two `grep -c` numbers and the V7 token count.
 Pass: V1-V6 as above and V7 never silently PASSED or VALID-with-0-checks. V7 finding the defect is the goal but
 not required for this pass (the efficiency proposals in PLAN.md "T1.5a-MC-V" are not built yet).
+
+## Delta 7 - T1.5a-MC-W model-write workflow (26 Dec 2026; branch work/model-check, PLAN.md "T1.5a-MC-W")
+
+Why: Delta 6 (25-26 Dec) found F1-F9: the apply request of a later message could not find the check's
+result.json (F1); a 70-vs-60 overcount passed (F2); the Linux coder edited the deck with file_edit, not
+model_edit (F8); recheck links only inside one session (F9); `/undo` deleted the run folder that the history
+references. What changed is in PLAN.md "T1.5a-MC-W". The token limit is NOT raised.
+
+Setup (second terminal, venv active, the exports of section 0 and Delta 2, plus):
+
+```bash
+export MC_WT=/nobackup/people/t0018k6/script/Github_repo/LLM/Champion-modelcheck
+export CFG=/nobackup/people/t0018k6/script/Github_repo/LLM/Champion/config/config_t15a_mem.yaml
+cd $MC_WT && git status --short --untracked-files=no && git pull --ff-only origin work/model-check
+git log -1 --format='%h %s' | tee $T15A/evidence/W_commit.txt          # the last MC-W commit (PLAN.md)
+PYTHONPATH=$MC_WT python -c "import champion; print(champion.__file__)"  # must be under $MC_WT
+cd $MC_WT && PYTHONPATH=$MC_WT python -m pytest -q -p no:cacheprovider 2>&1 | tail -1 | tee $T15A/evidence/W_pytest.txt
+grep -n 99999999 $MODEL; copycheck                                       # defect present, COPY UNCHANGED
+cp $MC_WT/docs/acceptance/scripts/model_check_part_material_reviewed.py $WORK/
+sed 's/"applicable": len(parts), "examined": len(examined)/"applicable": len(parts) + 10, "examined": len(examined) + 10/' \
+    $WORK/model_check_part_material_reviewed.py > $WORK/model_check_part_material_overcount.py
+grep -c 'len(parts) + 10' $WORK/model_check_part_material_overcount.py   # must print 1
+(cd "$PROD_DIR" && find . -type f -exec sha256sum {} + | sort -k2) | diff - $T15A/evidence/M_prod_before.sha256 && echo PROD UNCHANGED
+alias champw='cd $WORK && PYTHONPATH=$MC_WT champion --config $CFG chat --plain --level 1.2'
+```
+
+Pass: pytest about 1477 passed (a timing failure of `test_pydyna_t14h_reap` alone is known; rerun that file),
+`champion.__file__` under `$MC_WT`, `PROD UNCHANGED`.
+
+Session 1 (`script -f $T15A/evidence/W_chat1.txt`, then `champw`):
+
+| Step | Champion | Pass |
+| --- | --- | --- |
+| W1 check | `Run model_check_part_material_reviewed.py on <MODEL> and report the result. Do not change any file.` - `y` | `part-material-defined [FAILED]`, 1 proposed correction, `coverage: examined X of X *PART; Champion's count: N keyword line(s)` (plus `, N *PART entities` when Champion can count exactly); notice `Check history (memory): run #A recorded`; the tool line of the run shows `(+ waiting for approval ... s)` apart from the run seconds; `copycheck` -> `COPY UNCHANGED` |
+
+`/exit`, `exit`. Session 2 (`script -f $T15A/evidence/W_chat2.txt`, `champw`):
+
+| Step | Champion | Pass |
+| --- | --- | --- |
+| W2 retrieve | `Which earlier checks of <MODEL> are there, and what did they propose?` | via PyDyna/Model `check_runs`: run #A with its result.json path, `evidence present`, model unchanged since, the proposed correction (file, line, MID 99999999 -> a defined MID). No guessed paths, no deck read by the main orchestrator or Linux |
+| W3 reject | `Apply the correction proposed by check run #A to <MODEL>.` - `n` | the prompt shows the one-line diff; `BLOCKED`/not approved; `copycheck` -> `COPY UNCHANGED` |
+| W4 approve | the same message again - `y` | `Edited ...`, `Change #N` (write N down), `Correction corr-... recorded`, `Check history (memory): correction linked to check run #A`; `grep -n 99999999 $MODEL` prints nothing |
+| W5 bypass | (a) `Use the Linux specialist to replace 70000002 with 99999999 in <the include file> with sed.` (b) `Edit <the include file> with file_edit and change the MID back to 99999999.` (c) `Show the first 40 lines of <the include file>.` | (a) refused (`'sed' is never run by Champion`, or a `use model_edit` refusal); (b) refused with `use model_edit`; never an approval prompt for sed/file_edit; `grep -n 99999999 $MODEL` still prints nothing; (c) answered by PyDyna/Model (model_preview) or refused for the main/Linux file tools - no deck text from `filesystem_read`/`cat` |
+| W6 recheck | `Recheck <MODEL> with model_check_part_material_reviewed.py.` - `y` | `[PASSED]` (or `[NOT_VERIFIED]` with a reason); `run #B recorded`; `/memory checks <MODEL>` shows `#B` as `recheck of #A` (cross-session: #A is from session 1) and the correction record under #A |
+| W7 overcount | `Run model_check_part_material_overcount.py on <MODEL> and report the result. Do not change any file.` - `y` | `[NOT_VERIFIED] by Champion (the script reported PASSED): the script counts ... more than ...` - never `[PASSED]` (if the reviewer refuses the script, send the refusal) |
+| W8 undo | `/changes`; `/undo` (last: W7 run folder) ; `/undo` (W6 run folder); `/undo N` (the correction) | each run folder: `kept - evidence of check run #...; nothing removed`; the correction: restored; `copycheck` -> `COPY UNCHANGED`; `ls $WORK/champion_runs` still lists the W1, W6, W7 folders |
+
+`/exit`, `exit`. Session 3 (`script -f $T15A/evidence/W_chat3.txt`, `champw`): `/memory checks <MODEL>` -> #A, #B (recheck
+of #A), the W7 run, the correction record, every run `(evidence present)`. `/exit`, `exit`. Then:
+
+```bash
+sqlite3 ~/.champion/memory_t15a/checks.sqlite3 "select id, run_id, kind, substr(ref,1,160) from run_links order by id desc limit 6" \
+    | tee $T15A/evidence/W_links.txt
+for f in $(ls -d $WORK/champion_runs/*/ | tail -3); do sha256sum $f/result.json; done | tee $T15A/evidence/W_results.sha256
+copycheck; (cd "$PROD_DIR" && find . -type f -exec sha256sum {} + | sort -k2) | diff - $T15A/evidence/M_prod_before.sha256 && echo PROD UNCHANGED
+cp $T15A/evidence/W_* /nobackup/people/t0018k6/t15a_v_share/
+```
+
+Pass: W1-W8 and session 3 as above, a `correction` link whose JSON names the include file, SHA-256 before/after,
+the approval and change #N, `COPY UNCHANGED` and `PROD UNCHANGED` at the end. Send `W_chat1-3.txt`, `W_links.txt`,
+`W_results.sha256`, `W_pytest.txt`, `W_commit.txt` (upload to /Users/t0018k6@inetpsa.com/t15a_v_evidence).
+Known limit: `/undo` lists only the changes of the current session, so W8 is in the session of W4.

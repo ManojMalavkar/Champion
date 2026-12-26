@@ -229,6 +229,7 @@ async def run_guarded_async(ctx: RunContextWrapper[ChampionContext], tool: str, 
                             action: Callable[[], Awaitable[Any]]) -> str:
     context = ctx.context
     started = time.monotonic()
+    waited_before = getattr(context, "approval_seconds", 0.0) or 0.0
     decision, reason = "allow", ""
     transient = False  # CR-24.4: an audit-lock wait may succeed on the next call
     agent_name = getattr(getattr(ctx, "agent", None), "name", "") or ""
@@ -289,7 +290,9 @@ async def run_guarded_async(ctx: RunContextWrapper[ChampionContext], tool: str, 
         try:
             audit_id = context.audit.record(tool=tool, arguments=arguments, access_level=context.level.name,
                                             decision=decision, reason=reason, result_chars=len(text),
-                                            seconds=time.monotonic() - started, agent=agent)
+                                            seconds=max(0.0, time.monotonic() - started - (
+                                                (getattr(context, "approval_seconds", 0.0) or 0.0) - waited_before)),
+                                            agent=agent)
         except AuditBusy as exc:  # CR-18: the result stays; the missing row is said
             text += f"\nWARNING: the audit row of this call was not written: {exc}"
     memory = getattr(context, "memory", None)

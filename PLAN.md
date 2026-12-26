@@ -3042,6 +3042,34 @@ Linux checks after MC6 (user): a real deck with a known missing material referen
 "no" (nothing changed), then "yes" (one approval per change), recheck clean, /undo restores the deck;
 with memory on, /memory checks lists both runs with different fingerprints.
 
+### T1.5a-MC-W Delta 6 findings F1-F9: model-write workflow (user decisions 1-5, 26 Dec 2026; NOT merged)
+Built on work/model-check (P1-P5, each: regression test failing on the old code, minimal fix, full suite):
+* P1 write guard (F8, 591b182): model files (extension or registered include membership) change only inside
+  model_edit (trusted model_edit_scope); file_edit/file_write/file_create/organize and shell overwrites refused
+  with the reason and "use model_edit"; copies to authorized folders allowed; include relationships noted.
+* P1 read guard (F7, 591b182): main orchestrator, Linux and Code specialists read no model content
+  (read_text_file, grep skip, shell content commands); listing/metadata and solver logs (.message, d3hsp,
+  error logs) stay readable with bounded output; inspection via the PyDyna/Model tools.
+* P1/P2 correction records and links (F1, F9, 2c0982a): model_edit source_run validated in trusted code
+  (result.json as recorded, change proposed exactly, model unchanged since) else BLOCKED before approval;
+  no source -> newest earlier check proposing exactly this change, else "no source check" recorded; record in
+  run_links kind correction (correction id, source check, file, SHA-256 before/after, approval + time, change
+  id, request; no schema change); recheck links explicit recheck_of > correction chain (after-SHA-256) > same
+  session > recheck request with one candidate; ambiguous -> reported, never guessed; path alone never links;
+  check_runs(model) read-only tool lists runs across sessions.
+* P3 undo evidence (decision 5, 3557c20): /undo reverses the model change; run folders referenced by the check
+  history or a correction record are kept ("kept - evidence of check run #N"); unreferenced run folders keep
+  the M3c cleanup; /memory checks shows evidence present / MISSING / CHANGED.
+* P4 coverage both directions (F2, 3557c20): exact *PART entity count (multi-part blocks); a PASS with more or
+  fewer entities than the model -> NOT VERIFIED; optional coverage total + excluded [{reason,count}]
+  (applicable + excluded = total else INVALID); FAILED stays FAILED with a coverage warning.
+* P5 efficiency (F3, F5, F6): max_chars above the limit clamped with a note (no refusal loop); library_search
+  ranks ACCEPTED+reusable, then newest reusable (RECOMMENDED), older OUTDATED, NOT REUSABLE with reasons;
+  approval wait measured apart (ToolEvent.approval_seconds, chat line, audit seconds without the wait).
+  F4 (request rewritten): covered by CR-12 with_original_task + the P1 routing rule; re-observe in Delta 7.
+Suite: 1477 passed, 7 skipped (known timing flake test_pydyna_t14h_reap passes alone). Linux: Delta 7 in
+docs/acceptance/t15a-mc-linux.md. Phase C and Memory Stage B stay on hold; no merge into main before review.
+
 
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).

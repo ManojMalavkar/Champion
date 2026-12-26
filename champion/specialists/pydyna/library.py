@@ -472,10 +472,33 @@ def search_text(context, query: str) -> str:
                 found.append((score, entry))
     if not found:
         return "Script library: no stored script matches; write a new script."
-    found.sort(key=lambda item: (-item[0], item[1].get("created", "")), reverse=False)
+    # T1.5a-MC-W P5 (F5): per script, an ACCEPTED version that can still be reused first, then the newest
+    # reusable one; older versions are OUTDATED, versions that cannot be reused now say why
+    newest: dict[str, dict] = {}
+    for _score, entry in found:
+        if entry.get("created", "") >= newest.get(entry["script_id"], {}).get("created", ""):
+            newest[entry["script_id"]] = entry
+    ranked = []
+    for score, entry in found:
+        problems = reuse_problems(context, library, entry)
+        accepted = bool((entry.get("records") or {}).get("acceptance"))
+        ranked.append((-score, 0 if problems == [] else 1, 0 if accepted else 1,
+                       "".join(chr(0x10FFFF - ord(c)) for c in entry.get("created", "")), entry, problems))
+    ranked.sort(key=lambda item: item[:4])
     lines = ["Script library matches (best first; reuse one only if its requirement is the user's question):"]
-    for score, entry in found[:8]:
-        lines.append(f"- {status_line(entry)}; requirement: {str(entry.get('requirement', ''))[:200]}")
+    recommended: set[str] = set()
+    for _s, _p, _a, _c, entry, problems in ranked[:8]:
+        sid = entry["script_id"]
+        if problems:
+            mark = "NOT REUSABLE now: " + "; ".join(problems)[:240]
+        elif sid not in recommended:
+            recommended.add(sid)
+            mark = "RECOMMENDED"
+        elif newest[sid]["sha256"] != entry["sha256"]:
+            mark = f"OUTDATED: newer version {newest[sid]['sha256'][:8]}"
+        else:
+            mark = "not preferred (an accepted version exists)"
+        lines.append(f"- [{mark}] {status_line(entry)}; requirement: {str(entry.get('requirement', ''))[:200]}")
     lines.append("Reuse: library_use(script_id, sha8) puts that exact version into the working folder; then "
                  "run it with run_model_script. Champion checks it again before every run.")
     return "\n".join(lines)

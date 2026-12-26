@@ -57,6 +57,7 @@ class ChampionContext:
     access_file: Path | None = None  # where /access save writes; None = saving off
     access_warnings: list[str] = field(default_factory=list)
     memory: "MemoryHook | None" = None  # M6; None = memory off
+    approval_seconds: float = 0.0  # T1.5a-MC-W P5 (F6): time spent waiting at approval prompts (session)
     user_request: str = ""  # CR-12: the user's message of the current turn, word for word
     task_request: str = ""  # CR-24.2: the request being worked on (kept when the message only confirms it)
     review_refusals: dict[str, list[str]] = field(default_factory=dict)  # CR-24.2: tool|sha|task -> reasons

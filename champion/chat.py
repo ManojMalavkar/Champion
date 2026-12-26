@@ -86,7 +86,9 @@ def format_event(event: ToolEvent, orchestrator: str = "Champion") -> str:
             first = event.result_preview.split("\n", 1)[0][:300]
             rest = event.result_chars - len(first)
             return f"{prefix}<- {event.tool}: {first}" + (f" [+{rest} more chars]" if rest > 0 else "")
-    return f"{prefix}<- {event.tool}: {event.result_chars} chars in {event.seconds:.2f} s"
+    waited = getattr(event, "approval_seconds", 0.0) or 0.0
+    return (f"{prefix}<- {event.tool}: {event.result_chars} chars in {event.seconds:.2f} s"
+            + (f" (+ waiting for approval {waited:.1f} s)" if waited >= 0.05 else ""))
 
 
 def level_command(runtime: ChampionRuntime, argument: str) -> str:

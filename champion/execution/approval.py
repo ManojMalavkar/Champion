@@ -107,11 +107,18 @@ def ask(context: ChampionContext, request: ApprovalRequest) -> None:
         approval_id = memory.approval_asked(tool=request.tool, label=label, summary=request.describe(),
                                             fingerprint=request.fingerprint)
     approved = False
+    import time
+
+    waiting = time.monotonic()
     try:
         approved = bool(context.approver(request))
     except (EOFError, KeyboardInterrupt):
         approved = False
     finally:
+        try:  # T1.5a-MC-W P5 (F6): the wait is not run time
+            context.approval_seconds = getattr(context, "approval_seconds", 0.0) + (time.monotonic() - waiting)
+        except AttributeError:
+            pass
         if memory is not None:
             memory.approval_answered(approval_id, approved, label)
     if not approved:
