@@ -93,7 +93,10 @@ def install(context, name: str) -> str:
             if target.is_symlink() or target.read_bytes() != text.encode("utf-8"):
                 return f"Not done: {target} exists with other content; Champion does not overwrite it"
             continue
-        create_file(context, str(target), text, create_parents=True, agent="PyDyna/Model")
+        from champion.policy.models import model_edit_scope
+
+        with model_edit_scope():  # T1.5a-MC-W: Champion's own reference deck, a new file (never overwrites)
+            create_file(context, str(target), text, create_parents=True, agent="PyDyna/Model")
         made.append(rel)
     return (f"Test deck {name} ({GENERATOR_VERSION}) in {root}: root deck {root / 'main.k'}"
             f"{'; created ' + ', '.join(made) if made else '; already there'}. A run_model_script run on it is "

@@ -19,6 +19,16 @@ from champion.tools.changes import changes_text, turn_summary, undo
 from champion.tools.edit import EDIT_TOOLS, edit_file, organize_files
 from champion.tools.guard import ToolError
 
+
+@pytest.fixture(autouse=True)
+def _edit_engine_as_model_edit():
+    """T1.5a-MC-W P1: these tests drive the edit engine on .k files the way model_edit does; generic tools are
+    refused on model files (tests/test_mcw_model_write_guard.py)."""
+    from champion.policy.models import model_edit_scope
+
+    with model_edit_scope():
+        yield
+
 MODEL = "*KEYWORD\n*PART\n$ pid secid mid\n1 1 1\n*MAT_ELASTIC\n1 7.85e-9 210000.0 0.3\n*END\n"
 
 

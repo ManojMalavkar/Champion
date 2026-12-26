@@ -524,6 +524,16 @@ def test_file_changed_between_check_and_commit_is_refused(setup):
     assert (work / "app.py").read_text() == CODE + "# typed by the user\n" and leftovers(work) == []
 
 
+@pytest.fixture
+def as_model_edit():
+    """T1.5a-MC-W P1: big.k is a model file; the change-set engine is driven as model_edit drives it."""
+    from champion.policy.models import model_edit_scope
+
+    with model_edit_scope():
+        yield
+
+
+@pytest.mark.usefixtures("as_model_edit")
 def test_change_set_with_a_large_file_streams(setup):
     config, work = setup
     block = b"1 0.0 0.0 0.0\n" * 1000

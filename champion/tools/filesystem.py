@@ -106,6 +106,11 @@ def _lines_from(stream, start_line: int, max_chars: int) -> tuple[bytes, int, in
 
 def read_text_file(context: ChampionContext, path: str, max_chars: int | None = None,
                    start_line: int | None = None) -> str:
+    from champion.policy.models import model_read_problem
+
+    problem = model_read_problem(context, path)  # T1.5a-MC-W P1 (F7)
+    if problem:
+        raise PolicyDenied(problem)
     cap = context.config.get("execution.max_output_chars")
     max_chars = cap if max_chars is None else max_chars
     if not isinstance(max_chars, int) or not 1 <= max_chars <= cap:

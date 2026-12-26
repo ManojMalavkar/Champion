@@ -129,7 +129,10 @@ def make_model_edit_tool(file_edit: Any) -> Any:
                 audit.record(tool=TOOL, arguments={"path": path}, access_level=context.level.name, decision="deny",
                              reason=f"model_edit: {reason}", agent="Model")
             return f"BLOCKED: {reason}"
-        result = await file_edit.on_invoke_tool(ctx, raw)
+        from champion.policy.models import model_edit_scope
+
+        with model_edit_scope():  # T1.5a-MC-W P1: the one path allowed to change a model file
+            result = await file_edit.on_invoke_tool(ctx, raw)
         line = link_line(context, path, result)
         if line:  # MC-V: Champion's own history line is a mandatory result notice (chat and TUI)
             from champion.core.requests import remember_result_notices

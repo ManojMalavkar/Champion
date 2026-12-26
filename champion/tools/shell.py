@@ -119,12 +119,45 @@ def _audit_paths(check: CommandCheck) -> list[str]:
     return [str(p) for p in (check.writes + check.deletes + check.reads)][:MAX_AUDIT_PATHS]
 
 
+def refuse_model_overwrite(context: ChampionContext, check: CommandCheck) -> None:
+    """T1.5a-MC-W P1 (F8): cp/mv/tar/gunzip onto an existing engineering-model file would change its content
+    outside model_edit: refused. A copy to a new place, a move and a delete keep the MC4 approval."""
+    from champion.policy.models import model_write_problem
+
+    if check.command not in ("cp", "mv", "tar", "gunzip", "gzip"):
+        return
+    targets = list(check.model_changes)
+    if check.command == "mv" and check.writes:  # mv sources are moved (MC4 asks); only the destination is written
+        destination = str(check.writes[-1])
+        targets = [p for p in targets if p == destination or os.path.dirname(p) == destination]
+    for target in targets:
+        if os.path.isfile(target) and not os.path.islink(target):
+            problem = model_write_problem(context, target, "overwrite")
+            if problem:
+                raise PolicyDenied(problem)
+
+
+def refuse_model_reads(context: ChampionContext, check: CommandCheck) -> None:
+    """T1.5a-MC-W P1 (F7): commands that print file contents never print an engineering model for the Linux
+    specialist; metadata commands (ls, stat, find, wc, sha256sum, ...) and solver logs are not affected."""
+    from champion.policy.models import CONTENT_COMMANDS, model_read_problem
+
+    if check.command not in CONTENT_COMMANDS:
+        return
+    for path in check.reads:
+        problem = model_read_problem(context, path)
+        if problem:
+            raise PolicyDenied(problem)
+
+
 def run_shell(context: ChampionContext, argv: list[str], cwd: str = ".", *, tool: str = "shell_run",
               agent: str = "", audit: dict | None = None) -> str:
     audit = audit if audit is not None else {}
     folder = _folder(context, cwd)
     check = check_command(argv, context.level, context.working_directory, folder)
     audit.update({"argv": check.argv, "class": check.command_class, "paths": _audit_paths(check)})
+    refuse_model_overwrite(context, check)  # T1.5a-MC-W P1 (F8)
+    refuse_model_reads(context, check)  # T1.5a-MC-W P1 (F7)
     executable = resolve(check.command)
     if check.needs_approval:
         request = ApprovalRequest.for_command(tool, check, executable, context.level.name)
@@ -152,6 +185,8 @@ def run_pipeline(context: ChampionContext, steps: list, cwd: str = ".", *, audit
     checks = [check_command(argv, context.level, context.working_directory, folder) for argv in argvs]
     audit.update({"steps": [c.argv for c in checks], "class": "read",
                   "paths": [p for c in checks for p in _audit_paths(c)][:MAX_AUDIT_PATHS]})
+    for check in checks:
+        refuse_model_reads(context, check)  # T1.5a-MC-W P1 (F7)
     for number, check in enumerate(checks, start=1):
         if check.command_class != "read":
             raise PolicyDenied(f"step {number} ({check.command}) is a {check.command_class} command; pipelines are "

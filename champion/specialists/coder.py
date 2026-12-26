@@ -19,6 +19,7 @@ from champion.specialists.registry import register_specialist
 from champion.tools.changeset import change_set_apply
 from champion.tools.checks import code_check, git_info, run_check
 from champion.tools.edit import file_create, file_edit, file_write, files_organize
+from champion.tools.model_reads import without_model_reads
 from champion.tools.filesystem import file_hash, filesystem_list, filesystem_read
 from champion.tools.search import filesystem_find, filesystem_grep
 
@@ -78,7 +79,7 @@ ROUTING_HINTS = (
     "update the README and the example config for the new key",
 )
 
-CODER_TOOLS = (
+CODER_TOOLS = without_model_reads((
     filesystem_list,
     filesystem_read,
     file_hash,
@@ -92,7 +93,7 @@ CODER_TOOLS = (
     files_organize,
     code_check,
     run_check,
-)
+), 'the Code specialist')  # T1.5a-MC-W P1 (F7)
 
 CODER = register_specialist(SpecialistSpec(
     name="coder",

@@ -31,6 +31,7 @@ from champion.core.context import ChampionContext
 from champion.policy.scope import check_path, open_no_symlinks
 from champion.policy.tool_policy import ToolRule, register
 from champion.tools.filesystem import KEYWORD_LINE, PRIVATE_KEY, human_size
+from champion.policy.scope import PolicyDenied
 from champion.tools.guard import ToolError, requires, run_guarded
 from champion.tools.walk import WALK_SECONDS, WalkStats, check_depth, walk
 
@@ -235,7 +236,12 @@ def grep_files(context: ChampionContext, text: str, path: str = ".", patterns: l
     large = context.config.get("files.large_file_bytes")
     deadline = time.monotonic() + WALK_SECONDS
     stats = WalkStats()
-    skipped = {"binary": 0, "large": 0, "blocked": 0}
+    skipped = {"binary": 0, "large": 0, "blocked": 0, "model": 0}
+    from champion.policy.models import model_read_problem
+
+    problem = model_read_problem(context, target) if not os.path.isdir(target) else None  # T1.5a-MC-W P1 (F7)
+    if problem:
+        raise PolicyDenied(problem)
     results: list[str] = []
     files_with, searched, total = 0, 0, 0
 
@@ -275,6 +281,9 @@ def grep_files(context: ChampionContext, text: str, path: str = ".", patterns: l
             for entry in walk(target, max_depth=depth, stats=stats, deadline=deadline):
                 if entry.kind != "file" or not name_matches(entry.name, patterns, False):
                     continue
+                if model_read_problem(context, os.path.join(str(target), entry.relative)):
+                    skipped["model"] += 1
+                    continue
                 search_one(lambda e=entry: os.open(e.name, flags, dir_fd=e.dir_fd), entry.relative,
                            entry.name, entry.size)
                 if len(results) >= max_matches:
@@ -300,6 +309,8 @@ def grep_files(context: ChampionContext, text: str, path: str = ".", patterns: l
                      "(large-model tools come later)")
     if skipped["binary"]:
         notes.append(f"{skipped['binary']} binary file(s) skipped")
+    if skipped["model"]:
+        notes.append(f"{skipped['model']} engineering-model file(s) not searched (model contents: ask pydyna_agent)")
     if skipped["blocked"]:
         notes.append(f"{skipped['blocked']} file(s) skipped (private key or non-LS-DYNA .key)")
     lines = [header, stats.summary()]

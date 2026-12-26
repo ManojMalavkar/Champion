@@ -41,7 +41,7 @@ from pydantic import BaseModel, ValidationError
 
 from champion.core.context import ChampionContext
 from champion.execution.approval import ApprovalRequest, ask
-from champion.policy.models import model_reason
+from champion.policy.models import include_note, model_reason, model_write_problem
 from champion.policy.scope import PolicyDenied, check_path, open_no_symlinks
 from champion.policy.tool_policy import ToolRule, register
 from champion.tools.changes import (agent_name, backup_folder, load_reverse_patch, new_group, record,
@@ -423,10 +423,18 @@ def _open_existing(context: ChampionContext, target: Path, kind: str, cap: int) 
     return plan
 
 
+def _model_guard(context: ChampionContext, target: Path, action: str) -> None:
+    """T1.5a-MC-W P1 (F8): generic edit tools never change (or create) engineering-model files; model_edit does."""
+    problem = model_write_problem(context, target, action)
+    if problem:
+        raise PolicyDenied(problem)
+
+
 def prepare_edit(context: ChampionContext, path: str, edits: list,
                  expected_sha256: str | None = None) -> FilePlan:
     require_write(context)
     target = check_path(context.level, context.working_directory, path, "edit")
+    _model_guard(context, target, 'edit')  # T1.5a-MC-W P1 (F8)
     ops = _parse_edits(edits)
     check_hash_format(expected_sha256)
     seconds = context.config.get("files.model_timeout_seconds")
@@ -478,6 +486,7 @@ def _cap_lines(lines: list[str]) -> str:
 def prepare_create(context: ChampionContext, path: str, content: str, create_parents: bool = False) -> FilePlan:
     require_write(context)
     target = check_path(context.level, context.working_directory, path, "edit")
+    _model_guard(context, target, 'create')  # T1.5a-MC-W P1 (F8)
     problem = module_name_problem(context, target)
     if problem:
         raise PolicyDenied(problem)
@@ -542,6 +551,7 @@ def prepare_create(context: ChampionContext, path: str, content: str, create_par
 def prepare_write(context: ChampionContext, path: str, content: str, expected_sha256: str | None) -> FilePlan:
     require_write(context)
     target = check_path(context.level, context.working_directory, path, "edit")
+    _model_guard(context, target, 'rewrite')  # T1.5a-MC-W P1 (F8)
     if expected_sha256 is None:
         raise ToolError("file_write needs expected_sha256 (from filesystem_read or file_hash): it replaces the "
                         "whole file, so it must be the version you read; nothing changed")
@@ -871,6 +881,9 @@ def organize_files(context: ChampionContext, moves: list, create_folders: list[s
         shown = problems[:20] + ([f"... and {len(problems) - 20} more"] if len(problems) > 20 else [])
         raise ToolError("the plan was checked and nothing was changed:\n- " + "\n- ".join(shown))
     reason = model_reason([s for s, _ in plan] + [d for _, d in plan])  # MC4: moving a model changes it
+    broken = include_note(context, [s for s, _ in plan])  # T1.5a-MC-W: never silently break *INCLUDE paths
+    if broken:
+        reason = f"{reason or 'moves files of an engineering model'}; {broken}"
     if reason:
         paths = tuple(str(p) for pair in plan for p in pair)
         moves_text = "; ".join(f"{s} -> {d}" for s, d in plan[:10]) + (" ..." if len(plan) > 10 else "")

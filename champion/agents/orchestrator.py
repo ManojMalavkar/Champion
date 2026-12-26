@@ -51,6 +51,9 @@ from champion.policy.tool_policy import ToolRule, register
 from champion.specialists.base import SpecialistSpec, all_tool_names, all_tools
 from champion.tools.changes import changed_files, changes_note
 from champion.tools.filesystem import FILE_TOOLS
+from champion.tools.model_reads import without_model_reads
+
+MAIN_FILE_TOOLS = without_model_reads(FILE_TOOLS, "Champion (the main assistant)")  # T1.5a-MC-W P1 (F7)
 from champion.tools.guard import run_guarded_async
 from champion.tools.session_info import session_info
 
@@ -72,6 +75,10 @@ Rules:
   elements, parts, materials, sections, contacts, include files, keyword references) go to the specialist whose
   description covers that model, with the user's words and the model file path. Never answer them from memory,
   with the file tools or with a counting or extraction method you made up.
+- T1.5a-MC-W: checking, correcting ("apply the correction", "fix the material ID"), rechecking or undoing a
+  change of an engineering model goes to that same specialist, never to the Linux or Code specialist: only it
+  can change model files (model_edit) and keep the check history. Your file tools and the Linux and Code
+  specialists' tools refuse model-file contents (BLOCKED); do not try other paths or commands to read them.
 - A tool result starting with BLOCKED means the user's access list or a fixed safety rule
   forbids it. Tell the user the reason and repeat exactly the command the reason names
   (for example /access set 1 edit or /access add PATH read); do not invent other commands.
@@ -639,7 +646,7 @@ def build_orchestrator(model: Model, specs: Iterable[SpecialistSpec] = (),
     agent = Agent[ChampionContext](
         name=ORCHESTRATOR_NAME,
         instructions=with_current_level(orchestrator_instructions(specs), {s.title: s.tool_name for s in specs}),
-        tools=[session_info, *FILE_TOOLS, *(build_specialist_tool(s, model, config, models=models) for s in specs)],
+        tools=[session_info, *MAIN_FILE_TOOLS, *(build_specialist_tool(s, model, config, models=models) for s in specs)],
         model=model,
         tool_use_behavior=stop_after_decline,
     )

@@ -114,7 +114,9 @@ def test_read_requests_at_read_only(setup):
     results = tool_outputs(runtime)
     found = results[0]  # the first tool result is filesystem_find's
     assert "mat.k" in found and "runs/a/part.k" in found and "job.dyn" not in found
-    assert any("mat.k:2: *MAT_024" in r for r in results)
+    # T1.5a-MC-W decision 2: the Linux specialist never shows model contents; model files are skipped and counted
+    assert not any("mat.k:2: *MAT_024" in r for r in results)
+    assert any("engineering-model file(s) not searched" in r for r in results)
     # At 1.1 the specialist sees no write tools; the orchestrator sees no shell or edit tools at all.
     assert specialist_calls(runtime)[0]["tools"] == READ_TOOLS
     assert runtime.model.calls[0]["tools"] == ["session_info", "filesystem_list", "filesystem_read",

@@ -17,6 +17,7 @@ from __future__ import annotations
 from champion.specialists.base import SpecialistSpec
 from champion.specialists.registry import register_specialist
 from champion.tools.edit import file_create, file_edit, files_organize
+from champion.tools.model_reads import without_model_reads
 from champion.tools.filesystem import file_hash, filesystem_disk_usage, filesystem_list, filesystem_read
 from champion.tools.search import filesystem_find, filesystem_grep
 from champion.tools.shell import shell_pipeline, shell_run
@@ -93,7 +94,7 @@ ROUTING_HINTS = (
     "how many CPUs and how much memory does this machine have",
 )
 
-LINUX_TOOLS = (
+LINUX_TOOLS = without_model_reads((
     filesystem_list,
     filesystem_read,
     file_hash,
@@ -107,7 +108,7 @@ LINUX_TOOLS = (
     files_organize,
     shell_run,
     shell_pipeline,
-)
+), 'the Linux specialist')  # T1.5a-MC-W P1 (F7)
 
 LINUX = register_specialist(SpecialistSpec(
     name="linux_coder",

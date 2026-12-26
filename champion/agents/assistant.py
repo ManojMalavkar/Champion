@@ -18,6 +18,7 @@ from agents.models.interface import Model
 
 from champion.core.context import ChampionContext
 from champion.tools.filesystem import FILE_TOOLS
+from champion.tools.model_reads import without_model_reads
 from champion.tools.session_info import session_info
 
 INSTRUCTIONS = """You are Champion, an assistant for CAE engineers working with LS-DYNA, PyDyna and Linux.
@@ -49,6 +50,6 @@ def build_assistant(model: Model) -> Agent[ChampionContext]:
     return Agent[ChampionContext](
         name="Champion",
         instructions=INSTRUCTIONS,
-        tools=[session_info, *FILE_TOOLS],
+        tools=[session_info, *without_model_reads(FILE_TOOLS, "Champion (the main assistant)")],
         model=model,
     )
