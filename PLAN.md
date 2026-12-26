@@ -3069,6 +3069,11 @@ Built on work/model-check (P1-P5, each: regression test failing on the old code,
   F4 (request rewritten): covered by CR-12 with_original_task + the P1 routing rule; re-observe in Delta 7.
 Suite: 1477 passed, 7 skipped (known timing flake test_pydyna_t14h_reap passes alone). Linux: Delta 7 in
 docs/acceptance/t15a-mc-linux.md. Phase C and Memory Stage B stay on hold; no merge into main before review.
+Open test-stability issue TS-1 (UNRESOLVED, tracked, not fixed): tests/pydyna/test_pydyna_t14h_reap.py::
+test_reap_children_collects_exited_scripts_and_keeps_running_ones fails intermittently in the full suite (seen at
+048f2ab: 1476 passed, 1 failed) and passes alone (4 of 4 reruns, also without the P5 changes). Likely cause: it waits
+up to 5 s for the child to become a zombie, and the reap can race other suite load. Delta 7 G2 records it; a fix needs
+its own regression evidence and review.
 
 
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
