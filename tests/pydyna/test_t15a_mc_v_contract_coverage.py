@@ -284,7 +284,7 @@ def test_reviewed_script_correction_and_recheck_pass_and_link_in_history(tmp_pat
     assert "part-material-defined [PASSED]" in out and "1 check(s): 1 passed" in out
     second, first = rows(ctx, work)
     assert first["results"][0]["outcome"] == "failed" and second["results"][0]["outcome"] == "passed"
-    assert second["links"] == [{"kind": "recheck_of", "ref": "1"}]
+    assert [l for l in second["links"] if l["kind"] == "recheck_of"] == [{"kind": "recheck_of", "ref": "1"}]
 
 
 def test_reviewed_script_reports_not_verified_for_parameter_mids(tmp_path):

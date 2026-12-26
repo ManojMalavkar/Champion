@@ -74,7 +74,7 @@ def test_check_correction_recheck_and_undo_with_library_and_memory(tmp_path):
     assert "ENGINEERING_VERIFIED" not in lib.states(entry) and "ACCEPTED" not in lib.states(entry)
     assert all(r["engineering"] == "not verified" for r in rows)
     # memory keeps the check chain; the library keeps no findings or corrections
-    assert rows[0]["links"] == [{"kind": "recheck_of", "ref": str(rows[1]["id"])}]
+    assert {"kind": "recheck_of", "ref": str(rows[1]["id"])} in rows[0]["links"]  # + after_correction (T1.5a-MC-W)
     assert [link["kind"] for link in rows[1]["links"]] == ["correction"]
     fields = {key for kind in entry["records"].values() for record in kind for key in record}
     assert not fields & {"findings", "proposed_corrections", "corrections", "links", "recheck_of"}

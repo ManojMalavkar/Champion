@@ -540,15 +540,19 @@ def history_lines(context, run, record, schema) -> list[str]:
         data = json.loads((run / RESULT_FILE).read_text(encoding="utf-8")) if schema == "valid" else None
         data = assessed_result(data, record)  # MC-V: the history keeps Champion's outcome, not the script's
         known = ((record.get("input_facts") or {}).get("model_context") or {}).get("values") or {}
+        from champion.specialists.pydyna.check_links import RECHECK_OF, recheck_intent
         run_id = memory.check_run(record, data, schema, context={**known, **HISTORY_CONTEXT}, capability="model_check",
                                   implementation="pydyna.run_model_script",
-                                  request_text=engineering_request(context))
+                                  request_text=engineering_request(context), recheck_of=RECHECK_OF.get(),
+                                  recheck_intent=recheck_intent(context))
     except Exception as exc:  # noqa: BLE001 - a history problem never fails the check
         memory.problem(f"check history: {type(exc).__name__}: {exc}")
         run_id = None
     if run_id is None:
         return ["Check history (memory): NOT recorded (/memory shows the problem); the evidence is in the run folder"]
-    return [f"Check history (memory): run #{run_id} recorded - {history_status(record, data, schema)} (/memory checks)"]
+    from champion.specialists.pydyna.check_links import link_lines
+    return [f"Check history (memory): run #{run_id} recorded - {history_status(record, data, schema)} (/memory checks)",
+            *link_lines(context, run_id)]
 
 
 def assessed_result(data, record):

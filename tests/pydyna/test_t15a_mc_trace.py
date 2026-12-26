@@ -25,7 +25,8 @@ def test_the_run_folders_link_check_correction_and_recheck_without_memory(tmp_pa
     assert first["trace"] == {"recheck_of": None, "corrections_since": []}
     assert second["trace"]["recheck_of"] == first["run_folder"]
     [ref] = second["trace"]["corrections_since"]
-    assert ref.startswith("change #") and str(work / "car" / "inc" / "parts.k") in ref
+    record = json.loads(ref)  # T1.5a-MC-W: the structured correction record
+    assert record["file"] == str(work / "car" / "inc" / "parts.k") and record["change_id"] and record["source_check"]
     assert first["request"] == ctx.user_request and not database.exists()
     environment = second["environment"]
     assert environment["python"] == sys.version.split()[0]

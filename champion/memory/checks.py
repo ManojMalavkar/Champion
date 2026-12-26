@@ -65,7 +65,13 @@ MAX_REQUEST_CHARS = 4000
 # Linked evidence (extensible without new columns): recheck_of = an earlier run of the same check script name
 # on the same model root in the same session (set here); later kinds: correction (change number), verification,
 # feedback - each a new row, never an edit of the run.
-LINK_KINDS = ("recheck_of", "correction")
+# T1.5a-MC-W (decision 4, no schema change): a correction is one run_links row (kind correction) whose ref is
+# its JSON record; run_id = the source check run, or 0 when it had no source check (the record names its owner).
+# after_correction links a later run to each correction whose result (after SHA-256) it checked.
+LINK_KINDS = ("recheck_of", "correction", "after_correction")
+NO_SOURCE_RUN = 0
+MAX_CORRECTION_CHARS = 4000
+MAX_CANDIDATES = 5
 
 
 def _sha256(path: Path) -> str | None:
@@ -100,7 +106,9 @@ def run_entry(record: dict, result: dict | None, schema: str) -> dict:
             "run_folder": str(run), "result_sha256": _sha256(run / "result.json"),
             "execution": "passed" if record.get("exit_code") == 0 and not record.get("timed_out") else "failed",
             "result_schema": schema, "engineering": "not verified", "checks": checks,
-            "error": _error(record, run) if schema == "not_checked" else ""}
+            "error": _error(record, run) if schema == "not_checked" else "",
+            "files": [{"path": str(f.get("path")), "sha256": f.get("sha256")} for f in (identity.get("files") or [])
+                      if isinstance(f, dict)]}  # T1.5a-MC-W: for the correction chain, not stored as a column
 
 
 def _error(record: dict, run: Path) -> str:
@@ -165,8 +173,13 @@ class CheckHistory:
 
     def record(self, entry: dict, *, request_id: str = "", session_id: str = "", scope: str = "personal",
                context: dict | None = None, capability: str = "model_check", implementation: str = "",
-               workspace: str = "", request_text: str = "") -> int:
-        """Store one run (and its checks) in one transaction; returns its id."""
+               workspace: str = "", request_text: str = "",
+               recheck_of: int | None = None, recheck_intent: bool = False) -> int:
+        """Store one run (and its checks) in one transaction; returns its id. ``self.last_link`` tells how the run
+        was linked to an earlier one (T1.5a-MC-W P2): ``recheck_of`` (explicit, validated) > the correction chain
+        (a correction of a run of this script whose after-SHA-256 this run checked) > the same session > a recheck
+        request with exactly one candidate; several candidates are reported (``ambiguous``), never guessed."""
+        self.last_link: dict = {}
         if scope not in SCOPES:
             raise MemoryRefused(f"check history scope {scope!r} is not available (only {', '.join(SCOPES)})")
         try:
@@ -200,15 +213,7 @@ class CheckHistory:
             if request_id and request_text:  # the original request, once per request (idempotent)
                 connection.execute("INSERT OR IGNORE INTO requests VALUES (?,?,?,?)",
                                    (request_id, self.owner, now_iso(), cut(redact(request_text), MAX_REQUEST_CHARS)))
-            if session_id:
-                earlier = connection.execute(
-                    "SELECT id, script FROM check_runs WHERE owner = ? AND session_id = ? AND model_root = ? "
-                    "AND id < ? ORDER BY id DESC", (self.owner, session_id, entry["model_root"], run_id)).fetchall()
-                name = Path(entry["script"]).name
-                previous = next((rid for rid, script in earlier if Path(script).name == name), None)
-                if previous is not None:
-                    connection.execute("INSERT OR IGNORE INTO run_links VALUES (?,?,?,?)",
-                                       (run_id, "recheck_of", str(previous), now_iso()))
+            self.last_link = self._link_run(connection, run_id, entry, session_id, recheck_of, recheck_intent)
             connection.executemany(
                 "INSERT INTO check_results VALUES (?,?,?,?,?,?,?,?)",
                 [(run_id, c["check_id"], c["description"], c["source"], c["reference"], c["outcome"],
@@ -296,8 +301,144 @@ def render_runs(rows: list[dict]) -> str:
         for c in r["results"][:10]:
             lines.append(f"      - {c['check_id']} [{str(c['outcome']).upper()}] {c['findings']} finding(s)")
         for link in r.get("links") or []:
-            lines.append(f"      {link['kind'].replace('_', ' ')} #{link['ref']}")
+            lines.append("      " + _link_text(link))
         if r.get("error"):
             lines.append(f"      error: {r['error'][:200]}")
         lines.append(f"      evidence: {r['run_folder']}")
     return "\n".join(lines)
+
+
+def _correction_rows(connection, owner: str, root: str | None = None) -> list[dict]:
+    rows = []
+    for run_id, ref in connection.execute("SELECT run_id, ref FROM run_links WHERE kind = 'correction' ORDER BY rowid"):
+        try:
+            record = json.loads(ref)
+        except ValueError:  # an old text link (change #N file sha256 X): not a structured correction
+            continue
+        if not isinstance(record, dict) or record.get("owner") != owner:
+            continue
+        if root is not None and record.get("root") != root:
+            continue
+        rows.append({**record, "source_run": run_id or None})
+    return rows
+
+
+def _link_run(self, connection, run_id: int, entry: dict, session_id: str, recheck_of, intent: bool) -> dict:
+    """See ``record``. Runs inside its transaction."""
+    root, name = entry["model_root"], Path(entry["script"]).name
+    links: list[tuple[str, str]] = []
+    result: dict = {}
+    current = {f["path"]: f["sha256"] for f in entry.get("files") or []}
+    corrections = [c for c in _correction_rows(connection, self.owner, root)
+                   if c.get("file") in current and current[c["file"]] == c.get("after_sha256")]
+    links += [("after_correction", c["correction_id"]) for c in corrections]
+    earlier = connection.execute(
+        "SELECT id, script, session_id FROM check_runs WHERE owner = ? AND scope = 'personal' AND model_root = ? "
+        "AND id < ? ORDER BY id DESC", (self.owner, root, run_id)).fetchall()
+    same_name = [(rid, sid) for rid, script, sid in earlier if Path(script).name == name]
+    parent, how = None, ""
+    if recheck_of is not None:
+        if any(rid == int(recheck_of) for rid, _, _ in earlier):
+            parent, how = int(recheck_of), "requested"
+        else:
+            result["refused"] = (f"recheck_of #{recheck_of} is not an earlier check run of {root} of this user; "
+                                 "the run is recorded without that link")
+    if parent is None and "refused" not in result:
+        chained = sorted({c["source_run"] for c in corrections if c.get("source_run")
+                          and any(rid == c["source_run"] for rid, _ in same_name)}, reverse=True)
+        if len(chained) == 1:
+            parent, how = chained[0], "correction " + ", ".join(c["correction_id"] for c in corrections
+                                                               if c.get("source_run") == chained[0])
+        elif len(chained) > 1:
+            result["ambiguous"] = chained[:MAX_CANDIDATES]
+    if parent is None and not result and session_id:
+        parent = next((rid for rid, sid in same_name if sid == session_id), None)
+        how = "same session" if parent is not None else ""
+    if parent is None and not result and intent and same_name:
+        others = [rid for rid, _ in same_name]
+        if len(others) == 1:
+            parent, how = others[0], "recheck request, one earlier run"
+        else:
+            result["ambiguous"] = others[:MAX_CANDIDATES]
+    if parent is not None:
+        links.append(("recheck_of", str(parent)))
+        result.update(parent=parent, how=how)
+    for kind, ref in links:
+        connection.execute("INSERT OR IGNORE INTO run_links VALUES (?,?,?,?)", (run_id, kind, ref, now_iso()))
+    result["after_correction"] = [c["correction_id"] for c in corrections]
+    return result
+
+
+def _add_correction(self, record: dict) -> int:
+    """Store one applied correction (T1.5a-MC-W decision 4). ``record["source_run"]``: the check run that
+    proposed it (validated by the caller) or None. Returns the run id it is linked to (0 = no source check)."""
+    source = record.get("source_run")
+    body = {k: v for k, v in record.items() if k != "source_run"}
+    body["owner"] = self.owner
+    ref = json.dumps(redact(body), sort_keys=True)
+    if len(ref) > MAX_CORRECTION_CHARS:
+        raise MemoryRefused("check history: correction record too large")
+    connection = self._open(create=True)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        if connection.execute("PRAGMA user_version").fetchone()[0] == 0:
+            for statement in DDL.split(";"):
+                if statement.strip():
+                    connection.execute(statement)
+            connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        run_id = NO_SOURCE_RUN
+        if source:
+            row = connection.execute("SELECT id FROM check_runs WHERE id = ? AND owner = ?", (int(source), self.owner)).fetchone()
+            if row is None:
+                raise MemoryRefused(f"check history: check run #{source} is not a run of this user")
+            run_id = int(row[0])
+        connection.execute("INSERT OR IGNORE INTO run_links VALUES (?,?,?,?)", (run_id, "correction", ref, now_iso()))
+        connection.execute("COMMIT")
+        return run_id
+    except sqlite3.Error as exc:
+        if connection.in_transaction:
+            connection.execute("ROLLBACK")
+        raise MemoryRefused(f"check history {self.path}: {exc}") from None
+    finally:
+        connection.close()
+
+
+def _corrections(self, root: str | None = None) -> list[dict]:
+    """This owner's structured corrections (oldest first), of one model root when given. Read only."""
+    connection = self._open(create=False)
+    if connection is None:
+        return []
+    try:
+        if connection.execute("PRAGMA user_version").fetchone()[0] == 0:
+            return []
+        return _correction_rows(connection, self.owner, root)
+    except sqlite3.Error as exc:
+        raise MemoryRefused(f"check history {self.path}: {exc}") from None
+    finally:
+        connection.close()
+
+
+def _run(self, run_id: int) -> dict | None:
+    rows = [r for r in self.runs(limit=100000) if r["id"] == int(run_id)]
+    return rows[0] if rows else None
+
+
+CheckHistory._link_run = _link_run
+CheckHistory.add_correction = _add_correction
+CheckHistory.corrections = _corrections
+CheckHistory.run = _run
+CheckHistory.last_link = {}
+
+
+def _link_text(link: dict) -> str:
+    if link["kind"] == "correction":
+        try:
+            c = json.loads(link["ref"])
+            return (f"correction {c['correction_id']}: change #{c.get('change_id')} {Path(c['file']).name} "
+                    f"{c['before_sha256'][:12]}... -> {c['after_sha256'][:12]}... ({c['approval']['decision']} "
+                    f"{str(c['approval'].get('at', ''))[:19]})")
+        except (ValueError, KeyError, TypeError):
+            return f"correction {link['ref']}"
+    if link["kind"] == "after_correction":
+        return f"checked after correction {link['ref']}"
+    return f"{link['kind'].replace('_', ' ')} #{link['ref']}"

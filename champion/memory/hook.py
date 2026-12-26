@@ -190,7 +190,8 @@ class MemoryHook:
 
     def check_run(self, record: dict, result: dict | None, schema: str, *, context: dict | None = None,
                   capability: str = "model_check", implementation: str = "",
-                  request_text: str = "") -> int | None:
+                  request_text: str = "", recheck_of: int | None = None,
+                  recheck_intent: bool = False) -> int | None:
         """T8.5a: one model-check run into the check history (None when off or on a memory problem).
         ``context``: engineering context dimensions Champion knows (champion.engineering.context)."""
         if self.checks is None:
@@ -204,7 +205,23 @@ class MemoryHook:
             return None
         return self._safe("check history", self.checks.record, entry, request_id=request_id,
                           session_id=self.session_id, context=context, capability=capability,
-                          implementation=implementation, workspace=self.workspace, request_text=request_text)
+                          implementation=implementation, workspace=self.workspace, request_text=request_text,
+                          recheck_of=recheck_of, recheck_intent=recheck_intent)
+
+    def last_link(self) -> dict:
+        """How the latest recorded run was linked (T1.5a-MC-W P2); {} when memory is off."""
+        return dict(getattr(self.checks, "last_link", {}) or {}) if self.checks is not None else {}
+
+    def add_correction(self, record: dict) -> int | None:
+        """T1.5a-MC-W: one structured correction; the run id it is linked to (0 = no source check)."""
+        if self.checks is None:
+            return None
+        return self._safe("check history", self.checks.add_correction, record)
+
+    def corrections(self, root: str | None = None) -> list[dict]:
+        if self.checks is None:
+            return []
+        return self._safe("check history", self.checks.corrections, root) or []
 
     def link_correction(self, root: str, ref: str) -> int | None:
         """T1.5a-MC: an applied model correction linked to the latest check run of ``root`` in this session."""

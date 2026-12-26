@@ -15,7 +15,6 @@ engine, no second approval.
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import json
 import re
 from pathlib import Path
@@ -56,38 +55,52 @@ def allowed_files(context: Any) -> tuple[set[str], list[str]]:
     return set(files), roots
 
 
-def correction_ref(context: Any, path: str, result: str) -> tuple[str, str] | None:
-    """(root deck, "change #N <file> sha256 <new>") of an applied correction, None when nothing was applied."""
+def record_correction(context: Any, path: str, result: str, before: str | None, source: dict,
+                      approval: dict | None) -> list[str]:
+    """T1.5a-MC-W (decisions 3-4): after an applied correction, its structured record - kept for the next check
+    of that model (run.json trace, memory on or off) and, memory on, in the check history (run_links). Never
+    changes the edit; nothing is recorded for an edit that was not applied."""
+    from champion.specialists.pydyna.check_links import correction_record, sha256
+    from champion.specialists.pydyna.model_trace import engineering_request
+
     if not str(result).startswith("Edited "):
-        return None
+        return []
     file = str(target(context, path))
     root = tree_files(context)[0].get(file)
     if root is None:
-        return None
+        return []
     match = re.search(r"Change #(\d+)", str(result))
-    digest = hashlib.sha256(Path(file).read_bytes()).hexdigest()
-    return root, f"change #{match.group(1) if match else '?'} {file} sha256 {digest}"
-
-
-def link_line(context: Any, path: str, result: str) -> str:
-    """After an applied correction: kept for the next check run of that model (run.json trace, memory on or
-    off) and, memory on, linked to the check run of that model. Never changes the edit."""
+    record = correction_record(
+        root=root, file=file, before=before or "", after=sha256(file) or "",
+        change=int(match.group(1)) if match else None, source_run=source.get("run"),
+        source_folder=str(source.get("folder") or ""), source_check_id=source.get("check"),
+        approval=approval or {"decision": "approved", "at": ""}, request=engineering_request(context))
     try:
-        found = correction_ref(context, path, result)
-        if found is not None:
-            note_correction(context, *found)
+        note_correction(context, root, json.dumps(record, sort_keys=True))
     except Exception:  # noqa: BLE001 - tracing never changes the edit
-        found = None
+        pass
+    where = (f"source check run #{source['run']}" if source.get("run") else
+             f"source check run folder {source['folder']}" if source.get("folder") else
+             "no source check (the user specified the change)")
+    lines = [f"Correction {record['correction_id']} recorded: {where}"
+             + (f", check {record['source_check']}" if record["source_check"] else "")
+             + f"; {Path(file).name} SHA-256 {record['before_sha256'][:12]}... -> {record['after_sha256'][:12]}...; "
+             f"{record['approval']['decision']} {record['approval']['at'][:19]}; change #{record['change_id']} "
+             f"(/undo {record['change_id']} takes it back)"]
+    if not source.get("folder"):
+        lines.append(f"Revalidation: nothing has checked this change yet - recheck {root} with a model check")
     memory = getattr(context, "memory", None)
-    if found is None or memory is None or getattr(memory, "checks", None) is None:
-        return ""
+    if memory is None or getattr(memory, "checks", None) is None:
+        return lines
     try:
-        root, ref = found
-        run_id = memory.link_correction(root, ref)
+        run_id = memory.add_correction(record)
     except Exception as exc:  # noqa: BLE001 - a history problem never changes the edit
         memory.problem(f"check history: {type(exc).__name__}: {exc}")
-        return "Check history (memory): correction NOT linked (/memory shows the problem)"
-    return f"Check history (memory): correction linked to check run #{run_id}" if run_id else ""
+        run_id = None
+    if run_id is None:
+        return [*lines, "Check history (memory): correction NOT recorded (/memory shows the problem)"]
+    return [*lines, f"Check history (memory): correction linked to check run #{run_id}" if run_id else
+            f"Check history (memory): correction {record['correction_id']} recorded (no source check)"]
 
 
 def problem(context: Any, path: str) -> str | None:
@@ -130,13 +143,47 @@ def make_model_edit_tool(file_edit: Any) -> Any:
                              reason=f"model_edit: {reason}", agent="Model")
             return f"BLOCKED: {reason}"
         from champion.policy.models import model_edit_scope
+        from champion.specialists.pydyna.check_links import (ApprovalWatch, find_source, resolve_source, sha256,
+                                                             source_check)
 
-        with model_edit_scope():  # T1.5a-MC-W P1: the one path allowed to change a model file
+        given = args.pop("source_run", None)
+        raw = json.dumps(args)
+        file = str(target(context, path))
+        root = tree_files(context)[0].get(file, file)
+        source: dict = {}
+        if given not in (None, ""):  # T1.5a-MC-W: the named source check must support this exact change
+            folder, row, run_id, reason = resolve_source(context, str(given))
+            label = f"check run #{run_id}" if run_id else f"check run {folder}"
+            if reason is None:
+                check, reason = source_check(folder, row, file, args, label)
+            if reason:
+                audit = getattr(context, "audit", None)
+                if audit is not None:
+                    audit.record(tool=TOOL, arguments={"path": path, "source_run": str(given)},
+                                 access_level=context.level.name, decision="deny", reason=f"model_edit: {reason}",
+                                 agent="Model")
+                return f"BLOCKED: {reason}. Nothing was changed."
+            source = {"run": run_id, "folder": str(folder), "check": check}
+        elif not args.get("dry_run"):
+            folder, row, run_id, check = find_source(context, root, file, args)
+            if folder is not None:
+                source = {"run": run_id, "folder": str(folder), "check": check}
+        before = sha256(file)
+        with ApprovalWatch(context) as watch, model_edit_scope():  # T1.5a-MC-W P1: the one path to change a model
             result = await file_edit.on_invoke_tool(ctx, raw)
-        line = link_line(context, path, result)
-        if line:  # MC-V: Champion's own history line is a mandatory result notice (chat and TUI)
+        lines = [] if args.get("dry_run") else record_correction(context, path, result, before, source, watch.answer)
+        if lines:  # MC-V: Champion's own history lines are mandatory result notices (chat and TUI)
             from champion.core.requests import remember_result_notices
-            remember_result_notices(context, "latest-correction-link", [line])
-        return f"{result}\n{line}" if line else result
+            remember_result_notices(context, "latest-correction-link", lines)
+        return "\n".join([str(result), *lines]) if lines else result
 
-    return dataclasses.replace(file_edit, name=TOOL, description=DESCRIPTION, on_invoke_tool=invoke)
+    schema = json.loads(json.dumps(file_edit.params_json_schema))
+    schema["properties"]["source_run"] = {
+        "anyOf": [{"type": "string"}, {"type": "null"}], "default": None,
+        "description": "The check run that proposed this correction: its number (\"11\", from check_runs or the "
+                       "check result) or its run folder. Champion checks that it proposes exactly this change and "
+                       "that the model is unchanged since. Leave null only when the user specified the change."}
+    if "required" in schema:
+        schema["required"] = [*schema["required"], "source_run"]
+    return dataclasses.replace(file_edit, name=TOOL, description=DESCRIPTION, on_invoke_tool=invoke,
+                               params_json_schema=schema)

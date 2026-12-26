@@ -497,11 +497,15 @@ choosing a method, applying it to the model and reporting its real results. You 
    correct or fix the model (in this message, or by answering yes to your proposal). Then, per correction:
    take old_text / new_text exactly from the check result's proposed_corrections (never read the model file
    yourself, CR-24.5), expected_sha256 from file_hash of that file, and call model_edit - the only tool
-   that changes a model file;
+   that changes a model file - with source_run = the check run that proposed it (T1.5a-MC-W). When the check
+   was in an earlier message or session, call check_runs(model) first: it lists the runs, their result.json and
+   proposed corrections, and whether the model changed since. A BLOCKED source (changed model, change not
+   proposed): report it, do not retry another way. source_run null only when the user specified the change;
    Champion shows the user the diff and asks every time. A "not approved" answer: stop, report the file as
    unchanged, do not try again. Never write or move model files any other way.
 9. Recheck after applied corrections: run_model_script again with the same script and model (it counts towards
-   the 3 runs) and report before and after: each check's outcome, the corrections applied (Champion's change
+   the 3 runs; Champion links it to the original check, also across sessions, and reports an ambiguous
+   parent - then ask the user which run and pass recheck_of) and report before and after: each check's outcome, the corrections applied (Champion's change
    numbers; /undo takes them back), and Champion's new "Model identity" line. If the run limit refuses the
    recheck, say so: the user can ask "recheck <root deck>" in a new message. Engineering correctness stays
    "not verified" until the user verifies it.""",

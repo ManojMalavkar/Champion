@@ -68,11 +68,13 @@ def test_memory_on_records_the_check_and_the_recheck(tmp_path):
     assert all(r["execution"] == "passed" and r["result_schema"] == "valid" and r["engineering"] == "not verified"
                and r["identity_complete"] == 1 for r in rows)
     assert Path(rows[0]["run_folder"]) == runs(work)[-1] and rows[0]["result_sha256"]
-    assert rows[0]["links"] == [{"kind": "recheck_of", "ref": "1"}]  # linked, not edited
-    [link] = rows[1]["links"]  # the correction belongs to the run that found it
+    [link] = rows[1]["links"]  # the correction belongs to the run that found it (T1.5a-MC-W: structured record)
     parts = work / "car" / "inc" / "parts.k"
-    assert link["kind"] == "correction" and re.fullmatch(rf"change #\d+ {re.escape(str(parts))} sha256 [0-9a-f]{{64}}", link["ref"])
-    assert link["ref"].endswith(hashlib.sha256(parts.read_bytes()).hexdigest())
+    record = json.loads(link["ref"])
+    assert link["kind"] == "correction" and record["file"] == str(parts) and record["source_check"]
+    assert record["after_sha256"] == hashlib.sha256(parts.read_bytes()).hexdigest() and re.fullmatch(r"\d+", str(record["change_id"]))
+    assert rows[0]["links"] == [{"kind": "after_correction", "ref": record["correction_id"]},
+                                {"kind": "recheck_of", "ref": "1"}]  # linked, not edited
     assert rows[0]["workspace"] == str(work) and rows[0]["owner"].startswith("local:")
     assert rows[0]["request_text"].startswith("Check car/main.k for parts")
     shown = memory_command(SimpleNamespace(context=ctx), f"checks {work / 'car' / 'main.k'}")
