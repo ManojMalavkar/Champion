@@ -57,3 +57,20 @@ def context_words(context: Any) -> str:
     latest = (getattr(context, "user_request", "") or "").strip()
     return request if latest in ("", request) else f"{request}\n{latest}"
 
+
+
+def correction_sources(context: Any, folder: str) -> list[str]:
+    """T1.5a-MC-W P3: correction ids of this chat whose source check is ``folder``."""
+    import json
+    import os
+
+    real, found = os.path.realpath(str(folder)), []
+    for c in _trace(context)["corrections"]:
+        try:
+            record = json.loads(c["ref"])
+        except (ValueError, TypeError):
+            continue
+        source = record.get("source_run_folder") if isinstance(record, dict) else None
+        if source and os.path.realpath(source) == real:
+            found.append(record["correction_id"])
+    return found

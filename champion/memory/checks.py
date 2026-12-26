@@ -304,7 +304,7 @@ def render_runs(rows: list[dict]) -> str:
             lines.append("      " + _link_text(link))
         if r.get("error"):
             lines.append(f"      error: {r['error'][:200]}")
-        lines.append(f"      evidence: {r['run_folder']}")
+        lines.append(f"      evidence: {r['run_folder']} (evidence {evidence_status(r)})")
     return "\n".join(lines)
 
 
@@ -442,3 +442,37 @@ def _link_text(link: dict) -> str:
     if link["kind"] == "after_correction":
         return f"checked after correction {link['ref']}"
     return f"{link['kind'].replace('_', ' ')} #{link['ref']}"
+
+
+def _referencing(self, folder: str) -> list[str]:
+    """T1.5a-MC-W P3: what in this owner's history references the run folder (check runs, corrections)."""
+    real = os.path.realpath(str(folder))
+    connection = self._open(create=False)
+    if connection is None:
+        return []
+    try:
+        if connection.execute("PRAGMA user_version").fetchone()[0] == 0:
+            return []
+        found = [f"check run #{rid}" for rid, path in connection.execute(
+            "SELECT id, run_folder FROM check_runs WHERE owner = ? ORDER BY id", (self.owner,))
+            if os.path.realpath(path) == real]
+        found += [f"correction {c['correction_id']}" for c in _correction_rows(connection, self.owner)
+                  if c.get("source_run_folder") and os.path.realpath(c["source_run_folder"]) == real]
+        return found
+    except sqlite3.Error as exc:
+        raise MemoryRefused(f"check history {self.path}: {exc}") from None
+    finally:
+        connection.close()
+
+
+CheckHistory.referencing = _referencing
+
+
+def evidence_status(row: dict) -> str:
+    """present | MISSING | CHANGED (result.json against the SHA-256 recorded with the run)."""
+    result = Path(row["run_folder"]) / "result.json"
+    if not result.is_file():
+        return "MISSING"
+    if row.get("result_sha256") and _sha256(result) != row["result_sha256"]:
+        return "CHANGED since it was recorded"
+    return "present"

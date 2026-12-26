@@ -212,6 +212,12 @@ def _undo_one(context: ChampionContext, change: dict) -> str:
                detail=f"undo of #{change['number']} (created folder removed)")
         return f"#{change['number']}: empty folder {folder} removed"
     if kind == "run_folder":  # M3c
+        kept = evidence_reference(context, undo["path"])
+        if kept:  # T1.5a-MC-W P3 (decision 5): immutable check evidence is never deleted by /undo
+            folder = check_path(context.level, context.working_directory, undo["path"], "read")
+            record(context, tool="undo", action="undone", path=folder,
+                   detail=f"undo of #{change['number']} (run folder kept: evidence of {kept})")
+            return f"#{change['number']}: run folder {folder} kept - evidence of {kept}; nothing removed"
         folder = _run_folder_unchanged(context, undo)
         import shutil
 
@@ -220,6 +226,29 @@ def _undo_one(context: ChampionContext, change: dict) -> str:
                detail=f"undo of #{change['number']} (script run folder removed)")
         return f"#{change['number']}: run folder {folder} removed ({len(undo['files'])} file(s))"
     raise ToolError(f"#{change['number']} cannot be undone")
+
+
+def evidence_reference(context: ChampionContext, path: str) -> str:
+    """T1.5a-MC-W P3: what references this run folder as evidence ('' = nothing): a check run in the check
+    history, or a correction recorded with it as source (history or this chat's trace). A history that cannot
+    be read keeps the folder (fail safe for evidence)."""
+    found: list[str] = []
+    memory = getattr(context, "memory", None)
+    if memory is not None and getattr(memory, "checks", None) is not None:
+        try:
+            found += memory.checks.referencing(path)
+        except Exception as exc:  # noqa: BLE001
+            memory.problem(f"check history: {type(exc).__name__}: {exc}")
+            return "a check run (the check history could not be read; kept to be safe)"
+    try:
+        from champion.specialists.pydyna.model_trace import correction_sources
+        found += [f"correction {c}" for c in correction_sources(context, path) if f"correction {c}" not in found]
+    except Exception:  # noqa: BLE001 - no trace: nothing more to keep
+        pass
+    if not found:
+        return ""
+    runs = [f for f in found if f.startswith("check run")]
+    return ", ".join(runs + [f for f in found if f not in runs][:3])
 
 
 def _run_folder_unchanged(context: ChampionContext, undo: dict) -> Path:
@@ -265,7 +294,7 @@ def _check_one(context: ChampionContext, change: dict) -> None:
         folder = check_path(context.level, context.working_directory, undo["path"], "edit")
         if not os.path.isdir(folder):
             raise ToolError(f"{folder} no longer exists")
-    elif kind == "run_folder":  # M3c
+    elif kind == "run_folder" and not evidence_reference(context, undo["path"]):  # M3c; kept evidence: P3
         _run_folder_unchanged(context, undo)
 
 

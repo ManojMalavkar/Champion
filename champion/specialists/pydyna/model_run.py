@@ -26,7 +26,10 @@ model, on the existing M3 run (make_script_tool; no other execution framework).
   - results.checks is the only place for check results: "checks", "findings", "proposed_corrections" or "check"
     at the top level, or findings / corrections directly under results, make the result schema INVALID (never
     silently ignored); an invalid result records no check outcome in the history;
-  - coverage: a check may give {"entity": "<keyword, e.g. *PART>", "applicable": n, "examined": n}; Champion
+  - coverage: a check may give {"entity": "<keyword, e.g. *PART>", "applicable": n, "examined": n} and optional
+    "total" / "excluded": [{reason, count}] (T1.5a-MC-W: applicable + excluded = total; more entities than
+    Champion's exact *PART entity count, or than its keyword lines when it cannot count exactly, is NOT VERIFIED);
+    Champion
     counts the entity's keyword lines in the bound files itself (a lower bound of the entities; "*MAT_" ending in
     "_" counts the keyword family). A PASSED check is shown and recorded as NOT VERIFIED, with the reason, when it
     reports no coverage, examined fewer than applicable, or found fewer entities than Champion's count (0 found
@@ -242,6 +245,22 @@ def coverage_problems(where: str, coverage) -> list[str]:
             problems.append(f"{where}: coverage.{key} must be a whole number of at least 0")
     if not problems and coverage["examined"] > coverage["applicable"]:
         problems.append(f"{where}: coverage.examined cannot be larger than coverage.applicable")
+    # T1.5a-MC-W P4: optional total (entities in the model) and excluded [{reason, count}] explain applicable
+    total, excluded = coverage.get("total"), coverage.get("excluded")
+    if total is not None and not (isinstance(total, int) and not isinstance(total, bool) and total >= 0):
+        problems.append(f"{where}: coverage.total must be a whole number of at least 0")
+    if excluded is not None:
+        if not isinstance(excluded, list) or not all(
+                isinstance(e, dict) and _text(e.get("reason")) and isinstance(e.get("count"), int)
+                and not isinstance(e.get("count"), bool) and e["count"] >= 0 for e in excluded):
+            problems.append(f"{where}: coverage.excluded must be a list of {{reason, count}}")
+    if not problems and total is not None:
+        dropped = sum(e["count"] for e in excluded or [])
+        if coverage["applicable"] + dropped != total:
+            problems.append(f"{where}: coverage applicable plus excluded ({coverage['applicable']} + {dropped}) must "
+                            f"equal coverage.total ({total}); give a reason and count for every excluded entity")
+    elif not problems and excluded:
+        problems.append(f"{where}: coverage.excluded needs coverage.total")
     return problems
 
 
@@ -269,20 +288,80 @@ def keyword_counts(paths, entities) -> dict[str, int]:
     return counts
 
 
+EXACT_ENTITIES = {"*PART": 2}  # data cards per entity of a plain *PART / *PART_TITLE block (heading + card 1)
+
+
+def entity_counts(paths, entities) -> dict[str, int | None]:
+    """T1.5a-MC-W P4: Champion's count of entities (not keyword lines) where it can be exact: *PART blocks
+    without options (heading card + one data card per part; several parts in one block). None = not exact
+    (other entities, a *PART_<option> block with extra cards, or an uneven block)."""
+    result: dict[str, int | None] = {}
+    for entity in {str(e).strip().upper() for e in entities}:
+        per = EXACT_ENTITIES.get(entity)
+        if per is None:
+            result[entity] = None
+            continue
+        total, cards, inside, exact = 0, 0, False, True
+        for path in sorted(paths):
+            try:
+                handle = open(path, "rb")
+            except OSError:
+                exact = False
+                continue
+            with handle:
+                for raw in handle:
+                    if raw.startswith(b"$"):
+                        continue
+                    if raw.startswith(b"*"):
+                        if inside:
+                            exact = exact and cards % per == 0
+                            total += cards // per
+                        words = raw[1:].split()
+                        word = "*" + (words[0].split(b",")[0].decode("latin-1").upper() if words else "")
+                        inside, cards = word in (entity, entity + "_TITLE"), 0
+                        if word.startswith(entity + "_") and word != entity + "_TITLE":
+                            exact = False
+                        continue
+                    if inside and raw.strip():
+                        cards += 1
+            if inside:
+                exact = exact and cards % per == 0
+                total += cards // per
+                inside, cards = False, 0
+        result[entity] = total if exact else None
+    return result
+
+
 def assess_checks(checks: list, record) -> list[dict]:
     """MC-V: the outcome Champion shows and records for each (already valid) check. A check that examined
     nothing, or less than the model has, never stays PASSED. Never changes a FAILED check (its findings are
     evidence); the script's own outcome is kept as "reported_outcome"."""
     entities = {c["coverage"]["entity"] for c in checks if isinstance(c.get("coverage"), dict)}
     counts = keyword_counts(_bound_paths(record), entities) if entities else {}
+    exact_counts = entity_counts(_bound_paths(record), entities) if entities else {}
     assessed = []
     for check in checks:
         reported, coverage = check["outcome"], check.get("coverage")
-        outcome, reason, count = reported, "", None
+        outcome, reason, count, exact = reported, "", None, None
         if isinstance(coverage, dict):
             entity, applicable, examined = coverage["entity"].strip(), coverage["applicable"], coverage["examined"]
-            count = counts.get(entity.upper())
-            if reported == "passed":
+            count, exact = counts.get(entity.upper()), exact_counts.get(entity.upper())
+            basis = coverage["total"] if isinstance(coverage.get("total"), int) else applicable
+            if reported == "passed" and basis and exact is not None and basis != exact and not (
+                    count is not None and applicable < count and basis == applicable):
+                outcome, reason = "not_verified", (
+                    f"the script counts {basis} {entity}, " + ("more" if basis > exact else "fewer")
+                    + f" than the {exact} {entity} Champion counts in the bound files: "
+                    + ("double counting, or entities outside the model" if basis > exact else
+                       "not every entity was found (give total and excluded with reasons when some do not apply)"))
+            elif reported == "passed" and exact is None and count and basis > count and entity.upper() in EXACT_ENTITIES:
+                outcome, reason = "not_verified", (
+                    f"the script counts {basis} {entity}, more than the {count} {entity} keyword line(s) Champion "
+                    "counts, and Champion cannot count the entities exactly here (keyword options): not confirmed")
+            elif reported == "failed" and exact is not None and basis != exact:
+                reason = (f"coverage warning: the script counts {basis} {entity}, Champion counts {exact}; the "
+                          "findings stand, but the check may have missed or double-counted entities")
+            elif reported == "passed":
                 if applicable == 0 and count:
                     outcome, reason = "not_verified", (
                         f"the script found no {entity}, but the bound files have {count} {entity} keyword line(s) "
@@ -292,7 +371,7 @@ def assess_checks(checks: list, record) -> list[dict]:
                 elif examined < applicable:
                     outcome, reason = "not_verified", (f"examined {examined} of {applicable} {entity}: not every "
                                                        "applicable entity was checked")
-                elif count is not None and applicable < count:
+                elif count is not None and basis < count:
                     outcome, reason = "not_verified", (
                         f"the script found {applicable} {entity}, fewer than the {count} {entity} keyword line(s) "
                         "Champion counts: probably a parsing failure")
@@ -303,7 +382,7 @@ def assess_checks(checks: list, record) -> list[dict]:
             outcome, reason = "not_verified", ("no coverage reported (results.checks[].coverage: entity, applicable, "
                                                "examined) - a check must say what it examined to pass")
         assessed.append({**check, "outcome": outcome, "reported_outcome": reported, "assessment": reason,
-                         "champion_count": count})
+                         "champion_count": count, "champion_entities": exact})
     return assessed
 
 
@@ -432,10 +511,13 @@ def status_block(record, checks) -> list[str]:
                          f"finding(s){f', {fixes} proposed correction(s) (not applied)' if fixes else ''}")
             coverage = c.get("coverage") if isinstance(c.get("coverage"), dict) else None
             if coverage:
-                counted = c.get("champion_count")
-                lines.append(f"    coverage: examined {coverage['examined']} of {coverage['applicable']} "
-                             f"{str(coverage['entity']).strip()}" + (f"; Champion's count: {counted} keyword line(s)"
-                                                                      if counted is not None else ""))
+                counted, exact = c.get("champion_count"), c.get("champion_entities")
+                entity = str(coverage["entity"]).strip()
+                excluded = "".join(f", excluded {e['count']} ({str(e['reason'])[:80]})" for e in coverage.get("excluded") or [])
+                lines.append(f"    coverage: examined {coverage['examined']} of {coverage['applicable']} {entity}"
+                             + (f" (total {coverage['total']}{excluded})" if coverage.get("total") is not None else "")
+                             + (f"; Champion's count: {counted} keyword line(s)" if counted is not None else "")
+                             + (f", {exact} {entity} entities" if exact is not None else ""))
             if c.get("assessment"):
                 lines.append(f"    {c['outcome'].upper().replace('_', ' ')} by Champion (the script reported "
                              f"{str(c.get('reported_outcome')).upper().replace('_', ' ')}): {c['assessment']}")
@@ -621,7 +703,8 @@ def contract_check(context, run, record):
     assessed = assess_checks(checks or [], record)  # MC-V: coverage; run.json keeps what Champion decided
     record["check_assessment"] = [
         {"id": str(c["id"])[:200], "reported_outcome": c["reported_outcome"], "outcome": c["outcome"],
-         "reason": c["assessment"], "coverage": c.get("coverage"), "champion_count": c["champion_count"]}
+         "reason": c["assessment"], "coverage": c.get("coverage"), "champion_count": c["champion_count"],
+         "champion_entities": c.get("champion_entities")}
         for c in assessed]
     shown = json.dumps(data["results"], ensure_ascii=False)
     return True, ["result.json: valid (contract " + data["schema_version"] + "); results: "

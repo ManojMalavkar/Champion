@@ -476,8 +476,10 @@ choosing a method, applying it to the model and reporting its real results. You 
      were not read or the check cannot be decided - never "passed". Checks go ONLY in results.checks (checks,
      findings or corrections anywhere else make the result INVALID). Give each check "coverage": {"entity":
      "<the keyword it examines, e.g. *PART>", "applicable": <how many the model has>, "examined": <how many the
-     check examined>}; Champion counts the keyword lines itself, and a passed check without coverage, with
-     examined < applicable or with fewer entities than the deck has is shown as NOT VERIFIED.
+     check examined>} and, when some entities do not apply, "total": <all in the model> and "excluded":
+     [{"reason": "...", "count": n}] (applicable + excluded = total). Champion counts the entities itself, and a
+     passed check without coverage, with examined < applicable, or with fewer OR more entities than the model has
+     is shown as NOT VERIFIED (a failed check stays FAILED with a coverage warning).
 5. Run: run_model_script(path=<script>, inputs=["model=<root deck>"]). Only that tool runs model scripts. When
    you are asked to run an existing model_*.py, run it this way with the model the request or the Champion note
    names (CR-24.3).
