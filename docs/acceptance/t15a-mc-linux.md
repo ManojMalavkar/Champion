@@ -214,6 +214,41 @@ Rules for this run:
 
 ### G - gates (second terminal, venv active; stop at the first FAIL and send the output)
 
+G0 (only if `$CFG` does not exist - Delta 5 cleanup deletes `config_t15a*.yaml`): recreate the one temporary
+config from your own `config/config.yaml` (that file is only read, never edited):
+
+```bash
+export CFG=/nobackup/people/t0018k6/script/Github_repo/LLM/Champion/config/config_t15a_mem.yaml
+export T15A=/nobackup/people/t0018k6/t15a
+test -f $CFG && echo "CFG EXISTS - skip G0" || python3 - <<'EOF'
+import copy, os, yaml
+cfg, t = os.environ["CFG"], os.environ["T15A"]
+base = yaml.safe_load(open(os.path.join(os.path.dirname(cfg), "config.yaml"))) or {}
+def put(d, dotted, value):
+    *head, last = dotted.split(".")
+    for key in head:
+        if not isinstance(d.get(key), dict):
+            d[key] = {}
+        d = d[key]
+    d[last] = value
+c = copy.deepcopy(base)
+for k, v in {"pydyna.library_folder": f"{t}/.champion/library", "execution.scripts.autonomous": False,
+             "execution.scripts.sandbox": "bwrap", "execution.scripts.review": True, "memory.enabled": True,
+             "memory.checks": True, "memory.user_root": os.path.expanduser("~/.champion/memory_t15a")}.items():
+    put(c, k, v)
+with open(cfg, "w") as f:
+    f.write("# T1.5a Delta 7 acceptance copy of config.yaml (memory on, autonomous off); delete after the test\n")
+    yaml.safe_dump(c, f, sort_keys=False)
+print("wrote", cfg)
+EOF
+ls -l $CFG; grep -n "autonomous" $CFG
+```
+
+Expected: `wrote ...config_t15a_mem.yaml` (or `CFG EXISTS`), and `autonomous: false`. G3 then checks every value.
+Always start Champion with `champw` (it sets `PYTHONPATH=$MC_WT`); a plain `champion ...` runs the code of the
+main checkout, which is NOT the code under test.
+
+
 ```bash
 export MC_WT=/nobackup/people/t0018k6/script/Github_repo/LLM/Champion-modelcheck
 export CFG=/nobackup/people/t0018k6/script/Github_repo/LLM/Champion/config/config_t15a_mem.yaml
