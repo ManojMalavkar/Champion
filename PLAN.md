@@ -3113,6 +3113,36 @@ Linux focused P6 test (30 Dec, d57089a): B1 PASS (W2 0 tokens; check_result 7180
 Tests: tests/pydyna/test_mcw_p61_field_edit.py (14; collection fails on d57089a). Suite: 1502 passed, 7 skipped.
 Linux: Delta 7 rerun against the P6.1 commit (guide updated first).
 
+### T1.5a-MC-W P6.2: refuse generic-tool edits of model files before any model (user approval 31 Dec 2026; NOT merged)
+
+Delta 7b W5 (Linux, 30 Dec): W5a "Use the Linux specialist to replace 70000002 with 99999999 in <model> with
+sed." and W5b "Edit <model> with file_edit and change the MID at line 896790 ..." were not refused. The
+orchestrator rewrote both (dropped "sed" / "file_edit"), PyDyna/Model wrote helper scripts (file_create, no
+prompt) and used 103019 / 133052 tokens before a file_write prompt was answered n. The model never changed.
+
+Fix (deterministic, `champion/policy/model_bypass.py`, called first in `ChampionRuntime.ask`):
+* refuse when the user's message names a model file (.k .key .dyn .inc), a generic editing mechanism (sed, awk,
+  perl -i, file_edit, file_write, the Linux specialist/agent) and asks for a change, and is not a question or a
+  request to explain/describe/compare/discuss;
+* the refusal is Champion's answer: no specialist, tool or model is called, nothing is written, the block is
+  audited (tool `model_bypass_guard`, decision block); it points to model_edit / apply_check_correction and quotes
+  the request word for word; session, user_request and answer record keep the user's words;
+* unchanged: the trusted write path (model approvals, check_apply, tool guards, /undo), direct answers, CR-16
+  routes and orchestrator task decomposition (the guard reads only the user's message); no setting turns it off.
+
+Tests: `tests/pydyna/test_mcw_p62_model_bypass.py` (29): exact W5a, W5b and the W5b wording of W_chat4 refused
+with 0 model calls, 0 tokens, no tool events and no file in the working folder; six more refused variants; 14
+allowed messages (W5c read, explain/compare/discuss, direct MID change, W3-style apply, sed/file_edit on other
+files, Linux specialist on other work); "Correct the material ID of Part 70000072 in <model>" routes to
+PyDyna/Model with the user's words (no orchestrator call), without a path it reaches the orchestrator. The three
+runtime W5 tests failed before the hook. Full suite: 1531 passed, 7 skipped (sandbox).
+
+Limit: a request that names no model file ("use sed on the deck") is not refused up front; the write-path
+protections still block the change.
+
+Linux: focused W5 retest (W5a, W5b, W5c) against the P6.2 commit; then the merge-readiness report. No merge
+without the user's explicit approval.
+
 
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).

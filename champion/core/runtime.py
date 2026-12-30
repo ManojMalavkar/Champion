@@ -340,6 +340,20 @@ class ChampionRuntime:
         settings = self.agent.model_settings.resolve(ModelSettings(tool_choice=self.route))
         return self.agent.clone(model_settings=settings, reset_tool_choice=True)
 
+    def model_bypass(self, text: str) -> str | None:
+        """T1.5a-MC-W P6.2 (Delta 7b W5): the refusal of a request to change an engineering model file with a
+        generic editing tool (sed, awk, perl -i, file_edit, file_write, the Linux specialist), or None. Champion
+        refuses it itself: no specialist, tool or model is called; the block is audited. The user's words are
+        kept unchanged (session, answer record, user_request). The trusted write path is not changed."""
+        from champion.policy.model_bypass import model_bypass
+
+        refused = model_bypass(text)
+        if refused is not None and self.audit is not None:
+            self.audit.record(tool="model_bypass_guard", arguments={"request": text[:2000]},
+                              access_level=self.context.level.name, decision="block",
+                              reason="generic-tool edit of an engineering model file", agent="Champion")
+        return refused
+
     async def direct_answer(self, text: str, recorder: ToolEventRecorder) -> str | None:
         """CR-15: the reply when exactly one direct answer matches and its tool succeeds; Champion
         runs the tool itself (guarded and audited by the tool), no model is called. None otherwise."""
@@ -432,6 +446,14 @@ class ChampionRuntime:
         status, error = "failed", ""
         try:
             route_text = routing_request(self.context)  # CR-24.10: original task on confirmation
+            refused = self.model_bypass(route_text)  # T1.5a-MC-W P6.2: before any specialist or model
+            if refused is not None:
+                refused = enforce_result_notices(self.context, refused)
+                await self.session.add_items([{"role": "user", "content": text},
+                                              {"role": "assistant", "content": refused}])
+                status = "done"
+                return record_answer(self.context, TurnResult(text=refused, tool_events=recorder.events,
+                                                              usage=TurnUsage(), verbatim=True), "blocked")
             direct = await self.direct_answer(route_text, recorder)  # CR-15: no model
             if direct is not None:
                 direct = enforce_result_notices(self.context, direct)
