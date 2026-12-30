@@ -142,6 +142,41 @@ def run_request(agent: str):
     return match
 
 
+# T1.5a-MC-W P6 (Delta 7 W2/W3, 29 Dec 2026: both requests stopped at the 300000-token limit after the
+# orchestrator and PyDyna rewrote them): Champion answers a check-history question with check_runs and applies a
+# correction named by its check run with apply_check_correction itself, on the user's words; no model is asked
+# to interpret or rewrite them. Both tools take everything from the recorded evidence.
+MODEL_PATH = re.compile(r"(?P<path>(?:~|\.{0,2}/)?[^\s,;\"'<>]+\.(?:k|key|dyn|inc))(?=[\s,;.!?\"')]|$)", re.I)
+APPLY_FROM_RUN = re.compile(r"(?is)^\s*(?:please\s+)?apply\b(?P<what>.{0,80}?)\bcorrections?\b.{0,120}?"
+                            r"\b(?:check\s+)?run\s*(?:#|no\.?|number)?\s*(?P<run>\d+)\b")
+APPLY_LINE = re.compile(r"(?i)\bline\s*(?:#|no\.?)?\s*(\d+)\b")
+APPLY_ENTITY = re.compile(r"(?i)\b(?:pid|part|entity|id)\s*#?\s*(\d+)\b")
+HISTORY_QUESTION = re.compile(r"(?is)\b(?:(?:earlier|previous|past|prior|recorded|last)\s+(?:model\s+)?checks?"
+                              r"|check\s+(?:history|runs))\b")
+HISTORY_MORE_WORK = re.compile(r"(?i)\b(?:apply|fix|correct|change|edit|modify|re-?check|re-?run|run\s+\S+\.py|"
+                               r"write|create)\b")
+
+
+def apply_request(message: str) -> dict | None:
+    """``apply ... correction ... check run #N`` -> {"run", "line", "entity", "model"} or None."""
+    found = APPLY_FROM_RUN.match(message or "")
+    if found is None or re.search(r"(?i)\b(?:all|every|each)\b", found.group("what")):
+        return None
+    rest = message[found.start("run"):]
+    line, entity, path = APPLY_LINE.search(rest), APPLY_ENTITY.search(rest), MODEL_PATH.search(message)
+    return {"run": found.group("run"), "line": int(line.group(1)) if line else None,
+            "entity": entity.group(1) if entity else None, "model": path.group("path") if path else None}
+
+
+def history_request(message: str) -> dict | None:
+    """A question about the earlier checks of a model the message names -> {"model"} or None."""
+    text = message or ""
+    path = MODEL_PATH.search(text)
+    if path is None or not HISTORY_QUESTION.search(text) or HISTORY_MORE_WORK.search(text):
+        return None
+    return {"model": path.group("path")}
+
+
 KEYWORD = SpecialistSpec(
     name="pydyna_keyword",
     route_patterns=KEYWORD_ROUTES,  # CR-16.1
@@ -418,6 +453,8 @@ MODEL = SpecialistSpec(  # T1.5a-M0.4 (9 Dec 2026)
     name="pydyna_model",
     title="Model",
     route_patterns=MODEL_ROUTES,
+    direct_answers=(DirectAnswer(tool="apply_check_correction", match=apply_request, final=True),  # T1.5a-MC-W P6
+                    DirectAnswer(tool="check_runs", match=history_request, final=True)),
     description=("LS-DYNA model analyst: answers any question about what a model file and its include files "
                  "contain (materials, parts, nodes, elements, sections, contacts, sets, include hierarchy, missing "
                  "references ...) by writing a task-specific script, checking it and running it on the model in "
@@ -486,7 +523,8 @@ choosing a method, applying it to the model and reporting its real results. You 
 6. A FAILED run: read the error, fix the script with file_edit and run it again. Champion allows 3 runs per user
    request in total; when it refuses, stop and report the last error and where run.log is. Never try to read
    other files or to get around a check.
-7. Answer only from the checked result.json (or, without a script, the model_files result) and Champion's lines: the requested values (a table; up to 50 rows,
+7. Answer only from Champion's run lines and check_result(run), never a whole result.json
+   (or, without a script, the model_files result) and Champion's lines: the requested values (a table; up to 50 rows,
    then say how many more are in result.json), the method in one line, Champion's "NOT READ" and "INCOMPLETE"
    lines copied exactly, and "Engineering correctness: not verified". Never invent values, units or meaning; if
    the result does not answer part of the question, say so. For checks: each check with its outcome, its
@@ -497,11 +535,12 @@ choosing a method, applying it to the model and reporting its real results. You 
    records what the user tells you (Champion reads it from the user's own words, e.g. "release R06").
 8. Corrections (T1.5a-MC5): a proposed correction is only a proposal. Apply one only when the user asked to
    correct or fix the model (in this message, or by answering yes to your proposal). Then, per correction:
-   take old_text / new_text exactly from the check result's proposed_corrections (never read the model file
-   yourself, CR-24.5), expected_sha256 from file_hash of that file, and call model_edit - the only tool
-   that changes a model file - with source_run = the check run that proposed it (T1.5a-MC-W). When the check
-   was in an earlier message or session, call check_runs(model) first: it lists the runs, their result.json and
-   proposed corrections, and whether the model changed since. A BLOCKED source (changed model, change not
+   call apply_check_correction(run, line) with the check run that proposed it: Champion takes the correction
+   from the recorded evidence, verifies it and passes it to model_edit (T1.5a-MC-W P6). Never read result.json
+   or the model file to copy old / new text. When the check was in an earlier message or session, call
+   check_runs(model) first: it lists the runs with their proposed corrections in short form; check_result(run)
+   shows one run's findings and corrections. Only a change the user specified themselves goes to model_edit
+   directly (source_run null), with expected_sha256 from file_hash. A BLOCKED source (changed model, change not
    proposed): report it, do not retry another way. source_run null only when the user specified the change;
    Champion shows the user the diff and asks every time. A "not approved" answer: stop, report the file as
    unchanged, do not try again. Never write or move model files any other way.

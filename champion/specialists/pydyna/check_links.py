@@ -264,11 +264,12 @@ def list_runs(context: Any, model: str) -> str:
         lines.append(f"Check history of {root}: {len(rows)} run(s), newest first (at most {MAX_LISTED}).")
         for r in rows:
             folder = Path(r["run_folder"])
-            record, _ = _load(folder)
+            record, result = _load(folder)
             lines += _describe(f"#{r['id']} {r['recorded_at'][:19]} ({'this' if r['session_id'] == session else 'another'} session)",
                                folder, record, r, cache)
             proposals = sum(c["proposed_corrections"] for c in r["results"])
             lines.append(f"    checks: {r['checks']} ({r['failed']} failed); {proposals} proposed correction(s)")
+            lines += _summaries(f"#{r['id']}", folder, result, r)
             for link in r.get("links") or []:
                 from champion.memory.checks import _link_text
                 lines.append("    " + _link_text(link))
@@ -287,13 +288,26 @@ def list_runs(context: Any, model: str) -> str:
             checks = ((result or {}).get("results") or {}).get("checks") or []
             proposals = sum(len(c.get("proposed_corrections") or []) for c in checks if isinstance(c, dict))
             lines.append(f"    checks: {len(checks)}; {proposals} proposed correction(s)")
+            lines += _summaries(folder.name, folder, result, None)
             if found >= MAX_LISTED:
                 break
         if not found:
             lines.append("  none")
-    lines.append("To apply a proposed correction: model_edit with old_text / new_text exactly from that result's "
-                 "proposed_corrections and source_run = the run number (or its run folder).")
+    lines.append("To apply one proposed correction: apply_check_correction(run, line) - Champion takes it from the "
+                 "recorded evidence. check_result(run) shows all findings and corrections of a run.")
     return "\n".join(lines)
+
+
+def _summaries(label: str, folder: Path, result: dict | None, row: dict | None) -> list[str]:
+    """T1.5a-MC-W P6: the run's proposed corrections in short form (source run, file, line, entity, old ->
+    proposed), only from evidence that is present and unchanged."""
+    from champion.specialists.pydyna.check_apply import correction_summaries
+
+    if result is None:
+        return []
+    if row is not None and row.get("result_sha256") and sha256(folder / "result.json") != row["result_sha256"]:
+        return ["      (corrections not shown: result.json changed since it was recorded)"]
+    return correction_summaries(label, result)
 
 
 def _describe(head: str, folder: Path, record: dict | None, row: dict | None, cache: dict) -> list[str]:

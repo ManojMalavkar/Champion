@@ -90,6 +90,7 @@ def test_pydyna_group_has_five_sub_agents_and_every_tool_a_policy_entry():  # T1
                                             "lookup_api", "search_pydyna_api", "filesystem_read", "file_create",
                                             "file_edit", "file_write", "code_check", "run_model_script", "check_runs",
                                             "file_hash", "model_edit",  # T1.5a-MC5
+                                            "check_result", "apply_check_correction",  # T1.5a-MC-W P6
                                             "library_search", "library_use",  # T1.5a-F
                                             "model_test_deck"]  # T1.5a-B
     assert PYDYNA.members[0].tool_names == ["keyword_fields", "lookup_keyword", "search_keyword", "validate_keyword_params",
@@ -109,7 +110,10 @@ def test_pydyna_group_has_five_sub_agents_and_every_tool_a_policy_entry():  # T1
                                                               "model_preview",  # T1.5a-M0, CR-24.5
                                                               "model_edit", "file_hash",  # T1.5a-MC5
                                                               "library_search", "library_use",  # T1.5a-F
-                                                              "model_test_deck"}  # T1.5a-B
+                                                              "model_test_deck",  # T1.5a-B
+                                                              "check_result", "apply_check_correction"}  # P6
+    assert rule_for("check_result").right == "read" and rule_for("apply_check_correction").right == "edit"
+    assert rule_for("apply_check_correction").right == rule_for("model_edit").right
     assert rule_for("model_files").right == "read" and rule_for("run_model_script").right == "edit"
     assert rule_for("check_runs").right == "read"  # T1.5a-MC-W: read only
     assert rule_for("model_edit").right == "edit"  # as file_edit (ToolRule stores write as edit)

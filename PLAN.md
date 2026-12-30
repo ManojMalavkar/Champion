@@ -3075,6 +3075,28 @@ test_reap_children_collects_exited_scripts_and_keeps_running_ones fails intermit
 up to 5 s for the child to become a zombie, and the reap can race other suite load. Delta 7 G2 records it; a fix needs
 its own regression evidence and review.
 
+### T1.5a-MC-W P6: Delta 7 B1/B2 (user approval 30 Dec 2026; NOT merged)
+Linux Delta 7 (29 Dec, 041d55c): G0-G5, W1, W2b PASS; W2 FAIL (B1, 306283 tokens: check_runs gave counts only,
+the Model sub-agent read every result.json in 12000-char chunks); W3 FAIL (B2, 303208 tokens: the orchestrator
+added "the history is in the model file", PyDyna added "do NOT modify"; scratch script, refused run, no prompt).
+* B1: check_runs lists each run's proposed corrections in one line (run, file:line, entity, old -> proposed;
+  5 per run, "N more"), only from present, unchanged evidence. New read tool check_result(run, offset): checks,
+  coverage, findings, corrections, 50 per page, evidence hash verified. The Model's filesystem_read refuses a
+  run folder's result.json (audited) and points to check_result.
+* B2: new tool apply_check_correction(run, line, entity, model) (right = model_edit's): Champion takes ONE
+  correction from the recorded evidence and verifies run in history, result.json SHA-256 as recorded, run.json
+  fingerprint = history fingerprint, every model file unchanged, current file hash, old text at the line; then
+  it calls model_edit's own invoke (diff, one approval, change list, audit, /undo, correction record, source_run
+  re-checked there). Missing / changed / ambiguous evidence -> BLOCKED before any prompt, audited.
+* Routing: Model direct answers (final) - "apply ... correction ... check run #N [line L] [PID P] [of <deck>]"
+  -> apply_check_correction; a question about earlier checks / check history of a named deck (no other work)
+  -> check_runs. Champion runs them on the user's words; no orchestrator / PyDyna / Model model call.
+  NOT changed: an orchestrator-written task for another request still goes to the group model
+  (test_a_task_the_orchestrator_wrote_goes_to_the_group_model, CR-16.1: legitimate step splitting); the user's
+  words stay attached (CR-12). Open for a user decision.
+Tests: tests/pydyna/test_mcw_p6_apply_from_run.py (11; fails on 041d55c). Suite: 1488 passed, 7 skipped.
+Linux: focused B1/B2 test, then Delta 7 rerun (docs/acceptance/t15a-mc-linux.md).
+
 
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).

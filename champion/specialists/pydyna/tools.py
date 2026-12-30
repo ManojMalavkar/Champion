@@ -877,6 +877,39 @@ def without_model_files(tool, who: str, hint: str):
     return dataclasses.replace(tool, on_invoke_tool=on_invoke_tool)
 
 
+def without_run_results(tool):
+    """T1.5a-MC-W P6 (Delta 7 W1-W3: the Model sub-agent read result.json files in 12000-character chunks until the
+    300000-token limit): a result.json of a check run folder is refused with the tool that summarises it."""
+    import dataclasses
+    import json as _json
+    from pathlib import Path as _Path
+
+    from champion.policy.scope import PolicyDenied
+    from champion.tools.guard import run_guarded_async
+
+    async def on_invoke_tool(ctx, raw: str):
+        try:
+            arguments = _json.loads(raw or "{}")
+        except ValueError:
+            arguments = {}
+        path = str(arguments.get("path") or "") if isinstance(arguments, dict) else ""
+        context = ctx.context
+        if path and _Path(path).name == "result.json":
+            work = _Path(context.working_directory)
+            target = _Path(os.path.realpath(work / os.path.expanduser(path)))
+            runs = _Path(os.path.realpath(work / (context.config.get("execution.scripts.runs_folder")
+                                                  or "champion_runs")))
+            if runs in target.parents:
+                async def refuse():
+                    raise PolicyDenied(f"result.json files are not read whole ({target.parent.name}): use "
+                                       "check_result(run=<run number or run folder>) - findings and corrections in "
+                                       "short form - or check_runs(model) for the earlier runs")
+                return await run_guarded_async(ctx, "filesystem_read", arguments, refuse)
+        return await tool.on_invoke_tool(ctx, raw)
+
+    return dataclasses.replace(tool, on_invoke_tool=on_invoke_tool)
+
+
 CODE_READ = without_model_files(filesystem_read, "the Code sub-agent",
                                 "model analysis is the Model sub-agent's work (model questions and model_*.py runs "
                                 "go there); tell your leader and stop")
@@ -900,6 +933,7 @@ from champion.specialists.pydyna.library import make_library_tools  # noqa: E402
 from champion.specialists.pydyna.test_models import make_test_deck_tool  # noqa: E402
 
 from champion.specialists.pydyna.check_links import make_check_runs_tool, with_recheck_of  # noqa: E402
+from champion.specialists.pydyna.check_apply import make_tools as make_check_tools  # noqa: E402
 
 model_files = make_model_files_tool()
 model_preview = make_model_preview_tool()  # CR-24.5
@@ -907,9 +941,11 @@ MODEL_READ = without_model_files(filesystem_read, "the Model sub-agent",
                                  "use model_preview (a few lines and keyword counts); the whole model is read only "
                                  "by your script")
 MODEL_CHECKS = (guard.validator_tool(code_check),)
+MODEL_EDIT = make_model_edit_tool(file_edit)  # the one model-editing path (apply_check_correction reuses it)
+MODEL_READ = without_run_results(MODEL_READ)  # T1.5a-MC-W P6: run results through check_result, not raw reads
 MODEL_TOOLS = (model_files, model_preview, lookup_keyword, keyword_fields, search_keyword, lookup_api, search_pydyna_api,
                MODEL_READ, *(guard.write_tool(tool, MODEL_CHECKS) for tool in (file_create, file_edit, file_write)),
                MODEL_CHECKS[0], with_recheck_of(run_model_script), make_check_runs_tool(),
-               file_hash, make_model_edit_tool(file_edit),
+               file_hash, MODEL_EDIT, *make_check_tools(MODEL_EDIT),  # T1.5a-MC-W P6: check_result, apply_check_correction
                *make_library_tools(),  # T1.5a-F: library_search (read), library_use (edit)
                make_test_deck_tool())  # T1.5a-B: Champion's generated test decks for trial runs  # T1.5a-MC5: approved corrections of the user's model
