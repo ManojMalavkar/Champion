@@ -150,6 +150,59 @@ def _read_lines(path: str, start: int, count: int) -> list[str] | None:
     return got if len(got) == count else None
 
 
+_TOKEN = re.compile(r"[^\s,]+")
+
+
+def field_edit(actual: str, old: str, new: str) -> tuple[str | None, str]:
+    """P6.1: the current line with ONLY the proposed values changed - every other byte kept (spacing, tabs,
+    trailing blanks; the line ending is kept by file_edit). (new line, description) or (None, why not).
+
+    The values are the tokens (runs of characters that are neither blank nor comma) where the recorded old and
+    new lines differ. A value of the same width is replaced in place (e.g. columns 21-30 of a fixed-width
+    *PART card); a shorter or longer one keeps the field's right edge (or, failing that, its left edge) and
+    takes / gives back blanks next to it; in comma-separated lines the value sits between its commas. The result
+    must be exactly the recorded new line (trailing blanks aside); otherwise nothing is applied (fail closed)."""
+    if "\n" in _strip(old) or "\n" in _strip(new):
+        return None, "the correction spans several lines; Champion applies only field values of one line"
+    if actual.rstrip() != _strip(old):
+        return None, "the line is not the recorded old text"
+    have = [(m.start(), m.end(), m.group()) for m in _TOKEN.finditer(actual)]
+    want = [m.group() for m in _TOKEN.finditer(_strip(new))]
+    if len(have) != len(want):
+        return None, "the correction is not a change of field values of the line (fields added or removed)"
+    diffs = [(s, e, v) for (s, e, o), v in zip(have, want) if o != v]
+    if not diffs:
+        return None, "the correction changes no value"
+    for align in ("right", "left"):
+        line, ok = actual, True
+        for s, e, v in reversed(diffs):  # right to left: earlier positions stay valid
+            if "," in actual or len(v) == e - s:
+                line = line[:s] + v + line[e:]
+            elif align == "right":  # the value keeps the field's right edge
+                a = e - len(v)
+                if a >= s:
+                    line = line[:s] + " " * (a - s) + v + line[e:]
+                elif a >= 0 and not line[a:s].strip(" "):
+                    line = line[:a] + v + line[e:]
+                else:
+                    ok = False
+                    break
+            else:  # the value keeps the field's left edge
+                b = s + len(v)
+                if b <= e:
+                    line = line[:s] + v + " " * (e - b) + line[e:]
+                elif not line[e:b].strip(" "):
+                    line = line[:s] + v + line[b:]
+                else:
+                    ok = False
+                    break
+        if ok and _strip(line) == _strip(new):
+            cols = ", ".join(f"columns {s + 1}-{e}" for s, e, _ in diffs)
+            return line, f"field-level edit: only {cols} of the line change; every other byte is kept"
+    return None, ("the recorded new line differs from the current line in more than its field values (layout); "
+                  "Champion applies only value changes")
+
+
 def select(context: Any, run: str, line: int | None, entity: str | None, model: str | None):
     """(args for model_edit, the chosen correction, run id, root, problem) - every check before anything is asked."""
     folder, record, result, run_id, problem = evidence(context, run)
@@ -190,9 +243,13 @@ def select(context: Any, run: str, line: int | None, entity: str | None, model: 
     if actual is None or _strip("\n".join(actual)) != _strip(c["old"]):
         return None, None, run_id, root, (f"{Path(c['file']).name} line {c['line']} is not the old value {label} "
                                           "recorded; nothing is applied")
+    new_line, how = field_edit(actual[0], c["old"], c["new"]) if len(actual) == 1 else (None, "several lines")
+    if new_line is None:  # P6.1: fail closed - never rewrite the line from the recorded (trimmed) text
+        return None, None, run_id, root, f"{Path(c['file']).name} line {c['line']}: {how}; nothing is applied"
+    c = dict(c, edit=how)
     args = {"path": c["file"], "expected_sha256": current, "source_run": str(run_id) if run_id else str(folder),
-            "edits": [{"operation": "replace_lines", "start_line": c["line"], "end_line": c["line"] + len(actual) - 1,
-                       "expected_text": "\n".join(actual), "new_text": _strip(c["new"])}]}
+            "edits": [{"operation": "replace_lines", "start_line": c["line"], "end_line": c["line"],
+                       "expected_text": actual[0], "new_text": new_line}]}
     return args, c, run_id, root, None
 
 
@@ -260,7 +317,8 @@ def make_tools(model_edit: Any) -> tuple[Any, Any]:
                 recent.remove(root)
         label = f"check run #{run_id}" if run_id else "the check run"
         head = (f"Correction from {label} (Champion took it from the recorded evidence: result.json SHA-256 as "
-                f"recorded, model unchanged since the run, line checked): {summary_line('', chosen).strip()}")
+                f"recorded, model unchanged since the run, line checked): {summary_line('', chosen).strip()}"
+                f"\n{chosen.get('edit', '')}")
         return f"{head}\n{result}"
 
     apply_tool.__name__ = TOOL

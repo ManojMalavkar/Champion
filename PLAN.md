@@ -3097,6 +3097,22 @@ added "the history is in the model file", PyDyna added "do NOT modify"; scratch 
 Tests: tests/pydyna/test_mcw_p6_apply_from_run.py (11; fails on 041d55c). Suite: 1488 passed, 7 skipped.
 Linux: focused B1/B2 test, then Delta 7 rerun (docs/acceptance/t15a-mc-linux.md).
 
+### T1.5a-MC-W P6.1: field-level apply_check_correction (user, 30 Dec 2026; NOT merged)
+Linux focused P6 test (30 Dec, d57089a): B1 PASS (W2 0 tokens; check_result 71809 tokens), B2 PASS with D1, D2.
+* D1 cause (reproduced): the check stored the full line incl. trailing blanks; apply_check_correction sent
+  model_edit `_strip(new)` (rstrip per line) as replace_lines new_text; file_edit wrote it as given. So the
+  line lost its trailing blanks at Champion's apply boundary, not in the script or model_edit.
+* Fix: field_edit(actual, old, new) builds the new line from the CURRENT line bytes and changes only the tokens
+  (runs of non-blank, non-comma characters) where the recorded old / new differ: same width in place; shorter /
+  longer keeps the right (else left) edge using adjacent blanks only; comma lines between commas. Result must
+  equal the recorded new line (trailing blanks aside), else BLOCKED before the prompt (layout change, fields
+  added/removed, text proposals, several lines, no change). Line ending kept by file_edit. Output names the
+  changed columns ("only columns 23-30").
+* D2: text_patch.preview of a whole-line region (old ends with a line break) now shows the next line as
+  context, not as removed/added.
+Tests: tests/pydyna/test_mcw_p61_field_edit.py (14; collection fails on d57089a). Suite: 1502 passed, 7 skipped.
+Linux: Delta 7 rerun against the P6.1 commit (guide updated first).
+
 
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).

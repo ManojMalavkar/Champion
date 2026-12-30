@@ -127,10 +127,13 @@ def preview(fd: int, offset: int, old: bytes, new: bytes, fmt: FileFormat, line:
     window = os.pread(fd, offset - start + len(old) + 4096, start)
     rel = offset - start
     line_start = window.rfind(b"\n", 0, rel) + 1
-    line_end = window.find(b"\n", rel + len(old))
+    whole = old.endswith(b"\n")  # P6.1 (D2): a region of whole lines ends with its own line break
+    line_end = rel + len(old) - 1 if whole else window.find(b"\n", rel + len(old))
     line_end = len(window) if line_end == -1 else line_end
     before_block = window[line_start:line_end]
-    after_block = window[line_start:rel] + new + window[rel + len(old):line_end]
+    after_block = window[line_start:rel] + new + (b"" if whole else window[rel + len(old):line_end])
+    if whole and after_block.endswith(b"\n"):
+        after_block = after_block[:-1]  # the replacement's own line break (the next line is context)
     head_lines = window[:line_start].split(b"\n")[:-1]
     if start > 0 and head_lines:
         head_lines = head_lines[1:]  # first line may be cut
