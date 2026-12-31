@@ -3143,6 +3143,31 @@ protections still block the change.
 Linux: focused W5 retest (W5a, W5b, W5c) against the P6.2 commit; then the merge-readiness report. No merge
 without the user's explicit approval.
 
+### T1.5a-MC-W merged into main (user approval 31 Dec 2026)
+
+main fast-forwarded 44cd1e7 -> 940da94 (16 commits, 64 files, +4387 / -90), no force; work/model-check kept.
+Evidence: sandbox 1531 passed / 7 skipped; Linux R0 on 940da94 1533 passed / 5 skipped / 0 failed, P6.2 29
+passed, worktree clean; Delta 7b PASS, W5 retest accepted (W5a/W5b BLOCKED, 0 tokens, 0 model calls); model
+copy and production unchanged. execution.scripts.autonomous stays false by default; no tracked config enables it.
+Memory Stage B and checklist Phase C stay on hold until the next development plan is reviewed.
+
+Follow-up work (recorded only; not implemented in the merge):
+
+| ID | Follow-up | Origin |
+| --- | --- | --- |
+| FU-1 | Decide whether the orchestrator may rewrite user requests in general (conflicts with test_cr161 `test_a_task_the_orchestrator_wrote_goes_to_the_group_model`) | O1 |
+| FU-2 | Extend the P6.2 guard to model references without a file path ("the deck", "the model"), if wanted | P6.2 limit |
+| FU-3 | Decide whether Model helper scripts in the working folder need a prompt at level 1.2; remove leftover `model_line_report.py` from $WORK | W5a/W5b |
+| FU-4 | Smaller first page for check_result on large checks (12000-character limit reached) | O2 |
+| FU-5 | Accept `/EXIT` (any case) | O3 |
+| FU-6 | Ask for the model path instead of probing guessed names when given a placeholder | O4 |
+| FU-7 | Keep model-written counts consistent with Champion's mandatory lines | O5 |
+| FU-8 | Stabilise the reap test | TS-1 |
+| FU-9 | Validate field-level apply on Linux on comma-separated and other card layouts | P6.1 |
+| FU-10 | Engineering review of correction values (70000002 was a test value only) | Delta 7b |
+| FU-11 | Watch token use on large checks (highest request 136373 of 300000) | Delta 7b |
+| FU-12 | Memory Stage B and Phase C (on hold until the next plan is reviewed) | plan |
+
 
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).
