@@ -3358,3 +3358,61 @@ Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
    T1.3.4 a direct answer for "search the PyDPF-Post/PyDPF/DPF docs for X" (Champion runs the search
    tool on the user's words and prints the top hits: title, source, score; no model), plus the rule that
    dpf_template is Champion's template list, never "documentation"; quiet model loading (no progress bars).
+
+### T1.5a-MC-W F9/F10: model path recognition and safe recovery after blocked edits (user approval 31 Dec 2026; NOT merged)
+
+Linux run #84 (31 Dec, main 36cebfb, 237718 tokens, 23 model calls): "edit that file and remove path because all
+files we are calling from local folder" on PHASE4_V2_MASTER_MATERIAL_FILE_V2.key (six absolute
+/cae/safety/pub/E/EJ/02_Common_Files/01_Material_Files/... *INCLUDE names, one split with " +"). Causes:
+* F9: `runtime.MODEL_FILE` registered only names starting with "/" or "~": a bare name was never model context
+  and "./x.key" was registered as "/x.key". model_edit refused "no model was named by the user".
+* F10: after that block PyDyna/Model tried file_edit (refused with the wrong label "the PyDyna Code agent writes
+  only .py scripts"), the orchestrator re-sent the same edit to PyDyna, then to linux_coder_agent (refused by the
+  P1 write guard), then answered with sed commands that bypass model_edit (the second one invalid: "sed -N").
+The model never changed: the write path held.
+
+Approved requirements (user, 31 Dec 2026):
+* F9 model path recognition: absolute, relative and bare model file names in the user's words; relative names
+  resolved against the authorized working folder; the file must exist, be a regular file and readable under the
+  current access; symlinks resolved to the canonical real path and the access check made on that real path;
+  the canonical path is registered as model context and the user's original text kept with it (note, audit);
+  ambiguous references are asked about, never guessed; no path is invented.
+* F10 safe recovery: a missing-context block is labelled as such and is distinct from a policy refusal; a blocked
+  model edit is not retried unchanged and not sent to another specialist in the same turn; no shell commands that
+  bypass model_edit; the user is guided to the authorized model_edit workflow (name the file, then approve the
+  diff); a missing input that the user can give is asked for (legitimate recovery in the next message); refusal
+  messages name the refusing specialist and the reason; refusals are audited; the user's words are kept.
+* Include-path editing (this workflow): every *INCLUDE file name of the named file, continuation lines included;
+  each local target exists in the deck's folder and is readable; unrelated bytes unchanged; the exact diff is
+  shown before approval; the change is made only by model_edit; include resolution is rechecked after the change;
+  /undo and the correction record stay.
+
+Implementation:
+1. `champion/policy/model_paths.py`: find model file references in the user's message (absolute, ~, ./, ../,
+   relative with folders, bare names; suffixes from `policy.models.MODEL_SUFFIXES`); resolve, lstat, realpath,
+   regular file, `scope.check_path(read)` on the canonical path; result per reference: registered / not found /
+   not readable / not a file. `runtime.model_note` registers only resolved canonical paths in
+   `context.recent_model_files`, keeps `context.model_references` {canonical: original}, audits each resolution
+   (tool `model_context`), and adds a Champion note with original -> canonical, or with the reason when it could
+   not use a name ("ask the user; do not guess"). A reference such as "that file" with an edit request and more
+   than one named model gets a note to ask which file.
+2. F10: `context.blocked_edits` (per turn): model_edit, the PyDyna write guard and the generic model write guard
+   record {kind: missing_context | policy, agent, tool, file, reason}. model_edit's "no model named" result says
+   "missing context (not a policy refusal)" and what to ask the user. The orchestrator refuses a later specialist
+   call in the same turn that asks to edit the same model file (any specialist, also the same one) and ends the
+   turn with Champion's recovery answer. A final answer that offers shell editing commands (sed, awk, perl -i,
+   ed, redirection) for a model file after such a block is replaced by that recovery answer. The PyDyna write
+   guard says which file type it refuses and points to model_edit (no "Code agent" label on the Model agent).
+3. Include paths: Model tool `localize_includes(path, dry_run)`: parses the named file's *INCLUDE cards (not
+   *INCLUDE_PATH*; first data line for *INCLUDE_<option>; continuation " +"), proposes the bare file name for
+   each absolute/relative-with-folder name whose file exists and is readable in the deck's folder, refuses the
+   whole change when any target is missing or not authorized (reports each), builds replace_lines edits with
+   the exact current lines and calls model_edit (diff, approval, /undo, correction record); after an applied
+   change it re-runs model_files and reports each include's resolved path and status.
+
+Tests: `tests/pydyna/test_mcw_f9_f10_include_paths.py`; the exact #84 request; red before the fix, green after;
+full suite. Limit: the earlier messages of the #84 session (where the file was first named) and the exact #75
+request were not recorded here; the tests use the file names from the #84 transcript and mark the naming message
+as reconstructed. Linux: focused acceptance guide `docs/acceptance/mcw-f9-f10-linux.md`.
+Unchanged: M3, AM5, P6/P6.1/P6.2 protections, Memory, autonomy off. Branch work/model-check only; no merge into
+main without the user's approval.
