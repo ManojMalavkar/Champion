@@ -3168,7 +3168,7 @@ Follow-up work (recorded only; not implemented in the merge):
 | FU-11 | Watch token use on large checks (highest request 136373 of 300000) | Delta 7b |
 | FU-12 | Memory Stage B and Phase C (on hold until the next plan is reviewed) | plan |
 
-### S1 - Engineering Skills and read-only personal checklists (PROPOSED 31 Dec 2026; NOT started, review first)
+### S1 - Engineering Skills and read-only personal checklists (PROPOSED 31 Dec 2026; superseded by "S1 final plan" below)
 
 User (31 Dec 2026): no broad hardening milestone now; a minimal plan for reusable engineering Skills (first:
 stamping extraction, LS-DYNA solver-error diagnosis), personal checklist definitions with read-only execution,
@@ -3233,6 +3233,102 @@ Open questions (S1.0):
 * Q-S3 Which specialists get the skills (proposed: PyDyna group and Model only).
 * Q-S4 Where personal checklists live (proposed: `~/.champion/checklists/`, personal scope, like the library).
 * Q-S5 First checklist items (for example 3-5 items from Safety_Team_Checklist_06OCT2025.xlsx, copied by the user).
+
+### S1 final plan (31 Dec 2026, user decisions Q-S1..Q-S5; NOT started - user reviews this plan first)
+
+User decisions (31 Dec 2026):
+* Q-S1 Stamping extraction starts with `*INCLUDE_STAMPED_PART`: part ID, referenced stamping file, source file and
+  line, missing references, duplicates. Uncovered parts only when the relevant part population is available.
+* Q-S2 Solver-error diagnosis from actual .message / d3hsp evidence: exact errors, termination information,
+  relevant entity IDs. No guessed root causes.
+* Q-S3 Skills exposed first through PyDyna/Model; the framework stays open for ANSA/META and HPC.
+* Q-S4 Personal checklists in `~/.champion/checklists/` (private, versioned).
+* Q-S5 3-5 real requirements from the Safety Team checklist, keeping their sheet, row, requirement and revision.
+* Also: reuse existing tools and validated scripts; no new execution framework; no script generation when an
+  existing tool can answer; model files read-only in S1; sandbox, access control, audit and Memory unchanged; every
+  checklist item gets a traceable result; no unnecessary scans of large model files.
+
+Design rules (apply to every step):
+* Extraction and diagnosis are deterministic Champion read tools (like `model_files`), not model-written scripts:
+  no reviewer, sandbox run or approval needed because nothing runs and nothing is written; they go through the
+  existing tool registration, path checks (`check_path`), model-read policy, output cap and audit.
+* A skill = `skill.yaml` + `instructions.md` (what to call, how to report, what not to claim); it names tools and
+  library script ids, it never runs anything. `skill.yaml` has `specialists:` (first only `pydyna_model`), so
+  ANSA/META or HPC skills later only add folders and their specialist names.
+* Scripts are used only when no Champion tool answers; then only library scripts in state EXECUTION_PASSED or
+  better, through the existing `run_model_script` path (reviewer, sandbox, approval per run, autonomy off).
+* Large models: the include tree is scanned once per request (`model_files._scan`, already line-streaming);
+  stamping cards are captured in that same pass; part populations are never collected implicitly.
+* No write tool is offered by a skill or checklist; P6.2 guard, `model_edit` and `apply_check_correction` unchanged.
+
+Steps (branch `work/s1-skills` from work/model-check 582083f; each step one commit with its tests; full suite
+unchanged or higher; no merge without approval):
+
+* S1.1 Skill loader `champion/skills/` (~150 lines): reads `skills/<id>/skill.yaml` + `instructions.md`; fields id,
+  version, description, specialists, tools, library_scripts, owner, status. Tools `list_skills` / `load_skill`
+  (read-only) added to MODEL_TOOLS only; `champion skills check` (format; named tools exist on the named
+  specialists; library ids exist). Accept: test skill listed for Model only, not for Code / Linux / orchestrator;
+  missing tool or library id fails the check with its name; load_skill writes nothing, calls no model, is audited.
+* S1.2 Tool `solver_log_report(path)` + skill `lsdyna.solver_error_diagnosis`. Reads the named log(s) (d3hsp,
+  messag, mes*, *.message - names per D2) streaming, bounded output. Reports: termination line(s) as written (normal /
+  error termination, or "no termination line - run incomplete or log cut"), every `*** Error` / `*** Warning` with
+  its id, count, first and last line number and exact text, last reported cycle and time, entity IDs as written in
+  those lines (part, element, node, contact). No cause text; the skill says "cause NOT ESTABLISHED by the log" and
+  suggests only reads (for example the named part's keyword). Accept: fixture logs (normal termination; error
+  termination with negative volume; one more class from D2; a log cut mid-run) give the expected structured result
+  exactly; every reported line is quoted with file and line number; a 200 MB synthetic log finishes within the tool
+  time limit with capped output; no file written; the Linux real log gives its quoted errors.
+* S1.3 Tool `stamped_parts(root)` + skill `stamping.include_stamped_part`. Extends `model_files._scan` to keep, for
+  `*INCLUDE_STAMPED_PART`, the file card and the PID card (card layout checked against keyword_reference). Reports
+  per entry: PID, stamping file as written and as resolved, source file and line, file found / missing / not
+  readable; duplicates (same PID mapped more than once = finding with all lines; same file for several PIDs = noted);
+  stamping files are not opened beyond existence and size. Uncovered parts only when a part population is given
+  (D4); otherwise "uncovered parts NOT CHECKED (no part population)". Accept: generated test deck (3 mappings, 1
+  missing file, 1 duplicate PID, 1 nested include) gives exactly those rows; no second read of the model files;
+  model SHA unchanged; existing model_files tests unchanged.
+* S1.4 Personal checklists `~/.champion/checklists/<id>/<version>.yaml` (mode 0700/0600, `.champion` path so agent
+  file tools refuse it, like the library; a changed published version is refused - new content = new version).
+  Checklist fields: id, version, owner, title, source (document, revision). Item fields: id, requirement (original
+  text), source_sheet, source_row, source_revision, applicability (context vocabulary), severity, acceptance
+  criteria, method (`tool:<name>` with arguments, `library:<script id>`, `skill:<id>`, or `manual`), methodology
+  reference. `champion checklist check <file>` and `champion checklist list`. Accept: the 3-5 Safety Team items
+  (D1) validate; a missing source field, unknown tool / skill / script id or edited published version fails with
+  the item named.
+* S1.5 Read-only checklist execution `/checklist run <id> [version] <model>` (chat and TUI command, no model call
+  for the loop itself): one include scan, then each item in order: not applicable by context -> NOT APPLICABLE
+  (with the context value); `tool:` -> run the Champion read tool, evaluate the acceptance criterion in Champion
+  code where it is a declared comparison, else NOT VERIFIED with the tool output; `library:` -> existing
+  run_model_script path (approval per run), PASSED / FAILED from its result contract; `manual` or unavailable ->
+  NOT CHECKED. Budget: checklist.max_runs (default 5) script runs per execution, separate from the three-run limit;
+  when used up, remaining script items NOT CHECKED. Every item result: checklist id + version + file SHA-256, item
+  id, source sheet / row / revision, method, status, evidence (tool name + arguments + output SHA-256 and the quoted
+  lines, or run folder + result line), model fingerprint (`model_identity`), time. Stored as one
+  checklist_result.json in a Champion run folder, and in check history (one run row, item rows linked) when memory
+  is on. No correction offered. Accept: on a test deck each of the five statuses appears at least once as
+  expected; every item has evidence or the reason for its status; model SHA unchanged; `/history` lists the run;
+  budget 1 with two script items -> second NOT CHECKED, one approval prompt only.
+* S1.6 Linux acceptance guide (small): S1.2 on a real failed run log; S1.3 on the disposable model copy; S1.5 with
+  the D1 checklist on that copy; evidence folder and score file; then merge-readiness report. Merge only after the
+  user's approval.
+
+Not in S1: correction or rerun from checklists, Excel import, self-proposed skills, include-result reuse across
+requests, Memory Stage B, API Experience records, autonomy, ANSA/META / HPC skills (only the extension point),
+FU-1..FU-12 (tracked).
+
+Remaining decisions (before S1.1):
+* D1 Safety Team checklist source: Safety_Team_Checklist_06OCT2025.xlsx is not readable from Databricks (enterprise
+  search 31 Dec found no match). User uploads it to the workspace or pastes 3-5 rows with sheet, row, requirement
+  text and revision; the user chooses the items.
+* D2 Log names and samples: confirm file names (jobname.message? d3hsp, messag, mes0000) and give 2-3 real logs
+  (one normal, at least one error termination; may be shortened) for fixtures and S1.6.
+* D3 Duplicate rule: same PID in two *INCLUDE_STAMPED_PART entries = finding; same stamping file for several PIDs =
+  note only. Confirm.
+* D4 Part population for "uncovered parts": proposed sources - an explicit list of part IDs from the user, or the
+  *PART IDs from an earlier check run on the same model fingerprint; Champion never collects them implicitly. Confirm
+  whether a one-pass *PART ID read on request is also allowed.
+* D5 Results without memory: proposed run-folder checklist_result.json always, check history additionally when
+  memory is on. Confirm.
+* D6 Branch: `work/s1-skills` from 582083f. Confirm.
 
 
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
