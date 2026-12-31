@@ -196,30 +196,41 @@ def check_agent_model_names(config: Config) -> None:
 # CR-23.7 (T1.5a; Linux 8 Dec 2026: "how many nodes are there" after a question about a .key file went to the
 # Linux agent, which invented a "NODO" method): model files named by the user are remembered; a follow-up about
 # model content that names no file gets a Champion note with the last one, for routing and for the specialist.
-MODEL_FILE = re.compile(r"(?:~|/)[\w.+\-/]*\.(?:k|key|dyn|inc)(?![\w.])", re.IGNORECASE)
+# F9: MODEL_FILE ("/" or "~" names only) was replaced by champion.policy.model_paths (absolute, relative, bare)
 MODEL_CONTENT = re.compile(r"\b(?:nodes?|elements?|parts?|materials?|mats?|sections?|contacts?|includes?|"
                            r"include[- ]files?|keywords?|cards?|sets?|curves?|properties|model|deck|hierarchy)\b",
                            re.IGNORECASE)
 RECENT_MODEL_FILES = 3
 
 
+# T1.5a-MC-W F9 (Linux run #84: "edit that file and remove path ..." after a bare file name): "that file" and
+# similar words refer to the last named model; with several named models and an edit request Champion asks.
+REFERS = re.compile(r"(?i)\b(?:that|this|the same|same|the)\s+(?:file|deck|model|key\s*file)\b")
+EDIT_WORDS = re.compile(r"(?i)\b(?:edit|change|modify|replace|remove|delete|update|rewrite|fix|correct|strip)\b")
+
+
 def model_note(context, text: str) -> str:
-    """CR-23.7: remember model files in ``text``; return the follow-up note ('' when none applies)."""
-    named = MODEL_FILE.findall(text or "")
+    """CR-23.7 / F9: register the model files named in ``text`` (resolved, canonical); return the note ('' if none)."""
     recent = getattr(context, "recent_model_files", None)
     if recent is None:
         return ""
-    if named:
-        for path in named:
-            if path in recent:
-                recent.remove(path)
-            recent.append(path)
-        del recent[:-RECENT_MODEL_FILES]
+    from champion.policy.model_paths import describe, register
+
+    results = register(context, text or "")
+    del recent[:-RECENT_MODEL_FILES]
+    if results:
+        lines = describe(results)
+        return ("\n\n[Champion note, not typed by the user: " + "; ".join(lines) + "]") if lines else ""
+    if not recent or not (MODEL_CONTENT.search(text or "") or REFERS.search(text or "")):
         return ""
-    if recent and MODEL_CONTENT.search(text or ""):
-        return ("\n\n[Champion note, not typed by the user: the model file named earlier in this conversation is "
-                f"{recent[-1]}]")
-    return ""
+    if len(recent) > 1 and REFERS.search(text or "") and EDIT_WORDS.search(text or ""):
+        named = ", ".join(recent)
+        return ("\n\n[Champion note, not typed by the user: AMBIGUOUS - the user named several model files in this "
+                f"conversation ({named}); ask the user which file is meant - do not guess]")
+    original = (getattr(context, "model_references", None) or {}).get(recent[-1])
+    named_as = f" (the user wrote \"{original}\")" if original and original != recent[-1] else ""
+    return ("\n\n[Champion note, not typed by the user: the model file named earlier in this conversation is "
+            f"{recent[-1]}{named_as}]")
 
 
 class ChampionRuntime:
@@ -433,9 +444,11 @@ class ChampionRuntime:
         self.context.relay = {}
         self.context.turn_results = []  # CR-13
         self.context.specialist_failures = []  # CR-22
+        self.context.blocked_edits = []  # F10
         changes_before = self.audit.change_count() if self.audit is not None else 0
         note = model_note(self.context, text)  # CR-23.7
-        text = self.pending_notes() + text + note
+        typed = self.pending_notes() + text  # P6.2/F9: a refused request is kept without Champion's note
+        text = typed + note
         recorder = ToolEventRecorder(on_tool_event)
         self.context.recorder = recorder  # specialists' nested tool calls report here
         self.context.declined = set()  # a "no" holds for the rest of this turn
@@ -449,7 +462,7 @@ class ChampionRuntime:
             refused = self.model_bypass(route_text)  # T1.5a-MC-W P6.2: before any specialist or model
             if refused is not None:
                 refused = enforce_result_notices(self.context, refused)
-                await self.session.add_items([{"role": "user", "content": text},
+                await self.session.add_items([{"role": "user", "content": typed},
                                               {"role": "assistant", "content": refused}])
                 status = "done"
                 return record_answer(self.context, TurnResult(text=refused, tool_events=recorder.events,
@@ -512,6 +525,9 @@ class ChampionRuntime:
 
             text = f"{text.rstrip()}\n\n{NO_TOOL_NOTE}"
         text = enforce_result_notices(self.context, text)
+        from champion.policy.blocked_edits import final_answer
+
+        text = final_answer(self.context, text)  # F10: no shell bypass of model_edit after a refused model edit
         return record_answer(self.context, TurnResult(text=text, tool_events=recorder.events, usage=usage,
                                                       verbatim=verbatim), "orchestrator")
 

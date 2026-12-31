@@ -103,6 +103,20 @@ def record_correction(context: Any, path: str, result: str, before: str | None, 
             f"Check history (memory): correction {record['correction_id']} recorded (no source check)"]
 
 
+# T1.5a-MC-W F10: a missing input the user can give, distinct from a refusal of the route
+MISSING_NOTE = ("missing context (not a policy refusal) at PyDyna/Model model_edit: ask the user to name the model "
+                "file (absolute path, a path relative to the working folder {work}, or its file name there); do not "
+                "try another tool, specialist or shell command")
+
+
+def blocked(context: Any, tool: str, path: str, reason: str) -> None:
+    """F10: record a refused model change of this turn (missing context or policy)."""
+    from champion.policy.blocked_edits import MISSING_CONTEXT, POLICY, record
+
+    kind = MISSING_CONTEXT if "missing context (not a policy refusal)" in reason else POLICY
+    record(context, kind, "PyDyna/Model", tool, path, reason.split(" - missing context")[0])
+
+
 def problem(context: Any, path: str) -> str | None:
     file = target(context, path)
     if file == PACKAGE_ROOT or PACKAGE_ROOT in file.parents:
@@ -111,8 +125,8 @@ def problem(context: Any, path: str) -> str | None:
         return f"{file.name} is not an LS-DYNA model file (.k .key .dyn .inc); model_edit changes model files only"
     files, roots = allowed_files(context)
     if not roots:
-        return ("no model was named by the user in this conversation; model_edit changes only files of a model the "
-                "user named (ask the user for the root deck path)")
+        return (f"no model was named by the user in this conversation; model_edit changes only files of a model the "
+                f"user named (ask the user for the root deck path) - {MISSING_NOTE.format(work=context.working_directory)}")
     if str(file) not in files:
         return (f"{file} is not a readable file of the model the user named ({', '.join(roots)}); model_edit "
                 "changes only files of that model's include tree")
@@ -141,6 +155,8 @@ def make_model_edit_tool(file_edit: Any) -> Any:
             if audit is not None:
                 audit.record(tool=TOOL, arguments={"path": path}, access_level=context.level.name, decision="deny",
                              reason=f"model_edit: {reason}", agent="Model")
+            if is_model_file(target(context, path)):
+                blocked(context, TOOL, path, reason)
             return f"BLOCKED: {reason}"
         from champion.policy.models import model_edit_scope
         from champion.specialists.pydyna.check_links import (ApprovalWatch, find_source, resolve_source, sha256,

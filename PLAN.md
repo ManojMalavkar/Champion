@@ -3416,3 +3416,9 @@ request were not recorded here; the tests use the file names from the #84 transc
 as reconstructed. Linux: focused acceptance guide `docs/acceptance/mcw-f9-f10-linux.md`.
 Unchanged: M3, AM5, P6/P6.1/P6.2 protections, Memory, autonomy off. Branch work/model-check only; no merge into
 main without the user's approval.
+
+Status (31 Dec 2026, sandbox): built. New tests 20 (18 failed before the fix; the 2 that passed are negative
+cases: .key.asc names ignored, an unrelated sed answer untouched). Adjusted existing tests (F9 registers only real
+files): CR-23.7 follow-up test uses real files; P6.2 normal-correction test creates the deck; P6.2 refusals keep the
+typed message without Champion's note in the session; the PyDyna tool lists include localize_includes. Full suite:
+1551 passed, 7 skipped (baseline 1531 + 20). Next: Linux acceptance (docs/acceptance/mcw-f9-f10-linux.md).

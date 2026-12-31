@@ -427,6 +427,10 @@ def _model_guard(context: ChampionContext, target: Path, action: str) -> None:
     """T1.5a-MC-W P1 (F8): generic edit tools never change (or create) engineering-model files; model_edit does."""
     problem = model_write_problem(context, target, action)
     if problem:
+        from champion.policy.blocked_edits import POLICY, record
+
+        record(context, POLICY, "the generic file tools (P1 write guard)", f"file tools ({action})", str(target),
+               problem)  # F10
         raise PolicyDenied(problem)
 
 

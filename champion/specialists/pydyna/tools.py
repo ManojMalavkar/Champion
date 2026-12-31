@@ -929,6 +929,7 @@ DPF_CORE_TOOLS = (search_pydpf_core, docs_hits, dpf_template, lookup_dpf_api, fi
 from champion.specialists.pydyna.model_files import make_model_files_tool, make_model_preview_tool  # noqa: E402
 from champion.specialists.pydyna.model_run import run_model_script  # noqa: E402
 from champion.specialists.pydyna.model_edit import make_model_edit_tool  # noqa: E402
+from champion.specialists.pydyna.include_paths import make_localize_includes_tool  # noqa: E402
 from champion.specialists.pydyna.library import make_library_tools  # noqa: E402
 from champion.specialists.pydyna.test_models import make_test_deck_tool  # noqa: E402
 
@@ -946,6 +947,7 @@ MODEL_READ = without_run_results(MODEL_READ)  # T1.5a-MC-W P6: run results throu
 MODEL_TOOLS = (model_files, model_preview, lookup_keyword, keyword_fields, search_keyword, lookup_api, search_pydyna_api,
                MODEL_READ, *(guard.write_tool(tool, MODEL_CHECKS) for tool in (file_create, file_edit, file_write)),
                MODEL_CHECKS[0], with_recheck_of(run_model_script), make_check_runs_tool(),
-               file_hash, MODEL_EDIT, *make_check_tools(MODEL_EDIT),  # T1.5a-MC-W P6: check_result, apply_check_correction
+               file_hash, MODEL_EDIT, *make_check_tools(MODEL_EDIT), make_localize_includes_tool(MODEL_EDIT),  # F9/F10
+                # T1.5a-MC-W P6: check_result, apply_check_correction
                *make_library_tools(),  # T1.5a-F: library_search (read), library_use (edit)
                make_test_deck_tool())  # T1.5a-B: Champion's generated test decks for trial runs  # T1.5a-MC5: approved corrections of the user's model

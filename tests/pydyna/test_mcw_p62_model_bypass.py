@@ -8,6 +8,7 @@ unchanged. The trusted write path (model_edit approval, check_apply, tool guards
 """
 
 import asyncio
+from pathlib import Path
 
 import pytest
 from fake_model import FakeModel, text
@@ -107,9 +108,11 @@ def test_w5a_and_w5b_use_no_model_no_specialist_and_create_no_file(tmp_path, mes
 
 def test_a_normal_correction_request_goes_to_the_model_workflow(tmp_path):
     """The authorized route: PyDyna -> Model (model_edit / apply_check_correction), user's words unchanged."""
-    message = f"{NORMAL} in {MODEL}"
     top = FakeModel([])
     rt, work, members = make(tmp_path, top)
+    deck = work / Path(MODEL).name  # F9: a named model must exist to be registered (no Champion note then)
+    deck.write_text("*KEYWORD\n*END\n")
+    message = f"{NORMAL} in {deck}"
     turn = asyncio.run(rt.ask(message))
     assert not turn.text.startswith("BLOCKED:"), turn.text
     assert top.calls == [] and "pydyna_model" in members and members["pydyna_model"].calls
