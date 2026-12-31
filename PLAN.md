@@ -3168,6 +3168,72 @@ Follow-up work (recorded only; not implemented in the merge):
 | FU-11 | Watch token use on large checks (highest request 136373 of 300000) | Delta 7b |
 | FU-12 | Memory Stage B and Phase C (on hold until the next plan is reviewed) | plan |
 
+### S1 - Engineering Skills and read-only personal checklists (PROPOSED 31 Dec 2026; NOT started, review first)
+
+User (31 Dec 2026): no broad hardening milestone now; a minimal plan for reusable engineering Skills (first:
+stamping extraction, LS-DYNA solver-error diagnosis), personal checklist definitions with read-only execution,
+integration with the PyDyna tools, the script library and Memory. Reuse existing parts, no architectural change.
+FU-1..FU-12 stay tracked follow-ups. Nothing is built before the user reviews scope and acceptance criteria.
+
+Reused as they are (no redesign):
+* Skill format of T5.1 (docs/tracks/skills.md): folder with `skill.yaml`, `instructions.md`, optional
+  `snippets/`; skills contain instructions and references only and never run anything (decision 10 Dec: no second
+  script library or registry - code lives in the PyDyna script library / `templates.py`, referenced by id + SHA).
+* PyDyna Model path: `run_model_script` (reviewer, sandbox, approval, run folder, result contract), script library
+  `library.py` (versions, states, evidence), `check_runs` / `check_result` summaries, `deck_check.py`.
+* Memory as it is: check history (`champion/memory/checks.py`: owner, scope, context, runs, links) and L3
+  preferences; context vocabulary `champion/engineering/context.py` for applicability. No Stage B work.
+* Protections unchanged: model files read-only in S1 (no `model_edit` / `apply_check_correction` from a skill or
+  checklist), P6.2 guard, approval per run, autonomy off, solver logs readable (policy/models.py).
+
+Steps (each a separate commit with tests; branch `work/skills` from main 36cebfb; old `track/skills` 909bf6d not used):
+* S1.0 Review this plan; answer open questions Q-S1..Q-S5. Gate for everything below.
+* S1.1 Minimal skill loader `champion/skills/`: read skill folders from the repo `skills/` folder; `list_skills`
+  and `load_skill` (read-only) offered only to specialists named in `skill.yaml`; `champion skills check` (format,
+  names, referenced library ids / templates exist). Core request: registering the two tools on PyDyna (shared
+  file). Accept: a test skill is listed only for its specialist; a skill with a missing reference fails the check;
+  loading a skill writes nothing and calls no model; existing suite unchanged.
+* S1.2 Skill `lsdyna.solver_error_diagnosis` (read-only): deterministic parser helper (Champion code, not
+  model-written) for d3hsp / messag / mes* : termination status, error and warning ids with counts and first
+  line, last cycle / time, time-step trend, named elements / parts / nodes; instructions map known messages to
+  likely causes and next checks; unknown ids are "cause NOT ESTABLISHED". Accept: fixture logs (normal
+  termination, negative volume, one more error class from Q-S2) give the expected structured result; the answer
+  quotes the log lines it relies on; no file written outside the run folder; no model file opened for writing;
+  one real failed run on Linux diagnosed with its lines quoted.
+* S1.3 Skill `stamping.extraction` (read-only; definition per Q-S1): a library script (versioned, SHA, result
+  contract) run through `run_model_script` that reports per part what the stamping data provides (for example
+  thickness and plastic strain min / max / mean, element counts) and which crash parts / elements it does not
+  cover. Accept: a generated test deck with known values gives exactly those values; a part-ID mismatch is reported,
+  not guessed; the model copy SHA is unchanged; the result is recorded in check history like any model check.
+* S1.4 Personal checklist definitions (first slice of Phase C, YAML only): one file per checklist in the personal
+  scope (location per Q-S4), fields as approved 14 Dec (id, version, owner, source, applicability, severity,
+  acceptance criteria, checking method, methodology reference). A method is one of: a `deck_check` check, a library
+  script id (state EXECUTION_PASSED or better), or a skill. `champion checklist check <file>` validates. Accept:
+  valid file passes; unknown method, missing field or unknown script id fails with the item named.
+* S1.5 Read-only checklist execution: `/checklist run <id>` on a model -> each item through the existing run path
+  (approval as today), each item PASSED / FAILED / NOT APPLICABLE / NOT VERIFIED / NOT CHECKED with source
+  reference and evidence (run folder, line); run budget per checklist separate from the three-run repair limit;
+  results in check history with checklist id + version + item id; no corrections offered. Accept: a 3-5 item
+  checklist on a test deck gives the expected statuses (one deliberate FAILED with its evidence line, one NOT
+  APPLICABLE by context, one NOT CHECKED for an unavailable method); model SHA unchanged; `/history` shows the
+  linked rows; budget exhausted -> remaining items NOT CHECKED, no extra run.
+* S1.6 Linux acceptance: short guide (S1.2 real log, S1.3 real stamping data per Q-S1, S1.5 one personal
+  checklist on the disposable model copy), evidence folder, score file. Merge only after user approval.
+
+Out of scope for S1: self-proposed / promoted skills (platform Stages C and F), Excel import, corrections from
+checklists, incremental include-file reuse, Memory Stage B, API Experience records (T8.9), autonomy, FU-1..FU-12.
+Risks to watch: FU-1 (orchestrator rewriting) can change skill requests - S1 tests run with the user's words; FU-3
+(helper scripts without a prompt at 1.2) applies to skill runs too; FU-11 token use on large logs (parser output
+capped, page by page).
+
+Open questions (S1.0):
+* Q-S1 "Stamping extraction": source format (dynain with `*INITIAL_STRESS_SHELL` / thickness, `*INCLUDE_STAMPED_PART`
+  mapping, or a stamping tool export) and the quantities wanted.
+* Q-S2 Solver errors that matter first (examples or real d3hsp / messag files for fixtures).
+* Q-S3 Which specialists get the skills (proposed: PyDyna group and Model only).
+* Q-S4 Where personal checklists live (proposed: `~/.champion/checklists/`, personal scope, like the library).
+* Q-S5 First checklist items (for example 3-5 items from Safety_Team_Checklist_06OCT2025.xlsx, copied by the user).
+
 
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).
