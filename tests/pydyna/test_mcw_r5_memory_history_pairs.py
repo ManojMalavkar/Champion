@@ -10,6 +10,7 @@ Converse sees it, and the stored session.
 import asyncio
 import dataclasses
 import json
+import re
 
 import pytest
 import yaml
@@ -24,6 +25,7 @@ from champion.memory.working import WorkingSettings, make_session_callback, sele
 from champion.policy.access import Folder
 from champion.specialists import linux, pydyna
 from champion.storage.audit import AuditLog
+from champion.tools.changes import undo
 from test_m3_scripts import SANDBOX
 from test_mcw_f9_f10_include_paths import DECK, NAMES, deck_text, localized
 
@@ -218,3 +220,40 @@ def test_turns_dropped_for_the_budget_reach_the_summary_whole():
     dropped = [item for turns in seen for group in turns for item in group]
     assert dropped and all(len(i["output"]) == 5000 for i in dropped if i.get("type") == "function_call_output")
     assert converse_problems(result) == [] and [i["role"] for i in result if i.get("role")][-1] == "user"
+
+
+def run_r5(tmp_path, memory):
+    top, members_out = r5_scripts()
+    rt, work, remote, data, members, asked = runtime(tmp_path, memory, top, members_out, answers=[False, True])
+    snapshots = []
+    for message in R5_MESSAGES:
+        asyncio.run(rt.ask(message))
+        snapshots.append((rt.audit.recent(limit=1000), rt.audit.answers(), asyncio.run(rt.session.get_items())))
+    return rt, snapshots, work, remote, data
+
+
+def stable(rows, root):  # rows without times, random ids and the test folder
+    drop = {"ts", "task_id", "session_id", "duration_ms", "elapsed_ms"}
+    return [json.loads(re.sub(r"route-[0-9a-f]{32}", "route-*", json.dumps(
+        {k: v for k, v in sorted(row.items()) if k not in drop}, default=str).replace(str(root), "<T>")))
+        for row in rows]
+
+
+def test_compaction_changes_no_stored_conversation_and_no_audit_record(tmp_path):
+    (tmp_path / "on").mkdir()
+    (tmp_path / "off").mkdir()
+    on, on_snaps, work, remote, data = run_r5(tmp_path / "on", True)
+    off, off_snaps, *_ = run_r5(tmp_path / "off", False)
+    sources = {p.name: p.read_bytes() for p in remote.iterdir()}
+    for (events, answers, items), (events_off, answers_off, items_off) in zip(on_snaps, off_snaps):
+        assert stable(items, tmp_path / "on") == stable(items_off, tmp_path / "off")                   # stored conversation: identical to memory off
+        assert [(e["tool"], e["decision"]) for e in events] == [(e["tool"], e["decision"]) for e in events_off]
+        assert [a["route"] for a in answers] == [a["route"] for a in answers_off]
+    for earlier, later in zip(on_snaps, on_snaps[1:]):              # earlier records never rewritten later
+        assert later[0][:len(earlier[0])] == earlier[0]             # tool events: only appended
+        assert later[1][:len(earlier[1])] == earlier[1]             # answer records: only appended
+        assert later[2][:len(earlier[2])] == earlier[2]             # the session only grows; old items unchanged
+    changes = on.audit.session_changes()
+    assert len(changes) == 1 and changes[0]["action"] == "modified"            # the one approved change (y)
+    assert "restored" in undo(on.context, 1) and (work / DECK).read_bytes() == data   # byte-identical again
+    assert {p.name: p.read_bytes() for p in remote.iterdir()} == sources       # source include files untouched

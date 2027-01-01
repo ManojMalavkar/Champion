@@ -3478,3 +3478,17 @@ per turn memory on; callback identity), 4 passed (memory off cases and the L2/se
 champion/memory/working.py (Selection.shortened, history_objects). Linux retest guide: section "Retest after the
 memory history fix" in docs/acceptance/mcw-f9-f10-followup-linux.md (S1 again with Memory on, then R6, R7;
 evidence_r3, f9f10_r3.tgz). Not merged into main.
+
+Final results (1 Jan 2027, sandbox, before commit 2): fix a8b0139 unchanged; one more test (8 in total):
+the R5 conversation with Memory on and off gives an identical stored conversation after every message, identical
+audit tool-event decisions and answer routes; tool events, answer records and session items are only appended
+(earlier ones never rewritten); one change (the y), /undo restores the deck byte-identically; the remote include
+files are unchanged. Before the fix (e0300f9 working.py): 4 failed (all Memory-on: R5 orphan output tooluse_o1,
+two-specialist turns, callback identity, stored conversation differs from Memory off), 4 passed. After: 8 passed.
+SDK compatibility: the callback handling in prepare_input_with_session (deepcopy, identity/content match, append
+the rest) is textually identical in 0.24.0, 0.25.0, 0.26.2, 0.27.0, 0.28.0, 0.29.0, 0.30.0; full suite on 0.24.0:
+1574 passed, 7 skipped; on 0.30.0: 1574 passed, 7 skipped; 0 failed/errors on both. Evidence kept in
+docs/acceptance/evidence/mcw-r5-memory-fix/ (before_fix_r5_tests_e0300f9.txt, after_fix_r5_tests.txt,
+full_suite_summary.txt). Linux procedure: "Retest after the memory history fix" M0-M5 in
+docs/acceptance/mcw-f9-f10-followup-linux.md (ambiguous, clear, n, y, summary, undo byte check, production hashes).
+Not merged into main.
