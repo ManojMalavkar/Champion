@@ -3425,3 +3425,22 @@ typed message without Champion's note in the session; the PyDyna tool lists incl
 Linux guide expanded (docs only, code stays 78dc15b): gates G1-G5 (code, suite, config with autonomy off, disposable
 copy, six local include files), sessions A/B/C with exact requests, byte check (independent difflib script, checked
 against localize_includes output LF+CRLF), undo, evidence package. No merge into main before the Linux test passes.
+
+### T1.5a-MC-W F9/F10 follow-up: reference resolution across turns and trusted include-validation summary (user approval 1 Jan 2027; NOT merged)
+Linux acceptance of 78dc15b (evidence f9f10_evidence.tgz, sha d4f419aa...): include localization functionally PASS;
+formal acceptance open (G2 empty, ambiguity not tested as written, recheck summary only paraphrased by the LLM).
+1. G2: full suite on the exact code commit, complete output kept, zero unexpected failures.
+2. Reference resolution by turn (deterministic, application side): Champion remembers which model files each user
+   message named. A reference ("that file", "this deck", "the model", ...) in a message that names no model is
+   CLEAR when the most recent message that named models named exactly one (that one is used, even if other models
+   were named in earlier turns); it is AMBIGUOUS when that message named several distinct models, or when the
+   message itself names several models and refers to "that file". For an ambiguous reference Champion answers
+   itself (no model call, no specialist, no tool, so no change and no approval prompt), lists the candidates and
+   asks which one; audit row model_context decision "ask". Symbolic-link names count as their real file.
+3. Include-validation summary: localize_includes writes a trusted result notice (remember_result_notices,
+   "Champion's mandatory result notices" block appended by the application after the last LLM) with: include
+   references checked, resolved, missing, unauthorized, other problems, and overall status (PASSED / FAILED /
+   NOT CHANGED). Given for a dry run, a refusal (missing/unauthorized targets), a declined approval and an
+   applied change (counts from the recheck of the include tree after the change). Execution, authorization,
+   audit and undo of localize_includes unchanged. Regression tests for each case.
+4. Focused Linux retest (G2 + reference turns + summary lines); autonomy off; no merge into main before it passes.

@@ -146,13 +146,12 @@ def test_a_symlink_is_registered_by_its_real_path_and_checked_there(tmp_path):
     assert "real path of a symbolic link" in note and "out.k" in note and "did NOT register" in note
 
 
-def test_an_ambiguous_reference_asks_the_user(tmp_path):
+def test_several_models_in_the_last_naming_message_make_the_reference_ambiguous(tmp_path):
     ctx, work, *_ = setup(tmp_path)
     (work / "other.k").write_text("*KEYWORD\n*END\n")
-    model_note(ctx, NAMING)
-    model_note(ctx, "and other.k")
-    note = model_note(ctx, REQUEST_84)
-    assert "AMBIGUOUS" in note and DECK in note and "other.k" in note and "ask the user" in note
+    model_note(ctx, f"compare {DECK} and other.k")
+    assert model_note(ctx, REQUEST_84) == ""                              # Champion asks itself (runtime)
+    assert ctx.ambiguous_models == [str((work / DECK).resolve()), str((work / "other.k").resolve())]
 
 
 def test_names_that_are_not_model_files_are_ignored(tmp_path):

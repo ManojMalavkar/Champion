@@ -77,8 +77,11 @@ def local_lines(name: str) -> list[str]:
     return [name[i:i + size] + " +" for i in range(0, len(name) - size, size)] + [name[len(name) // size * size:]]
 
 
-def plan(context: Any, deck: Path) -> tuple[list[tuple[Include, str, Path]], list[str], list[str]]:
-    """(changes [(include, new name, local real path)], problems, already local names)."""
+def plan(context: Any, deck: Path, kinds: list[str] | None = None
+         ) -> tuple[list[tuple[Include, str, Path]], list[str], list[str]]:
+    """(changes [(include, new name, local real path)], problems, already local names). ``kinds`` receives one
+    of MISSING / UNAUTHORIZED / OTHER per problem (for the include-validation summary)."""
+    kinds = kinds if kinds is not None else []
     from champion.policy.scope import PolicyDenied, resolve_input
 
     changes, problems, local = [], [], []
@@ -89,18 +92,56 @@ def plan(context: Any, deck: Path) -> tuple[list[tuple[Include, str, Path]], lis
         base = inc.name.rstrip("/").rsplit("/", 1)[-1]
         if not base or " " in base:
             problems.append(f"line {inc.start}: {inc.name}: no usable file name")
+            kinds.append(OTHER)
             continue
         wanted = deck.parent / base
         try:
             real = resolve_input(context.level, context.working_directory, str(wanted),
                                  max_bytes=context.config.get("files.max_model_bytes"))
         except (PolicyDenied, OSError) as exc:
-            reason = str(exc) if wanted.exists() or wanted.is_symlink() else "not found in the deck's folder"
+            found = wanted.exists() or wanted.is_symlink()
+            reason = str(exc) if found else "not found in the deck's folder"
             problems.append(f"line {inc.start}: {base}: {reason} ({wanted})")
+            kinds.append(MISSING if not found else UNAUTHORIZED if isinstance(exc, PolicyDenied) else OTHER)
             continue
         inc.deck = os.path.realpath(deck)
         changes.append((inc, base, Path(real)))
     return changes, problems, local
+
+
+MISSING, UNAUTHORIZED, OTHER = "missing", "unauthorized", "other"
+NOTICE_KEY = "include-validation"
+
+
+def validation_lines(deck: Path, *, checked: int, resolved: int, missing: int, unauthorized: int, other: int,
+                     status: str, basis: str) -> list[str]:
+    """The trusted include-validation summary (application-generated; never taken from an LLM answer)."""
+    return [f"Include validation (application-checked): {deck}",
+            f"  include references checked: {checked} ({basis})",
+            f"  resolved: {resolved}",
+            f"  missing: {missing}",
+            f"  unauthorized: {unauthorized}",
+            f"  other problems: {other}",
+            f"  overall status: {status}"]
+
+
+def tree_counts(context: Any, root: str, deck: Path) -> dict[str, int]:
+    """Counts over the *INCLUDE entries of ``deck`` in the include tree read now (model_files statuses)."""
+    from champion.specialists.pydyna.model_files import DENIED, MISSING as TREE_MISSING, OK, model_tree
+
+    real = os.path.realpath(deck)
+    entries = [f for f in model_tree(context, root) if f.included_by and os.path.realpath(f.included_by) == real]
+    counts = {"checked": len(entries), "resolved": sum(f.status == OK for f in entries),
+              "missing": sum(f.status == TREE_MISSING for f in entries),
+              "unauthorized": sum(f.status == DENIED for f in entries)}
+    counts["other"] = counts["checked"] - counts["resolved"] - counts["missing"] - counts["unauthorized"]
+    return counts
+
+
+def _notice(context: Any, lines: list[str]) -> None:
+    from champion.core.requests import remember_result_notices
+
+    remember_result_notices(context, NOTICE_KEY, lines)
 
 
 def _span(inc: Include) -> str:
@@ -151,13 +192,24 @@ def make_localize_includes_tool(model_edit: Any) -> Any:
             blocked(context, TOOL, path, reason)
             return f"BLOCKED: {reason}"
         deck = target(context, path)
-        changes, problems, local = plan(context, deck)
+        kinds: list[str] = []
+        changes, problems, local = plan(context, deck, kinds)
+        before = dict(checked=len(changes) + len(problems), resolved=len(changes), missing=kinds.count(MISSING),
+                      unauthorized=kinds.count(UNAUTHORIZED), other=kinds.count(OTHER),
+                      basis=f"names with a folder, local target in the deck's folder; already local, not "
+                            f"changed: {len(local)}")
         if problems:
+            _notice(context, validation_lines(deck, **before, status="FAILED - nothing was changed"))
             reason = (f"{len(problems)} include target(s) of {deck.name} are not usable local files; nothing was "
                       "changed: " + "; ".join(problems))
             _deny(context, path, reason)
             return f"BLOCKED: {reason}"
         if not changes:
+            root = str(deck if str(deck) in context.recent_model_files else context.recent_model_files[-1])
+            counts = tree_counts(context, root, deck)
+            state = "PASSED" if counts["resolved"] == counts["checked"] else "FAILED"
+            _notice(context, validation_lines(deck, **counts, basis="include tree read now",
+                                              status=f"{state} - already local, nothing to change"))
             return f"{deck.name}: all {len(local)} *INCLUDE file name(s) are already local; nothing to change."
         import hashlib
 
@@ -172,9 +224,19 @@ def make_localize_includes_tool(model_edit: Any) -> Any:
         raw = json.dumps(args)
         result = str(await model_edit.on_invoke_tool(ctx, raw))
         tail = []
-        if result.startswith("Edited "):
-            tail = recheck(context, str(deck if str(deck) in context.recent_model_files else
-                                        context.recent_model_files[-1]), changes)
+        if result.startswith("Edited ") and not dry_run:
+            root = str(deck if str(deck) in context.recent_model_files else context.recent_model_files[-1])
+            tail = recheck(context, root, changes)
+            counts = tree_counts(context, root, deck)
+            good = tail[0].startswith(f"Include recheck: {len(changes)} of {len(changes)} ")
+            state = "PASSED" if good and counts["resolved"] == counts["checked"] else "FAILED"
+            number = re.search(r"Change #(\d+)", result)
+            done = f"change #{number.group(1)} applied" if number else "change applied"
+            _notice(context, validation_lines(deck, **counts, basis="include tree read again after the change",
+                                              status=f"{state} - {done}; /undo takes it back"))
+        else:
+            why = "dry run" if dry_run else "model_edit did not change the file (declined or refused)"
+            _notice(context, validation_lines(deck, **before, status=f"NOT CHANGED - {why}"))
         return "\n".join([*head, "", result, *tail])
 
     localize_includes.__annotations__["ctx"] = RunContextWrapper
