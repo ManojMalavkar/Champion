@@ -1,0 +1,12 @@
+schema_version: 1
+id: lsdyna.localize_includes
+version: "0.1"
+description: >-
+  Remove the folders from the *INCLUDE file names of a named LS-DYNA model deck when the included files are local
+  (dry run, one approval, recheck; BLOCKED results are final).
+specialists: [pydyna_model]
+tools: [localize_includes, model_files, model_preview]
+library_scripts: []
+owner: ManojMalavkar
+status: pilot
+instructions_sha256: "ed0185916b225d2e52f5aa5f425e54443ca3ed675db9fd9cc7d47dd4c2e5573c"
