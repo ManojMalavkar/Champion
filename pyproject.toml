@@ -29,5 +29,8 @@ champion = "champion.cli:main"
 [tool.setuptools.packages.find]
 include = ["champion*"]
 
+[tool.setuptools.package-data]
+"champion.skills" = ["builtin/*/skill.yaml", "builtin/*/instructions.md"]  # S1.1
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

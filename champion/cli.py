@@ -47,6 +47,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="status: also compare the source files with the SHA-256 in MANIFEST.json")
     kb.add_argument("--replace", action="store_true", help="build: build an existing collection again")
 
+    skills = commands.add_parser("skills", help="procedure skills of the specialists: list, check (read only)")
+    skills.add_argument("action", choices=("list", "check"))
+
     programs = commands.add_parser("programs", help="trusted programs the agents may run: list, check, trust")
     programs.add_argument("action", choices=("list", "check", "trust", "untrust"))
     programs.add_argument("name", nargs="?", help="trust / untrust: the program name")
@@ -94,6 +97,16 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "kb":
         return run_kb(config, args)
+
+    if args.command == "skills":  # S1.1
+        from champion.skills import check_text, list_text
+
+        if args.action == "check":
+            code, text = check_text()
+            print(text)
+            return code
+        print(list_text("pydyna_model"))
+        return 0
 
     if args.command == "programs":
         return run_programs(config, args)
