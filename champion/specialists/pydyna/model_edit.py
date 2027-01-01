@@ -109,11 +109,12 @@ MISSING_NOTE = ("missing context (not a policy refusal) at PyDyna/Model model_ed
                 "try another tool, specialist or shell command")
 
 
-def blocked(context: Any, tool: str, path: str, reason: str) -> None:
-    """F10: record a refused model change of this turn (missing context or policy)."""
+def blocked(context: Any, tool: str, path: str, reason: str, kind: str | None = None) -> None:
+    """F10: record a refused model change of this turn (missing context or policy; R6: ``kind`` given, e.g.
+    precondition)."""
     from champion.policy.blocked_edits import MISSING_CONTEXT, POLICY, record
 
-    kind = MISSING_CONTEXT if "missing context (not a policy refusal)" in reason else POLICY
+    kind = kind or (MISSING_CONTEXT if "missing context (not a policy refusal)" in reason else POLICY)
     record(context, kind, "PyDyna/Model", tool, path, reason.split(" - missing context")[0])
 
 
@@ -158,6 +159,13 @@ def make_model_edit_tool(file_edit: Any) -> Any:
             if is_model_file(target(context, path)):
                 blocked(context, TOOL, path, reason)
             return f"BLOCKED: {reason}"
+        if not args.get("dry_run"):  # R6: a precondition refusal of this file this turn holds for every route
+            from champion.policy.blocked_edits import write_gate
+
+            refusal = write_gate(context, str(target(context, path)))
+            if refusal:
+                return (f"BLOCKED: {refusal}. Nothing was changed; do not try this change again with model_edit or "
+                        "another tool in this request. Tell the user the reason.")
         from champion.policy.models import model_edit_scope
         from champion.specialists.pydyna.check_links import (ApprovalWatch, find_source, resolve_source, sha256,
                                                              source_check)

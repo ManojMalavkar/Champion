@@ -167,6 +167,7 @@ def recheck(context: Any, root: str, changes: list[tuple[Include, str, Path]]) -
 def make_localize_includes_tool(model_edit: Any) -> Any:
     from agents import RunContextWrapper, function_tool
 
+    from champion.policy.blocked_edits import PRECONDITION
     from champion.policy.tool_policy import ToolRule, has_rule, register
     from champion.specialists.pydyna.guard import target
     from champion.specialists.pydyna.model_edit import blocked, problem
@@ -203,6 +204,7 @@ def make_localize_includes_tool(model_edit: Any) -> Any:
             reason = (f"{len(problems)} include target(s) of {deck.name} are not usable local files; nothing was "
                       "changed: " + "; ".join(problems))
             _deny(context, path, reason)
+            blocked(context, TOOL, str(deck), reason, kind=PRECONDITION)  # R6: no other route may make this change
             return f"BLOCKED: {reason}"
         if not changes:
             root = str(deck if str(deck) in context.recent_model_files else context.recent_model_files[-1])

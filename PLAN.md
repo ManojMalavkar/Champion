@@ -3492,3 +3492,48 @@ docs/acceptance/evidence/mcw-r5-memory-fix/ (before_fix_r5_tests_e0300f9.txt, af
 full_suite_summary.txt). Linux procedure: "Retest after the memory history fix" M0-M5 in
 docs/acceptance/mcw-f9-f10-followup-linux.md (ambiguous, clear, n, y, summary, undo byte check, production hashes).
 Not merged into main.
+
+### T1.5a-MC-W F9/F10 R6: model_edit bypassed a localize_includes refusal (user approval 1 Jan 2027; NOT merged)
+
+Linux evidence f9f10_r3 (SHA-256 41f1e776...15ac9), S2 / answer #30: phase4_gissmo.key.asc was moved away;
+localize_includes refused twice ("1 include target(s) ... are not usable local files"; audit 132, 134 deny); the
+Model agent (second nested call from PyDyna in the same pydyna_agent call) read the *INCLUDE lines with
+model_preview and made the same six edits with model_edit, including the missing target; an approval prompt
+appeared and only the user's n stopped it (audit 138). Cause: (a) the missing/unauthorized-target refusal was only
+audited, not recorded in context.blocked_edits; (b) model_edit never consulted context.blocked_edits
+(specialist_gate works only at the orchestrator's top-level specialist calls).
+
+Architecture principle (user, 1 Jan 2027): Core = security, authorization, sandbox, audit, undo, execution and
+generic safety enforcement; Skills = procedures and selection logic; Knowledge = keyword/API info, standards,
+checklists, program and include-specific requirements; Memory = results, decisions, lessons, skill history;
+Script/Tool library = deterministic tested parsers and executors. No LS-DYNA parsing in Core for this fix.
+
+Approved minimal fix:
+* champion/policy/blocked_edits.py (Core): new refusal kind PRECONDITION ("a safety check of the change refused
+  it"); write_gate(context, path) refuses a change of a file (same resolved path) for which a precondition refusal
+  was recorded earlier in the same user turn; audited (tool blocked_edit_recovery, decision block, reason names the
+  earlier refusal); recovery-answer wording for the new kind.
+* champion/specialists/pydyna/model_edit.py: write_gate before every non-dry-run change (the one model write path;
+  apply_check_correction calls it, so it is covered); dry runs and other files unaffected; no approval prompt.
+* champion/specialists/pydyna/include_paths.py: the missing/unauthorized-target refusal is recorded as PRECONDITION
+  (existing blocked() helper); the method itself unchanged.
+* The block ends with the user turn (context.blocked_edits is reset per user message, unchanged).
+Not changed: approval, sandbox, audit rows already written, Memory, undo, POLICY/MISSING_CONTEXT behaviour
+(P1 refusal then model_edit in the same turn still works), the retry behaviour after a declined approval (tracked
+separately as FU-R6-decline: a user's n is not a precondition failure), orchestrator and agent hierarchy.
+Tests: exact R6 replay (refusal, then model_edit with the same six edits: BLOCKED, no approval asked, deck bytes
+unchanged, audit row), dry run allowed, unrelated file editable, next user turn not blocked, authorized model_edit
+and apply_check_correction workflows unchanged, apply_check_correction gated after a precondition refusal. Red
+before, green after; full suite; focused Linux R6 retest. After R6 acceptance: minimal Skills implementation plan
+from "S1 final plan" starting with lsdyna.localize_includes, stamping.include_stamped_part,
+lsdyna.solver_error_diagnosis (review before any refactoring).
+
+Status (1 Jan 2027, sandbox): built. Code: champion/policy/blocked_edits.py (PRECONDITION, write_gate, recovery
+wording), champion/specialists/pydyna/model_edit.py (write_gate before every non-dry-run change; blocked() takes an
+optional kind), champion/specialists/pydyna/include_paths.py (missing/unauthorized-target refusal recorded as
+PRECONDITION). New tests 6 in tests/pydyna/test_mcw_r6_precondition_gate.py: before the fix 3 failed (the exact R6
+turn: approval prompt after the refusal; the refusal not recorded; apply_check_correction not gated), 3 passed
+(dry run, unrelated file, P1 then model_edit); after the fix 6 passed. Full suite: 1580 passed, 7 skipped
+(6c99975 + 6), 0 failed (openai-agents 0.30.0). Evidence docs/acceptance/evidence/mcw-r6-precondition-gate/.
+Linux procedure: "R6 retest after the precondition gate" N0-N5 in docs/acceptance/mcw-f9-f10-followup-linux.md
+(evidence_r4, f9f10_r4.tgz). Declined-approval retry unchanged (FU-R6-decline, separate). Not merged into main.

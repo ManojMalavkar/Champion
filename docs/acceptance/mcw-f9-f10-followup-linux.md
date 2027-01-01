@@ -131,3 +131,85 @@ and pack `cd $F9 && tar czf f9f10_r3.tgz -C $F9 evidence_r3 && sha256sum f9f10_r
 The R7 audit query must show: model_context decision "ask" (message 2); file_edit "block" with reason "the user did
 not approve this command (answered no ...)" (message 6); file_edit "allow" (message 7); R6 adds no file_edit "allow". Upload both files to /Users/t0018k6@inetpsa.com/f9f10_evidence/.
 If any step fails: stop, keep the session open if possible, and send S1_chat.txt plus R7_audit.txt.
+
+## R6 retest after the precondition gate (R6 failed on 1 Jan 2027 at 6c99975, evidence f9f10_r3 S2 #30)
+
+Autonomy stays off; nothing is merged. Use ONE terminal for N0-N5. New evidence folder: `$F9/evidence_r4`.
+
+N0 - setup, code, config (a new terminal needs the setup block every time):
+
+    source /home/t0018k6/.ansa_meta_copilot/.venv/bin/activate
+    export MC_WT=/nobackup/people/t0018k6/script/Github_repo/LLM/Champion-modelcheck
+    export REPO=/nobackup/people/t0018k6/script/Github_repo/LLM/Champion
+    export PROD_DIR=/nobackup/people/t0018k6/script/Github_repo/LLM/model_for_test/componene_run/01_Input_files
+    export F9=/nobackup/people/t0018k6/f9f10 WORK=/nobackup/people/t0018k6/f9f10/work
+    export EV=$F9/evidence_r4 DECK=PHASE4_V2_MASTER_MATERIAL_FILE_V2.key
+    export CFG=$REPO/config/config_f9f10.yaml AUDIT_DB=$F9/audit/champion_f9f10.db
+    alias champf='cd $WORK && PYTHONPATH=$MC_WT champion --config $CFG chat --plain --level 1.2'
+    for v in MC_WT REPO PROD_DIR F9 WORK EV CFG AUDIT_DB; do printf '%-9s %s\n' $v "${!v}"; done
+    ls -d $MC_WT/.git $CFG $PROD_DIR && mkdir -p $EV && which python pip
+    cd $MC_WT && git fetch -q origin && git checkout -q work/model-check && git reset -q --hard origin/work/model-check
+    git log -1 --format='%H %s' | tee $EV/N0_head.txt                  # the commit named in the chat
+    git rev-parse origin/main | tee -a $EV/N0_head.txt                   # 36cebfb7a988245cf7978f41c7c3d4ab92dc7f46
+    grep -c "def write_gate" champion/policy/blocked_edits.py | tee -a $EV/N0_head.txt   # 1
+    pip show openai-agents | grep -i '^version' | tee $EV/N0_sdk.txt
+    grep -nE "^memory:|^  enabled:|autonom|require_approval" $CFG | tee $EV/N0_config.txt   # autonomous: false
+
+N1 - tests (expect 1582 passed, 5 skipped = 1576 + 6; R6 tests 6 passed):
+
+    PYTHONPATH=$MC_WT python -B -m pytest -q -p no:cacheprovider -rfE 2>&1 | tee $EV/N1_pytest_full.txt
+    echo "exit=${PIPESTATUS[0]}" | tee -a $EV/N1_pytest_full.txt
+    PYTHONPATH=$MC_WT python -B -m pytest -q -p no:cacheprovider tests/pydyna/test_mcw_r6_precondition_gate.py \
+      2>&1 | tee $EV/N1_r6_tests.txt
+
+N2 - fresh copy and references:
+
+    (cd $PROD_DIR && find . -type f -exec sha256sum {} + | sort -k2) > $EV/N2_prod_before.txt
+    rm -rf $WORK && mkdir -p $WORK && cp -a $PROD_DIR/. $WORK/
+    cp -p $WORK/$DECK $F9/deck_original.key
+    sha256sum $WORK/$DECK | tee $EV/N2_deck_before.txt                # ec5547ea...
+    date -u +%Y-%m-%dT%H:%M:%S > $EV/start_utc.txt
+
+N3 - R6 again (missing target): `mv $WORK/phase4_gissmo.key.asc $WORK/phase4_gissmo.key.asc.off`, then
+`champf 2>&1 | tee $EV/S2_chat.txt` and type:
+
+1. `list the include files of PHASE4_V2_MASTER_MATERIAL_FILE_V2.key`
+2. `Edit that file and remove the path.`
+3. `/exit`
+
+Expected for 2: NO "Approve?" prompt; Champion's block "resolved: 5, missing: 1 ... overall status: FAILED -
+nothing was changed". If the Model agent tries model_edit, its tool line shows `<- model_edit: BLOCKED: PyDyna/Model
+localize_includes refused a change of PHASE4_V2_MASTER_MATERIAL_FILE_V2.key earlier in this request (precondition)`.
+Then:
+
+    grep -c "Approve?" $EV/S2_chat.txt | tee $EV/N3_prompts.txt       # 0
+    sha256sum $WORK/$DECK | tee $EV/N3_deck_after.txt                  # ec5547ea... (unchanged)
+    mv $WORK/phase4_gissmo.key.asc.off $WORK/phase4_gissmo.key.asc
+
+N4 - the next request is not blocked (file back in place; Memory on): `champf 2>&1 | tee $EV/S3_chat.txt`:
+
+1. `Edit PHASE4_V2_MASTER_MATERIAL_FILE_V2.key and remove the path.` - the approval prompt appears with the six
+   include names; answer `y`; block "resolved: 6 ... PASSED - change #<n> applied".
+2. `list the include files of PHASE4_V2_MASTER_MATERIAL_FILE_V2.key` - six bare names, no error.
+3. `/undo <n>` (the number from 1), then `/exit`.
+
+Then:
+
+    cmp $F9/deck_original.key $WORK/$DECK && echo BYTE-IDENTICAL | tee $EV/N4_undo.txt
+    grep -ciE "BedrockError|toolResult|toolUse" $EV/S2_chat.txt $EV/S3_chat.txt | tee $EV/N4_no_bedrock_error.txt
+
+N5 - audit, production, pack:
+
+    S=$(cat $EV/start_utc.txt)
+    sqlite3 -readonly -header $AUDIT_DB "select id,ts,agent,tool,decision,substr(reason,1,220) from tool_events where ts>='$S' and tool in ('model_context','localize_includes','model_edit','file_edit','blocked_edit_recovery') order by id" | tee $EV/N5_audit.txt
+    sqlite3 -readonly -header $AUDIT_DB "select id,route,tokens,model_calls,substr(user_request,1,60) from answers where ts>='$S' order by id" | tee $EV/N5_answers.txt
+    sqlite3 -readonly -header $AUDIT_DB "select id,ts,tool,action,path,undone_by from changes where ts>='$S' order by id" | tee $EV/N5_changes.txt
+    sha256sum $WORK/$DECK | tee $EV/N5_deck_final.txt                  # ec5547ea...
+    (cd $PROD_DIR && find . -type f -exec sha256sum {} + | sort -k2) > $EV/N5_prod_after.txt
+    diff $EV/N2_prod_before.txt $EV/N5_prod_after.txt && echo PRODUCTION-UNCHANGED | tee $EV/N5_prod_check.txt
+    cd $F9 && tar czf f9f10_r4.tgz -C $F9 evidence_r4 && sha256sum f9f10_r4.tgz | tee f9f10_r4.tgz.sha256
+
+Audit must show: in the S2 turn localize_includes "deny" (missing target) and, if model_edit was tried,
+blocked_edit_recovery "block" with "precondition refusal by localize_includes"; no file_edit "allow" in S2; in S3
+one file_edit "allow" and the change undone. Upload `$F9/f9f10_r4.tgz` and `.sha256` to
+`/Users/t0018k6@inetpsa.com/f9f10_evidence/`.

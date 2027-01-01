@@ -13,14 +13,21 @@ and answered with sed commands that bypass model_edit. Rules:
   recovery answer;
 * the recovery answer names the refusing agent and reason, says what the user can do (name the file; the
   authorized model_edit workflow) and quotes the user's request word for word. Each decision is audited.
+
+R6 (user approval 1 Jan 2027; Linux f9f10_r3 S2 #30): a third kind, ``precondition`` - a safety check of the change
+itself refused it (for example a required file is missing). ``write_gate`` is checked at the model write boundary
+(model_edit, which apply_check_correction also uses): after a precondition refusal no tool may change the same
+resolved file for the rest of the user turn; dry runs and other files are not affected. The list is reset for every
+user message. This module holds only the generic rule; the checks that refuse live with the tools.
 """
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
-MISSING_CONTEXT, POLICY = "missing_context", "policy"
+MISSING_CONTEXT, POLICY, PRECONDITION = "missing_context", "policy", "precondition"
 TOOL = "blocked_edit_recovery"
 EDIT_INTENT = re.compile(r"(?i)\b(?:edit|edits|editing|change|modify|replace|remove|delete|update|rewrite|write|"
                          r"strip|localize|correct|fix|apply|sed|awk|perl)\b")
@@ -37,7 +44,7 @@ def record(context, kind: str, agent: str, tool: str, path: str, reason: str) ->
 
 def _first(context) -> dict | None:
     blocked = getattr(context, "blocked_edits", None) or []
-    for kind in (MISSING_CONTEXT, POLICY):  # a missing input is the one the user can fix
+    for kind in (MISSING_CONTEXT, PRECONDITION, POLICY):  # a missing input is the one the user can fix
         for entry in blocked:
             if entry["kind"] == kind:
                 return entry
@@ -49,7 +56,8 @@ def recovery_answer(context) -> str:
     if entry is None:
         return ""
     name = Path(entry["path"]).name
-    label = "missing context (not a policy refusal)" if entry["kind"] == MISSING_CONTEXT else "policy refusal"
+    label = {MISSING_CONTEXT: "missing context (not a policy refusal)",
+             PRECONDITION: "precondition refusal: a safety check of the change"}.get(entry["kind"], "policy refusal")
     lines = [f"BLOCKED: Champion did not change {name}.", "",
              f"{entry['agent']} refused {entry['tool']} ({label}): {entry['reason']}.", ""]
     if entry["kind"] == MISSING_CONTEXT:
@@ -58,6 +66,9 @@ def recovery_answer(context) -> str:
                   f"working folder {work}, or its file name there), for example \"{name}\". Champion registers that "
                   "file; PyDyna/Model then changes it with model_edit: it shows the exact diff, asks for your "
                   "approval, records the correction and /undo restores it."]
+    elif entry["kind"] == PRECONDITION:
+        lines += [f"What you can do: fix the problem named above, then ask again. Champion does not change {name} "
+                  "again in this request by any tool."]
     else:
         lines += ["What you can do: engineering-model files change only through PyDyna/Model model_edit (exact diff, "
                   "your approval, correction record, /undo). Ask for the change naming the model file; other "
@@ -87,6 +98,19 @@ def specialist_gate(context, tool_name: str, task: str) -> str | None:
     _audit(context, {"specialist": tool_name, "task": task[:500]},
            f"{tool_name} not called: a model edit was refused this turn ({_first(context)['kind']})")
     return recovery_answer(context)
+
+
+def write_gate(context, path: str) -> str | None:
+    """R6: the refusal reason when a precondition refusal of the same resolved file was recorded this turn."""
+    real = os.path.realpath(str(path))
+    for entry in getattr(context, "blocked_edits", None) or []:
+        if entry["kind"] == PRECONDITION and os.path.realpath(entry["path"]) == real:
+            reason = (f"{entry['agent']} {entry['tool']} refused a change of {Path(real).name} earlier in this "
+                      f"request (precondition): {entry['reason']}")
+            _audit(context, {"path": real, "refused_by": entry["tool"]},
+                   f"model change refused after a precondition refusal by {entry['tool']} this turn")
+            return reason
+    return None
 
 
 def final_answer(context, text: str) -> str:
