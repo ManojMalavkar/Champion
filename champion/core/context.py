@@ -77,6 +77,13 @@ class ChampionContext:
     task_runs: list[str] = field(default_factory=list)
     # CR-23.7: model files named in the user's recent messages (newest last), for follow-up questions
     recent_model_files: list[str] = field(default_factory=list)
+    # T1.5a-MC-W F9: canonical model path -> the user's own text for it (traceability)
+    model_references: dict[str, str] = field(default_factory=dict)
+    # T1.5a-MC-W F10: refused model changes of this turn: kind (missing_context | policy), agent, tool, path, reason
+    blocked_edits: list[dict[str, str]] = field(default_factory=list)
+    # F9 follow-up: the distinct model files (real paths) each user message named, oldest first
+    model_mentions: list[list[str]] = field(default_factory=list)
+    ambiguous_models: list[str] = field(default_factory=list)  # set by model_note for this turn
 
     @property
     def access_level(self) -> str:

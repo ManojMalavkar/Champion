@@ -606,6 +606,13 @@ def build_specialist_tool(spec: SpecialistSpec, model: Model, config: Config | N
             limited = check_specialist_call(context, display_name(spec, parent))  # CR-24.4
             if limited:
                 return f"STOPPED: {limited}"
+            if parent is None:  # F10: a refused model edit is not re-sent to this or another specialist
+                from champion.policy.blocked_edits import specialist_gate
+
+                gate = specialist_gate(context, spec.tool_name, _arguments(sent).get("input", ""))
+                if gate:
+                    context.turn_stop = gate
+                    return gate
             routed = await member_route() if spec.members else None
             sent_now = sent
             if routed is None and parent is None and confirmation_note(context):  # CR-24.10: say it is confirmed

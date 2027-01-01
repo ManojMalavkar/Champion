@@ -1,0 +1,6 @@
+sdk 0.24.0
+1574 passed, 7 skipped in 170.73s (0:02:50)
+sdk 0.30.0
+1574 passed, 7 skipped in 166.78s (0:02:46)
+/tmp/full_sdk030.txt:0
+/tmp/full_sdk024.txt:0

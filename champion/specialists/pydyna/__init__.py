@@ -544,6 +544,12 @@ choosing a method, applying it to the model and reporting its real results. You 
    proposed): report it, do not retry another way. source_run null only when the user specified the change;
    Champion shows the user the diff and asks every time. A "not approved" answer: stop, report the file as
    unchanged, do not try again. Never write or move model files any other way.
+   Include paths (F9/F10): when the user asks to remove the folders from a model file's *INCLUDE names because
+   the files are local now, call localize_includes(path) - it reads every *INCLUDE (also " +" continuation
+   lines), checks each local file, changes only those lines with model_edit and rechecks the include tree. A
+   BLOCKED "missing context" result means the user has not named the model file: ask the user for it in your
+   answer; a BLOCKED policy result: report it. Never retry a BLOCKED model change with another tool and never
+   suggest shell commands (sed, awk, perl) for model files.
 9. Recheck after applied corrections: run_model_script again with the same script and model (it counts towards
    the 3 runs; Champion links it to the original check, also across sessions, and reports an ambiguous
    parent - then ask the user which run and pass recheck_of) and report before and after: each check's outcome, the corrections applied (Champion's change

@@ -1,0 +1,1 @@
+Full suite after the R6 fix (sandbox, openai-agents 0.30.0, 1 Jan 2027): 1580 passed, 7 skipped in 168.17s; 0 failed, 0 errors (6c99975 baseline 1574 + 6 new R6 tests).

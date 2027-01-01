@@ -212,16 +212,19 @@ def split_turns(history: list) -> list[list]:
     return turns
 
 
-def _cut_outputs(turn: list, max_chars: int) -> tuple[list, int]:
+def _cut_outputs(turn: list, max_chars: int, pairs: list | None = None) -> tuple[list, int]:
     cut_count = 0
     result = []
     for item in turn:
         if (isinstance(item, Mapping) and item.get("type") == "function_call_output"
                 and isinstance(item.get("output"), str) and len(item["output"]) > max_chars):
+            original = item
             item = dict(item)
             item["output"] = (cut(item["output"], max_chars)
                               + " (older tool output shortened by Champion; call the tool again for the full text)")
             cut_count += 1
+            if pairs is not None:
+                pairs.append((original, item))
         result.append(item)
     return result, cut_count
 
@@ -233,6 +236,7 @@ class Selection:
     dropped_turns: list[list]  # oldest first; what L2 can summarise
     cut_outputs: int
     estimated_tokens: int
+    shortened: list = field(default_factory=list)  # (history item, its shortened copy)
 
 
 def select_history(history: list, new_input: list, settings: WorkingSettings | None = None) -> Selection:
@@ -242,10 +246,11 @@ def select_history(history: list, new_input: list, settings: WorkingSettings | N
     dropped = turns[:max(0, len(turns) - settings.max_turns)]
     kept = turns[len(dropped):]
     cut_total = 0
+    pairs: list = []
     shaped = []
     for index, turn in enumerate(kept):
         if index < len(kept) - settings.full_tool_turns:
-            turn, count = _cut_outputs(turn, settings.tool_output_chars)
+            turn, count = _cut_outputs(turn, settings.tool_output_chars, pairs)
             cut_total += count
         shaped.append(turn)
     budget = settings.max_tokens - estimate_tokens(list(new_input))
@@ -254,7 +259,7 @@ def select_history(history: list, new_input: list, settings: WorkingSettings | N
             dropped.append(kept[len(kept) - len(shaped)])
             shaped.pop(0)
             continue
-        turn, count = _cut_outputs(shaped[0], settings.tool_output_chars)  # last turn still too big
+        turn, count = _cut_outputs(shaped[0], settings.tool_output_chars, pairs)  # last turn still too big
         cut_total += count
         shaped[0] = turn
         if estimate_tokens(turn) > budget:
@@ -263,7 +268,7 @@ def select_history(history: list, new_input: list, settings: WorkingSettings | N
         break
     items = [item for turn in shaped for item in turn] + list(new_input)
     return Selection(items=items, kept_turns=len(shaped), dropped_turns=dropped, cut_outputs=cut_total,
-                     estimated_tokens=estimate_tokens(items))
+                     estimated_tokens=estimate_tokens(items), shortened=pairs)
 
 
 def make_session_callback(settings: WorkingSettings | None = None,
@@ -273,5 +278,23 @@ def make_session_callback(settings: WorkingSettings | None = None,
         selection = select_history(history, new_input, settings)
         if on_dropped is not None and selection.dropped_turns:
             on_dropped(selection.dropped_turns)
-        return selection.items
+        return history_objects(selection)
     return callback
+
+
+def history_objects(selection: Selection) -> list:
+    """F9/F10 R5 (Linux 1 Jan 2027, Bedrock "toolResult blocks ... exceeds the number of toolUse blocks"): the Agents
+    SDK (prepare_input_with_session, checked 0.24.0 and 0.30.0) gives the callback a deep copy of the stored history,
+    sends the returned list to the model and stores every returned item that is not one of those history objects (or
+    equal to one) as NEW input. A shortened copy was therefore stored once more, as a tool output without its tool
+    call. So the shortened text goes into the history object the SDK passed (its private copy, not the session
+    store; ids, order and all other fields unchanged) and that object is returned."""
+    items = list(selection.items)
+    where = {id(item): index for index, item in enumerate(items)}
+    for original, short in selection.shortened:
+        index = where.get(id(short))
+        if index is not None and isinstance(original, dict):
+            original["output"] = short["output"]
+            items[index] = original
+    return items
+

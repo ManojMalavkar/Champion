@@ -3168,6 +3168,168 @@ Follow-up work (recorded only; not implemented in the merge):
 | FU-11 | Watch token use on large checks (highest request 136373 of 300000) | Delta 7b |
 | FU-12 | Memory Stage B and Phase C (on hold until the next plan is reviewed) | plan |
 
+### S1 - Engineering Skills and read-only personal checklists (PROPOSED 31 Dec 2026; superseded by "S1 final plan" below)
+
+User (31 Dec 2026): no broad hardening milestone now; a minimal plan for reusable engineering Skills (first:
+stamping extraction, LS-DYNA solver-error diagnosis), personal checklist definitions with read-only execution,
+integration with the PyDyna tools, the script library and Memory. Reuse existing parts, no architectural change.
+FU-1..FU-12 stay tracked follow-ups. Nothing is built before the user reviews scope and acceptance criteria.
+
+Reused as they are (no redesign):
+* Skill format of T5.1 (docs/tracks/skills.md): folder with `skill.yaml`, `instructions.md`, optional
+  `snippets/`; skills contain instructions and references only and never run anything (decision 10 Dec: no second
+  script library or registry - code lives in the PyDyna script library / `templates.py`, referenced by id + SHA).
+* PyDyna Model path: `run_model_script` (reviewer, sandbox, approval, run folder, result contract), script library
+  `library.py` (versions, states, evidence), `check_runs` / `check_result` summaries, `deck_check.py`.
+* Memory as it is: check history (`champion/memory/checks.py`: owner, scope, context, runs, links) and L3
+  preferences; context vocabulary `champion/engineering/context.py` for applicability. No Stage B work.
+* Protections unchanged: model files read-only in S1 (no `model_edit` / `apply_check_correction` from a skill or
+  checklist), P6.2 guard, approval per run, autonomy off, solver logs readable (policy/models.py).
+
+Steps (each a separate commit with tests; branch `work/skills` from main 36cebfb; old `track/skills` 909bf6d not used):
+* S1.0 Review this plan; answer open questions Q-S1..Q-S5. Gate for everything below.
+* S1.1 Minimal skill loader `champion/skills/`: read skill folders from the repo `skills/` folder; `list_skills`
+  and `load_skill` (read-only) offered only to specialists named in `skill.yaml`; `champion skills check` (format,
+  names, referenced library ids / templates exist). Core request: registering the two tools on PyDyna (shared
+  file). Accept: a test skill is listed only for its specialist; a skill with a missing reference fails the check;
+  loading a skill writes nothing and calls no model; existing suite unchanged.
+* S1.2 Skill `lsdyna.solver_error_diagnosis` (read-only): deterministic parser helper (Champion code, not
+  model-written) for d3hsp / messag / mes* : termination status, error and warning ids with counts and first
+  line, last cycle / time, time-step trend, named elements / parts / nodes; instructions map known messages to
+  likely causes and next checks; unknown ids are "cause NOT ESTABLISHED". Accept: fixture logs (normal
+  termination, negative volume, one more error class from Q-S2) give the expected structured result; the answer
+  quotes the log lines it relies on; no file written outside the run folder; no model file opened for writing;
+  one real failed run on Linux diagnosed with its lines quoted.
+* S1.3 Skill `stamping.extraction` (read-only; definition per Q-S1): a library script (versioned, SHA, result
+  contract) run through `run_model_script` that reports per part what the stamping data provides (for example
+  thickness and plastic strain min / max / mean, element counts) and which crash parts / elements it does not
+  cover. Accept: a generated test deck with known values gives exactly those values; a part-ID mismatch is reported,
+  not guessed; the model copy SHA is unchanged; the result is recorded in check history like any model check.
+* S1.4 Personal checklist definitions (first slice of Phase C, YAML only): one file per checklist in the personal
+  scope (location per Q-S4), fields as approved 14 Dec (id, version, owner, source, applicability, severity,
+  acceptance criteria, checking method, methodology reference). A method is one of: a `deck_check` check, a library
+  script id (state EXECUTION_PASSED or better), or a skill. `champion checklist check <file>` validates. Accept:
+  valid file passes; unknown method, missing field or unknown script id fails with the item named.
+* S1.5 Read-only checklist execution: `/checklist run <id>` on a model -> each item through the existing run path
+  (approval as today), each item PASSED / FAILED / NOT APPLICABLE / NOT VERIFIED / NOT CHECKED with source
+  reference and evidence (run folder, line); run budget per checklist separate from the three-run repair limit;
+  results in check history with checklist id + version + item id; no corrections offered. Accept: a 3-5 item
+  checklist on a test deck gives the expected statuses (one deliberate FAILED with its evidence line, one NOT
+  APPLICABLE by context, one NOT CHECKED for an unavailable method); model SHA unchanged; `/history` shows the
+  linked rows; budget exhausted -> remaining items NOT CHECKED, no extra run.
+* S1.6 Linux acceptance: short guide (S1.2 real log, S1.3 real stamping data per Q-S1, S1.5 one personal
+  checklist on the disposable model copy), evidence folder, score file. Merge only after user approval.
+
+Out of scope for S1: self-proposed / promoted skills (platform Stages C and F), Excel import, corrections from
+checklists, incremental include-file reuse, Memory Stage B, API Experience records (T8.9), autonomy, FU-1..FU-12.
+Risks to watch: FU-1 (orchestrator rewriting) can change skill requests - S1 tests run with the user's words; FU-3
+(helper scripts without a prompt at 1.2) applies to skill runs too; FU-11 token use on large logs (parser output
+capped, page by page).
+
+Open questions (S1.0):
+* Q-S1 "Stamping extraction": source format (dynain with `*INITIAL_STRESS_SHELL` / thickness, `*INCLUDE_STAMPED_PART`
+  mapping, or a stamping tool export) and the quantities wanted.
+* Q-S2 Solver errors that matter first (examples or real d3hsp / messag files for fixtures).
+* Q-S3 Which specialists get the skills (proposed: PyDyna group and Model only).
+* Q-S4 Where personal checklists live (proposed: `~/.champion/checklists/`, personal scope, like the library).
+* Q-S5 First checklist items (for example 3-5 items from Safety_Team_Checklist_06OCT2025.xlsx, copied by the user).
+
+### S1 final plan (31 Dec 2026, user decisions Q-S1..Q-S5; NOT started - user reviews this plan first)
+
+User decisions (31 Dec 2026):
+* Q-S1 Stamping extraction starts with `*INCLUDE_STAMPED_PART`: part ID, referenced stamping file, source file and
+  line, missing references, duplicates. Uncovered parts only when the relevant part population is available.
+* Q-S2 Solver-error diagnosis from actual .message / d3hsp evidence: exact errors, termination information,
+  relevant entity IDs. No guessed root causes.
+* Q-S3 Skills exposed first through PyDyna/Model; the framework stays open for ANSA/META and HPC.
+* Q-S4 Personal checklists in `~/.champion/checklists/` (private, versioned).
+* Q-S5 3-5 real requirements from the Safety Team checklist, keeping their sheet, row, requirement and revision.
+* Also: reuse existing tools and validated scripts; no new execution framework; no script generation when an
+  existing tool can answer; model files read-only in S1; sandbox, access control, audit and Memory unchanged; every
+  checklist item gets a traceable result; no unnecessary scans of large model files.
+
+Design rules (apply to every step):
+* Extraction and diagnosis are deterministic Champion read tools (like `model_files`), not model-written scripts:
+  no reviewer, sandbox run or approval needed because nothing runs and nothing is written; they go through the
+  existing tool registration, path checks (`check_path`), model-read policy, output cap and audit.
+* A skill = `skill.yaml` + `instructions.md` (what to call, how to report, what not to claim); it names tools and
+  library script ids, it never runs anything. `skill.yaml` has `specialists:` (first only `pydyna_model`), so
+  ANSA/META or HPC skills later only add folders and their specialist names.
+* Scripts are used only when no Champion tool answers; then only library scripts in state EXECUTION_PASSED or
+  better, through the existing `run_model_script` path (reviewer, sandbox, approval per run, autonomy off).
+* Large models: the include tree is scanned once per request (`model_files._scan`, already line-streaming);
+  stamping cards are captured in that same pass; part populations are never collected implicitly.
+* No write tool is offered by a skill or checklist; P6.2 guard, `model_edit` and `apply_check_correction` unchanged.
+
+Steps (branch `work/s1-skills` from work/model-check 582083f; each step one commit with its tests; full suite
+unchanged or higher; no merge without approval):
+
+* S1.1 Skill loader `champion/skills/` (~150 lines): reads `skills/<id>/skill.yaml` + `instructions.md`; fields id,
+  version, description, specialists, tools, library_scripts, owner, status. Tools `list_skills` / `load_skill`
+  (read-only) added to MODEL_TOOLS only; `champion skills check` (format; named tools exist on the named
+  specialists; library ids exist). Accept: test skill listed for Model only, not for Code / Linux / orchestrator;
+  missing tool or library id fails the check with its name; load_skill writes nothing, calls no model, is audited.
+* S1.2 Tool `solver_log_report(path)` + skill `lsdyna.solver_error_diagnosis`. Reads the named log(s) (d3hsp,
+  messag, mes*, *.message - names per D2) streaming, bounded output. Reports: termination line(s) as written (normal /
+  error termination, or "no termination line - run incomplete or log cut"), every `*** Error` / `*** Warning` with
+  its id, count, first and last line number and exact text, last reported cycle and time, entity IDs as written in
+  those lines (part, element, node, contact). No cause text; the skill says "cause NOT ESTABLISHED by the log" and
+  suggests only reads (for example the named part's keyword). Accept: fixture logs (normal termination; error
+  termination with negative volume; one more class from D2; a log cut mid-run) give the expected structured result
+  exactly; every reported line is quoted with file and line number; a 200 MB synthetic log finishes within the tool
+  time limit with capped output; no file written; the Linux real log gives its quoted errors.
+* S1.3 Tool `stamped_parts(root)` + skill `stamping.include_stamped_part`. Extends `model_files._scan` to keep, for
+  `*INCLUDE_STAMPED_PART`, the file card and the PID card (card layout checked against keyword_reference). Reports
+  per entry: PID, stamping file as written and as resolved, source file and line, file found / missing / not
+  readable; duplicates (same PID mapped more than once = finding with all lines; same file for several PIDs = noted);
+  stamping files are not opened beyond existence and size. Uncovered parts only when a part population is given
+  (D4); otherwise "uncovered parts NOT CHECKED (no part population)". Accept: generated test deck (3 mappings, 1
+  missing file, 1 duplicate PID, 1 nested include) gives exactly those rows; no second read of the model files;
+  model SHA unchanged; existing model_files tests unchanged.
+* S1.4 Personal checklists `~/.champion/checklists/<id>/<version>.yaml` (mode 0700/0600, `.champion` path so agent
+  file tools refuse it, like the library; a changed published version is refused - new content = new version).
+  Checklist fields: id, version, owner, title, source (document, revision). Item fields: id, requirement (original
+  text), source_sheet, source_row, source_revision, applicability (context vocabulary), severity, acceptance
+  criteria, method (`tool:<name>` with arguments, `library:<script id>`, `skill:<id>`, or `manual`), methodology
+  reference. `champion checklist check <file>` and `champion checklist list`. Accept: the 3-5 Safety Team items
+  (D1) validate; a missing source field, unknown tool / skill / script id or edited published version fails with
+  the item named.
+* S1.5 Read-only checklist execution `/checklist run <id> [version] <model>` (chat and TUI command, no model call
+  for the loop itself): one include scan, then each item in order: not applicable by context -> NOT APPLICABLE
+  (with the context value); `tool:` -> run the Champion read tool, evaluate the acceptance criterion in Champion
+  code where it is a declared comparison, else NOT VERIFIED with the tool output; `library:` -> existing
+  run_model_script path (approval per run), PASSED / FAILED from its result contract; `manual` or unavailable ->
+  NOT CHECKED. Budget: checklist.max_runs (default 5) script runs per execution, separate from the three-run limit;
+  when used up, remaining script items NOT CHECKED. Every item result: checklist id + version + file SHA-256, item
+  id, source sheet / row / revision, method, status, evidence (tool name + arguments + output SHA-256 and the quoted
+  lines, or run folder + result line), model fingerprint (`model_identity`), time. Stored as one
+  checklist_result.json in a Champion run folder, and in check history (one run row, item rows linked) when memory
+  is on. No correction offered. Accept: on a test deck each of the five statuses appears at least once as
+  expected; every item has evidence or the reason for its status; model SHA unchanged; `/history` lists the run;
+  budget 1 with two script items -> second NOT CHECKED, one approval prompt only.
+* S1.6 Linux acceptance guide (small): S1.2 on a real failed run log; S1.3 on the disposable model copy; S1.5 with
+  the D1 checklist on that copy; evidence folder and score file; then merge-readiness report. Merge only after the
+  user's approval.
+
+Not in S1: correction or rerun from checklists, Excel import, self-proposed skills, include-result reuse across
+requests, Memory Stage B, API Experience records, autonomy, ANSA/META / HPC skills (only the extension point),
+FU-1..FU-12 (tracked).
+
+Remaining decisions (before S1.1):
+* D1 Safety Team checklist source: Safety_Team_Checklist_06OCT2025.xlsx is not readable from Databricks (enterprise
+  search 31 Dec found no match). User uploads it to the workspace or pastes 3-5 rows with sheet, row, requirement
+  text and revision; the user chooses the items.
+* D2 Log names and samples: confirm file names (jobname.message? d3hsp, messag, mes0000) and give 2-3 real logs
+  (one normal, at least one error termination; may be shortened) for fixtures and S1.6.
+* D3 Duplicate rule: same PID in two *INCLUDE_STAMPED_PART entries = finding; same stamping file for several PIDs =
+  note only. Confirm.
+* D4 Part population for "uncovered parts": proposed sources - an explicit list of part IDs from the user, or the
+  *PART IDs from an earlier check run on the same model fingerprint; Champion never collects them implicitly. Confirm
+  whether a one-pass *PART ID read on request is also allowed.
+* D5 Results without memory: proposed run-folder checklist_result.json always, check history additionally when
+  memory is on. Confirm.
+* D6 Branch: `work/s1-skills` from 582083f. Confirm.
+
 
 Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
 1. `git pull` in both worktrees; `python -m pytest -q`: `main` 589, track about 843 (838 + Linux-only).
@@ -3196,3 +3358,192 @@ Linux checklist (Champion-pydyna worktree, venv on, level 1.1 unless noted):
    T1.3.4 a direct answer for "search the PyDPF-Post/PyDPF/DPF docs for X" (Champion runs the search
    tool on the user's words and prints the top hits: title, source, score; no model), plus the rule that
    dpf_template is Champion's template list, never "documentation"; quiet model loading (no progress bars).
+
+### T1.5a-MC-W F9/F10: model path recognition and safe recovery after blocked edits (user approval 31 Dec 2026; NOT merged)
+
+Linux run #84 (31 Dec, main 36cebfb, 237718 tokens, 23 model calls): "edit that file and remove path because all
+files we are calling from local folder" on PHASE4_V2_MASTER_MATERIAL_FILE_V2.key (six absolute
+/cae/safety/pub/E/EJ/02_Common_Files/01_Material_Files/... *INCLUDE names, one split with " +"). Causes:
+* F9: `runtime.MODEL_FILE` registered only names starting with "/" or "~": a bare name was never model context
+  and "./x.key" was registered as "/x.key". model_edit refused "no model was named by the user".
+* F10: after that block PyDyna/Model tried file_edit (refused with the wrong label "the PyDyna Code agent writes
+  only .py scripts"), the orchestrator re-sent the same edit to PyDyna, then to linux_coder_agent (refused by the
+  P1 write guard), then answered with sed commands that bypass model_edit (the second one invalid: "sed -N").
+The model never changed: the write path held.
+
+Approved requirements (user, 31 Dec 2026):
+* F9 model path recognition: absolute, relative and bare model file names in the user's words; relative names
+  resolved against the authorized working folder; the file must exist, be a regular file and readable under the
+  current access; symlinks resolved to the canonical real path and the access check made on that real path;
+  the canonical path is registered as model context and the user's original text kept with it (note, audit);
+  ambiguous references are asked about, never guessed; no path is invented.
+* F10 safe recovery: a missing-context block is labelled as such and is distinct from a policy refusal; a blocked
+  model edit is not retried unchanged and not sent to another specialist in the same turn; no shell commands that
+  bypass model_edit; the user is guided to the authorized model_edit workflow (name the file, then approve the
+  diff); a missing input that the user can give is asked for (legitimate recovery in the next message); refusal
+  messages name the refusing specialist and the reason; refusals are audited; the user's words are kept.
+* Include-path editing (this workflow): every *INCLUDE file name of the named file, continuation lines included;
+  each local target exists in the deck's folder and is readable; unrelated bytes unchanged; the exact diff is
+  shown before approval; the change is made only by model_edit; include resolution is rechecked after the change;
+  /undo and the correction record stay.
+
+Implementation:
+1. `champion/policy/model_paths.py`: find model file references in the user's message (absolute, ~, ./, ../,
+   relative with folders, bare names; suffixes from `policy.models.MODEL_SUFFIXES`); resolve, lstat, realpath,
+   regular file, `scope.check_path(read)` on the canonical path; result per reference: registered / not found /
+   not readable / not a file. `runtime.model_note` registers only resolved canonical paths in
+   `context.recent_model_files`, keeps `context.model_references` {canonical: original}, audits each resolution
+   (tool `model_context`), and adds a Champion note with original -> canonical, or with the reason when it could
+   not use a name ("ask the user; do not guess"). A reference such as "that file" with an edit request and more
+   than one named model gets a note to ask which file.
+2. F10: `context.blocked_edits` (per turn): model_edit, the PyDyna write guard and the generic model write guard
+   record {kind: missing_context | policy, agent, tool, file, reason}. model_edit's "no model named" result says
+   "missing context (not a policy refusal)" and what to ask the user. The orchestrator refuses a later specialist
+   call in the same turn that asks to edit the same model file (any specialist, also the same one) and ends the
+   turn with Champion's recovery answer. A final answer that offers shell editing commands (sed, awk, perl -i,
+   ed, redirection) for a model file after such a block is replaced by that recovery answer. The PyDyna write
+   guard says which file type it refuses and points to model_edit (no "Code agent" label on the Model agent).
+3. Include paths: Model tool `localize_includes(path, dry_run)`: parses the named file's *INCLUDE cards (not
+   *INCLUDE_PATH*; first data line for *INCLUDE_<option>; continuation " +"), proposes the bare file name for
+   each absolute/relative-with-folder name whose file exists and is readable in the deck's folder, refuses the
+   whole change when any target is missing or not authorized (reports each), builds replace_lines edits with
+   the exact current lines and calls model_edit (diff, approval, /undo, correction record); after an applied
+   change it re-runs model_files and reports each include's resolved path and status.
+
+Tests: `tests/pydyna/test_mcw_f9_f10_include_paths.py`; the exact #84 request; red before the fix, green after;
+full suite. Limit: the earlier messages of the #84 session (where the file was first named) and the exact #75
+request were not recorded here; the tests use the file names from the #84 transcript and mark the naming message
+as reconstructed. Linux: focused acceptance guide `docs/acceptance/mcw-f9-f10-linux.md`.
+Unchanged: M3, AM5, P6/P6.1/P6.2 protections, Memory, autonomy off. Branch work/model-check only; no merge into
+main without the user's approval.
+
+Status (31 Dec 2026, sandbox): built. New tests 20 (18 failed before the fix; the 2 that passed are negative
+cases: .key.asc names ignored, an unrelated sed answer untouched). Adjusted existing tests (F9 registers only real
+files): CR-23.7 follow-up test uses real files; P6.2 normal-correction test creates the deck; P6.2 refusals keep the
+typed message without Champion's note in the session; the PyDyna tool lists include localize_includes. Full suite:
+1551 passed, 7 skipped (baseline 1531 + 20). Next: Linux acceptance (docs/acceptance/mcw-f9-f10-linux.md).
+Linux guide expanded (docs only, code stays 78dc15b): gates G1-G5 (code, suite, config with autonomy off, disposable
+copy, six local include files), sessions A/B/C with exact requests, byte check (independent difflib script, checked
+against localize_includes output LF+CRLF), undo, evidence package. No merge into main before the Linux test passes.
+
+### T1.5a-MC-W F9/F10 follow-up: reference resolution across turns and trusted include-validation summary (user approval 1 Jan 2027; NOT merged)
+Linux acceptance of 78dc15b (evidence f9f10_evidence.tgz, sha d4f419aa...): include localization functionally PASS;
+formal acceptance open (G2 empty, ambiguity not tested as written, recheck summary only paraphrased by the LLM).
+1. G2: full suite on the exact code commit, complete output kept, zero unexpected failures.
+2. Reference resolution by turn (deterministic, application side): Champion remembers which model files each user
+   message named. A reference ("that file", "this deck", "the model", ...) in a message that names no model is
+   CLEAR when the most recent message that named models named exactly one (that one is used, even if other models
+   were named in earlier turns); it is AMBIGUOUS when that message named several distinct models, or when the
+   message itself names several models and refers to "that file". For an ambiguous reference Champion answers
+   itself (no model call, no specialist, no tool, so no change and no approval prompt), lists the candidates and
+   asks which one; audit row model_context decision "ask". Symbolic-link names count as their real file.
+3. Include-validation summary: localize_includes writes a trusted result notice (remember_result_notices,
+   "Champion's mandatory result notices" block appended by the application after the last LLM) with: include
+   references checked, resolved, missing, unauthorized, other problems, and overall status (PASSED / FAILED /
+   NOT CHANGED). Given for a dry run, a refusal (missing/unauthorized targets), a declined approval and an
+   applied change (counts from the recheck of the include tree after the change). Execution, authorization,
+   audit and undo of localize_includes unchanged. Regression tests for each case.
+4. Focused Linux retest (G2 + reference turns + summary lines); autonomy off; no merge into main before it passes.
+
+### T1.5a-MC-W F9/F10 R5: memory history compaction stored shortened tool outputs again (user approval 1 Jan 2027; NOT merged)
+Linux acceptance S1 (e0300f9, memory.enabled: true), R5: the 7th message ("Edit that file and remove the path.",
+answered y) failed before any model with Bedrock "The number of toolResult blocks at messages.10.content exceeds
+the number of toolUse blocks of previous turn" (again on retyping). Reproduced in the sandbox; independent of the
+F9/F10 follow-up (also without the ambiguity turn); the cause is in M6 (CR-2, 30da7bc, on main).
+Cause: with memory on, `make_session_callback` (RunConfig.session_input_callback) returns `select_history(...)`,
+which shortens tool outputs (> 2,000 chars) of turns older than the last 2 into NEW dict copies. Agents SDK
+`prepare_input_with_session` (checked in 0.24.0, the lower bound of the pin, and 0.30.0): the callback gets
+`copy.deepcopy` of the stored history and of the new input; the returned list is what the model gets; an item is
+treated as history when it is one of the history objects (identity) or equal in content to one, and EVERY other
+returned item is appended to the session as new input. The shortened copy is neither, so it was stored once more
+(a function_call_output without its function_call, placed before the next user message); Bedrock refuses the next
+request that carries it. Direct routes and Champion's own answers do not call Runner, so the first orchestrator
+run after a large tool output became "older" (turn 6) stored it and turn 7 failed.
+Fix (smallest): the callback puts the shortened text into the history object the SDK passed to it (its private
+deep copy, never the stored session) and returns that object, so the SDK recognises it as history (by identity and
+content) and stores nothing extra. `select_history` itself still never changes its input (L2 summaries of dropped
+turns still get the full texts). Unchanged: selection rule (8 turns, 16,000 tokens, 2,000 chars, last 2 turns
+whole), call ids, order, user words, audit rows, evidence files, memory off path (keep_last_turns).
+Tests (`tests/pydyna/test_mcw_r5_memory_history_pairs.py`): the exact R5 message sequence with memory on and off
+(ask, lists, n, y; every orchestrator request checked with the Bedrock Converse pairing rule via `to_converse`;
+stored session: each call/output once, output after its call, one user item per message; y applies the change);
+consecutive turns with two specialist calls per answer and large results (memory on/off); the callback returns the
+SDK's objects with ids/order/user words unchanged and only older outputs shortened; select_history input unchanged.
+Red before the fix, green after; full suite. Then a focused Linux retest of S1 (R5) and R6, R7; autonomy off.
+
+Status (1 Jan 2027, sandbox): built. New tests 7 in tests/pydyna/test_mcw_r5_memory_history_pairs.py: before the
+fix 3 failed (R5 sequence memory on: "orphan or repeated output tooluse_o1", the Linux defect; two specialist calls
+per turn memory on; callback identity), 4 passed (memory off cases and the L2/select_history guards); after the fix
+7 passed. Full suite: 1573 passed, 7 skipped (e0300f9 baseline 1566 + 7), no failures. Code change only
+champion/memory/working.py (Selection.shortened, history_objects). Linux retest guide: section "Retest after the
+memory history fix" in docs/acceptance/mcw-f9-f10-followup-linux.md (S1 again with Memory on, then R6, R7;
+evidence_r3, f9f10_r3.tgz). Not merged into main.
+
+Final results (1 Jan 2027, sandbox, before commit 2): fix a8b0139 unchanged; one more test (8 in total):
+the R5 conversation with Memory on and off gives an identical stored conversation after every message, identical
+audit tool-event decisions and answer routes; tool events, answer records and session items are only appended
+(earlier ones never rewritten); one change (the y), /undo restores the deck byte-identically; the remote include
+files are unchanged. Before the fix (e0300f9 working.py): 4 failed (all Memory-on: R5 orphan output tooluse_o1,
+two-specialist turns, callback identity, stored conversation differs from Memory off), 4 passed. After: 8 passed.
+SDK compatibility: the callback handling in prepare_input_with_session (deepcopy, identity/content match, append
+the rest) is textually identical in 0.24.0, 0.25.0, 0.26.2, 0.27.0, 0.28.0, 0.29.0, 0.30.0; full suite on 0.24.0:
+1574 passed, 7 skipped; on 0.30.0: 1574 passed, 7 skipped; 0 failed/errors on both. Evidence kept in
+docs/acceptance/evidence/mcw-r5-memory-fix/ (before_fix_r5_tests_e0300f9.txt, after_fix_r5_tests.txt,
+full_suite_summary.txt). Linux procedure: "Retest after the memory history fix" M0-M5 in
+docs/acceptance/mcw-f9-f10-followup-linux.md (ambiguous, clear, n, y, summary, undo byte check, production hashes).
+Not merged into main.
+
+### T1.5a-MC-W F9/F10 R6: model_edit bypassed a localize_includes refusal (user approval 1 Jan 2027; NOT merged)
+
+Linux evidence f9f10_r3 (SHA-256 41f1e776...15ac9), S2 / answer #30: phase4_gissmo.key.asc was moved away;
+localize_includes refused twice ("1 include target(s) ... are not usable local files"; audit 132, 134 deny); the
+Model agent (second nested call from PyDyna in the same pydyna_agent call) read the *INCLUDE lines with
+model_preview and made the same six edits with model_edit, including the missing target; an approval prompt
+appeared and only the user's n stopped it (audit 138). Cause: (a) the missing/unauthorized-target refusal was only
+audited, not recorded in context.blocked_edits; (b) model_edit never consulted context.blocked_edits
+(specialist_gate works only at the orchestrator's top-level specialist calls).
+
+Architecture principle (user, 1 Jan 2027): Core = security, authorization, sandbox, audit, undo, execution and
+generic safety enforcement; Skills = procedures and selection logic; Knowledge = keyword/API info, standards,
+checklists, program and include-specific requirements; Memory = results, decisions, lessons, skill history;
+Script/Tool library = deterministic tested parsers and executors. No LS-DYNA parsing in Core for this fix.
+
+Approved minimal fix:
+* champion/policy/blocked_edits.py (Core): new refusal kind PRECONDITION ("a safety check of the change refused
+  it"); write_gate(context, path) refuses a change of a file (same resolved path) for which a precondition refusal
+  was recorded earlier in the same user turn; audited (tool blocked_edit_recovery, decision block, reason names the
+  earlier refusal); recovery-answer wording for the new kind.
+* champion/specialists/pydyna/model_edit.py: write_gate before every non-dry-run change (the one model write path;
+  apply_check_correction calls it, so it is covered); dry runs and other files unaffected; no approval prompt.
+* champion/specialists/pydyna/include_paths.py: the missing/unauthorized-target refusal is recorded as PRECONDITION
+  (existing blocked() helper); the method itself unchanged.
+* The block ends with the user turn (context.blocked_edits is reset per user message, unchanged).
+Not changed: approval, sandbox, audit rows already written, Memory, undo, POLICY/MISSING_CONTEXT behaviour
+(P1 refusal then model_edit in the same turn still works), the retry behaviour after a declined approval (tracked
+separately as FU-R6-decline: a user's n is not a precondition failure), orchestrator and agent hierarchy.
+Tests: exact R6 replay (refusal, then model_edit with the same six edits: BLOCKED, no approval asked, deck bytes
+unchanged, audit row), dry run allowed, unrelated file editable, next user turn not blocked, authorized model_edit
+and apply_check_correction workflows unchanged, apply_check_correction gated after a precondition refusal. Red
+before, green after; full suite; focused Linux R6 retest. After R6 acceptance: minimal Skills implementation plan
+from "S1 final plan" starting with lsdyna.localize_includes, stamping.include_stamped_part,
+lsdyna.solver_error_diagnosis (review before any refactoring).
+
+Status (1 Jan 2027, sandbox): built. Code: champion/policy/blocked_edits.py (PRECONDITION, write_gate, recovery
+wording), champion/specialists/pydyna/model_edit.py (write_gate before every non-dry-run change; blocked() takes an
+optional kind), champion/specialists/pydyna/include_paths.py (missing/unauthorized-target refusal recorded as
+PRECONDITION). New tests 6 in tests/pydyna/test_mcw_r6_precondition_gate.py: before the fix 3 failed (the exact R6
+turn: approval prompt after the refusal; the refusal not recorded; apply_check_correction not gated), 3 passed
+(dry run, unrelated file, P1 then model_edit); after the fix 6 passed. Full suite: 1580 passed, 7 skipped
+(6c99975 + 6), 0 failed (openai-agents 0.30.0). Evidence docs/acceptance/evidence/mcw-r6-precondition-gate/.
+Linux procedure: "R6 retest after the precondition gate" N0-N5 in docs/acceptance/mcw-f9-f10-followup-linux.md
+(evidence_r4, f9f10_r4.tgz). Declined-approval retry unchanged (FU-R6-decline, separate). Not merged into main.
+
+Linux acceptance (1 Jan 2027, f9f10_r4.tgz SHA-256 ef12929111592c045d4fa9838498d48bb31bf5595fc3b37b4c0b7ac1589b375c,
+c9930d1, SDK 0.27.0, Memory on, autonomous off): N1 1582 passed, 5 skipped; R6 tests 6 passed. N3 (missing
+phase4_gissmo.key.asc): 0 approval prompts, localize_includes deny x2 (audit 155, 159), no file_edit allow, FAILED
+5/1 block, deck unchanged ec5547ea. This time the Model agent did not try model_edit (PyDyna tried the Code
+sub-agent, whose model read was refused), so the write_gate path itself was exercised by the 6 tests on Linux, not
+by the live model. N4: one prompt, y, PASSED change #1, list OK, /undo BYTE-IDENTICAL, 0 Bedrock errors. N5:
+PRODUCTION-UNCHANGED, final deck ec5547ea. Result: R6 PASS; F9/F10 acceptance complete. Limitations: changes.undone_by
+holds the session change number, not the table id (pre-existing); the LLM's route choice varies between runs.
+Merge into main only after the user's approval.

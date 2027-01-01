@@ -91,6 +91,7 @@ def test_pydyna_group_has_five_sub_agents_and_every_tool_a_policy_entry():  # T1
                                             "file_edit", "file_write", "code_check", "run_model_script", "check_runs",
                                             "file_hash", "model_edit",  # T1.5a-MC5
                                             "check_result", "apply_check_correction",  # T1.5a-MC-W P6
+                                            "localize_includes",  # T1.5a-MC-W F9/F10
                                             "library_search", "library_use",  # T1.5a-F
                                             "model_test_deck"]  # T1.5a-B
     assert PYDYNA.members[0].tool_names == ["keyword_fields", "lookup_keyword", "search_keyword", "validate_keyword_params",
@@ -111,7 +112,9 @@ def test_pydyna_group_has_five_sub_agents_and_every_tool_a_policy_entry():  # T1
                                                               "model_edit", "file_hash",  # T1.5a-MC5
                                                               "library_search", "library_use",  # T1.5a-F
                                                               "model_test_deck",  # T1.5a-B
-                                                              "check_result", "apply_check_correction"}  # P6
+                                                              "check_result", "apply_check_correction",  # P6
+                                                              "localize_includes"}  # F9/F10
+    assert rule_for("localize_includes").right == rule_for("model_edit").right  # F9/F10: same right as model_edit
     assert rule_for("check_result").right == "read" and rule_for("apply_check_correction").right == "edit"
     assert rule_for("apply_check_correction").right == rule_for("model_edit").right
     assert rule_for("model_files").right == "read" and rule_for("run_model_script").right == "edit"

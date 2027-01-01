@@ -39,18 +39,24 @@ def test_unrelated_messages_are_not_routed_to_pydyna(text):
     assert route_choice(text, ROUTES, NAMES) != PYDYNA
 
 
-def test_a_follow_up_gets_the_model_file_named_earlier():
-    ctx = ChampionContext.__new__(ChampionContext)
-    ctx.recent_model_files = []
-    assert model_note(ctx, "Which materials are in /data/a/main.key?") == ""
+def test_a_follow_up_gets_the_model_file_named_earlier(tmp_path):
+    from test_m3_scripts import context, make  # F9: only existing, readable files are registered
+
+    config, work = make(tmp_path)
+    ctx = context(config)
+    for name in ("a/main.key", "b.k", *(f"m/{i}.k" for i in range(5))):
+        (work / name).parent.mkdir(parents=True, exist_ok=True)
+        (work / name).write_text("*KEYWORD\n*END\n")
+    main = str(work / "a" / "main.key")
+    assert model_note(ctx, f"Which materials are in {main}?") == ""
     note = model_note(ctx, "can you extract how many nodes are there")
-    assert "Champion note, not typed by the user" in note and "/data/a/main.key" in note
+    assert "Champion note, not typed by the user" in note and main in note
     assert route_choice("can you extract how many nodes are there" + note, ROUTES, NAMES) == PYDYNA
     assert model_note(ctx, "what time is it") == ""                         # no content word: no note
-    model_note(ctx, "parts in /data/b.k")
-    assert "/data/b.k" in model_note(ctx, "and the materials?")            # the newest file
+    model_note(ctx, f"parts in {work / 'b.k'}")
+    assert str(work / "b.k") in model_note(ctx, "and the materials?")      # the newest file
     for i in range(5):
-        model_note(ctx, f"nodes in /m/{i}.k")
+        model_note(ctx, f"nodes in {work / 'm' / f'{i}.k'}")
     assert len(ctx.recent_model_files) == 3
 
 

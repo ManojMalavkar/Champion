@@ -137,8 +137,12 @@ def target(context: Any, path: str) -> Path:
 
 def path_problem(file: Path) -> str | None:
     """Why the Code sub-agent may not write this file, or None."""
+    if file.suffix.lower() in (".k", ".key", ".dyn", ".inc"):  # F10: say what is refused and the authorized way
+        return (f"{file.name} is an LS-DYNA model file; PyDyna's file_create / file_edit / file_write write only .py "
+                "scripts and never change model files - model changes go through PyDyna/Model model_edit (exact "
+                "diff, the user's approval, correction record, /undo)")
     if file.suffix != ".py":
-        return f"{file.name}: the PyDyna Code agent writes only .py scripts"
+        return f"{file.name}: PyDyna's file_create / file_edit / file_write write only .py scripts"
     if not NAME.match(file.name):
         return f"{file.name}: a script name has letters, digits, _ or - only and ends in .py"
     if file.stem.lower() in SHADOWING:
@@ -204,6 +208,12 @@ def write_tool(tool: Any, checks: tuple = ()) -> Any:
         file = target(context, path)
         problem = path_problem(file)
         if problem:
+            if "is an LS-DYNA model file" in problem:  # F10: a policy refusal of this route
+                from champion.policy.blocked_edits import POLICY, record
+
+                agent = getattr(getattr(ctx, "agent", None), "name", "") or "PyDyna"
+                record(context, POLICY, f"PyDyna ({agent})" if agent != "PyDyna" else agent, tool.name, str(file),
+                       problem)
             return _deny(context, tool.name, path, problem)
         state = attempts(context).get(str(file))
         if state is not None and state.stopped:

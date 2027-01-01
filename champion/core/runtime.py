@@ -196,30 +196,78 @@ def check_agent_model_names(config: Config) -> None:
 # CR-23.7 (T1.5a; Linux 8 Dec 2026: "how many nodes are there" after a question about a .key file went to the
 # Linux agent, which invented a "NODO" method): model files named by the user are remembered; a follow-up about
 # model content that names no file gets a Champion note with the last one, for routing and for the specialist.
-MODEL_FILE = re.compile(r"(?:~|/)[\w.+\-/]*\.(?:k|key|dyn|inc)(?![\w.])", re.IGNORECASE)
+# F9: MODEL_FILE ("/" or "~" names only) was replaced by champion.policy.model_paths (absolute, relative, bare)
 MODEL_CONTENT = re.compile(r"\b(?:nodes?|elements?|parts?|materials?|mats?|sections?|contacts?|includes?|"
                            r"include[- ]files?|keywords?|cards?|sets?|curves?|properties|model|deck|hierarchy)\b",
                            re.IGNORECASE)
 RECENT_MODEL_FILES = 3
 
 
+# T1.5a-MC-W F9 (Linux run #84: "edit that file and remove path ..." after a bare file name): "that file" and
+# similar words refer to the last named model; with several named models and an edit request Champion asks.
+REFERS = re.compile(r"(?i)\b(?:that|this|the same|same|the)\s+(?:file|deck|model|key\s*file)\b")
+EDIT_WORDS = re.compile(r"(?i)\b(?:edit|change|modify|replace|remove|delete|update|rewrite|fix|correct|strip)\b")
+
+
 def model_note(context, text: str) -> str:
-    """CR-23.7: remember model files in ``text``; return the follow-up note ('' when none applies)."""
-    named = MODEL_FILE.findall(text or "")
+    """CR-23.7 / F9: register the model files named in ``text`` (resolved, canonical); return the note ('' if none)."""
     recent = getattr(context, "recent_model_files", None)
     if recent is None:
         return ""
-    if named:
-        for path in named:
-            if path in recent:
-                recent.remove(path)
-            recent.append(path)
-        del recent[:-RECENT_MODEL_FILES]
+    from champion.policy.model_paths import describe, register
+
+    context.ambiguous_models = []
+    results = register(context, text or "")
+    del recent[:-RECENT_MODEL_FILES]
+    refers = bool(REFERS.search(text or ""))
+    named = list(dict.fromkeys(item.path for item in results if item.path))  # real paths: a link = its file
+    mentions = getattr(context, "model_mentions", None)
+    if named and mentions is not None:
+        mentions.append(named)
+        del mentions[:-RECENT_MODEL_FILES]
+    if refers and len(named) > 1:  # "compare A and B, then edit that file"
+        return ambiguous(context, named)
+    if results:
+        lines = describe(results)
+        return ("\n\n[Champion note, not typed by the user: " + "; ".join(lines) + "]") if lines else ""
+    if refers and mentions:  # F9 follow-up: the most recent message that named models decides
+        if len(mentions[-1]) > 1:
+            return ambiguous(context, mentions[-1])
+        last = mentions[-1][0]
+    elif recent and MODEL_CONTENT.search(text or ""):
+        last = recent[-1]
+    else:
         return ""
-    if recent and MODEL_CONTENT.search(text or ""):
-        return ("\n\n[Champion note, not typed by the user: the model file named earlier in this conversation is "
-                f"{recent[-1]}]")
+    original = (getattr(context, "model_references", None) or {}).get(last)
+    named_as = f" (the user wrote \"{original}\")" if original and original != last else ""
+    return ("\n\n[Champion note, not typed by the user: the model file named earlier in this conversation is "
+            f"{last}{named_as}]")
+
+
+AMBIGUOUS_ANSWER = ("Which model file do you mean? Your message refers to one file, but your last message that named "
+                    "model files named {count} of them:\n{names}\nChampion did not pass the request on: no "
+                    "specialist, tool or model was used and nothing was changed. Please repeat the request with the "
+                    "file name.")
+
+
+def ambiguous(context, candidates: list[str]) -> str:
+    """F9 follow-up: an ambiguous reference - Champion asks itself (see ChampionRuntime.ask); no note."""
+    context.ambiguous_models = list(candidates)
+    audit = getattr(context, "audit", None)
+    if audit is not None:
+        audit.record(tool="model_context", arguments={"request": (getattr(context, "user_request", "") or "")[:2000],
+                                                      "candidates": list(candidates)},
+                     access_level=context.level.name, decision="ask",
+                     reason=f"F9: ambiguous reference - {len(candidates)} candidate model files; Champion asks",
+                     agent="Champion")
     return ""
+
+
+def ambiguous_answer(context) -> str:
+    known = getattr(context, "model_references", None) or {}
+    names = "\n".join(f"  {n}. {path}" + (f" (you wrote \"{known[path]}\")" if known.get(path, path) != path else "")
+                      for n, path in enumerate(context.ambiguous_models, 1))
+    return AMBIGUOUS_ANSWER.format(count=len(context.ambiguous_models), names=names)
 
 
 class ChampionRuntime:
@@ -433,9 +481,11 @@ class ChampionRuntime:
         self.context.relay = {}
         self.context.turn_results = []  # CR-13
         self.context.specialist_failures = []  # CR-22
+        self.context.blocked_edits = []  # F10
         changes_before = self.audit.change_count() if self.audit is not None else 0
         note = model_note(self.context, text)  # CR-23.7
-        text = self.pending_notes() + text + note
+        typed = self.pending_notes() + text  # P6.2/F9: a refused request is kept without Champion's note
+        text = typed + note
         recorder = ToolEventRecorder(on_tool_event)
         self.context.recorder = recorder  # specialists' nested tool calls report here
         self.context.declined = set()  # a "no" holds for the rest of this turn
@@ -447,13 +497,16 @@ class ChampionRuntime:
         try:
             route_text = routing_request(self.context)  # CR-24.10: original task on confirmation
             refused = self.model_bypass(route_text)  # T1.5a-MC-W P6.2: before any specialist or model
+            if refused is None and getattr(self.context, "ambiguous_models", None):
+                refused = ambiguous_answer(self.context)  # F9 follow-up: ask, no model, no tool, no approval
             if refused is not None:
                 refused = enforce_result_notices(self.context, refused)
-                await self.session.add_items([{"role": "user", "content": text},
+                await self.session.add_items([{"role": "user", "content": typed},
                                               {"role": "assistant", "content": refused}])
                 status = "done"
                 return record_answer(self.context, TurnResult(text=refused, tool_events=recorder.events,
-                                                              usage=TurnUsage(), verbatim=True), "blocked")
+                                                              usage=TurnUsage(), verbatim=True),
+                                     "ask" if getattr(self.context, "ambiguous_models", None) else "blocked")
             direct = await self.direct_answer(route_text, recorder)  # CR-15: no model
             if direct is not None:
                 direct = enforce_result_notices(self.context, direct)
@@ -512,6 +565,9 @@ class ChampionRuntime:
 
             text = f"{text.rstrip()}\n\n{NO_TOOL_NOTE}"
         text = enforce_result_notices(self.context, text)
+        from champion.policy.blocked_edits import final_answer
+
+        text = final_answer(self.context, text)  # F10: no shell bypass of model_edit after a refused model edit
         return record_answer(self.context, TurnResult(text=text, tool_events=recorder.events, usage=usage,
                                                       verbatim=verbatim), "orchestrator")
 

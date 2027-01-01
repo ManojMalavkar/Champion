@@ -1,0 +1,12 @@
+F.F.F..F                                                                 [100%]
+=================================== FAILURES ===================================
+/tmp/rp/tests/pydyna/test_mcw_r5_memory_history_pairs.py:138: AssertionError: ('Edit that file and remove the path.', ['orphan or repeated output tooluse_o1'])
+/tmp/rp/tests/pydyna/test_mcw_r5_memory_history_pairs.py:177: AssertionError: assert ['orphan or r...luse_2b', ...] == []
+/tmp/rp/tests/pydyna/test_mcw_r5_memory_history_pairs.py:200: assert False
+/tmp/rp/tests/pydyna/test_mcw_r5_memory_history_pairs.py:249: AssertionError: assert [{'content': ...istant'}, ...] == [{'content': ...istant'}, ...]
+=========================== short test summary info ============================
+FAILED tests/pydyna/test_mcw_r5_memory_history_pairs.py::test_the_r5_conversation_sends_paired_tool_results_and_stores_nothing_twice[True] - AssertionError: ('Edit that file and remove the path.', ['orphan or repeate...
+FAILED tests/pydyna/test_mcw_r5_memory_history_pairs.py::test_consecutive_turns_with_several_large_tool_calls_keep_pairs_and_the_user_words[True] - AssertionError: assert ['orphan or r...luse_2b', ...] == []
+FAILED tests/pydyna/test_mcw_r5_memory_history_pairs.py::test_the_callback_returns_the_history_objects_it_got_with_only_older_outputs_shortened - assert False
+FAILED tests/pydyna/test_mcw_r5_memory_history_pairs.py::test_compaction_changes_no_stored_conversation_and_no_audit_record - AssertionError: assert [{'content': ...istant'}, ...] == [{'content': ...is...
+4 failed, 4 passed in 2.17s

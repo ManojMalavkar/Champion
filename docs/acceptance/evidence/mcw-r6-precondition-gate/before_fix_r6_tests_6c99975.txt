@@ -1,0 +1,4 @@
+FAILED tests/pydyna/test_mcw_r6_precondition_gate.py::test_r6_model_edit_cannot_bypass_the_missing_target_refusal - AssertionError: assert ([])
+FAILED tests/pydyna/test_mcw_r6_precondition_gate.py::test_r6_apply_check_correction_is_gated_through_model_edit - AssertionError: Correction from check run #1 (Champion took it from the rec...
+FAILED tests/pydyna/test_mcw_r6_precondition_gate.py::test_r6_exact_turn_no_prompt_no_change_then_the_next_turn_is_not_blocked - AssertionError: assert [ApprovalRequ...ll of them)')] == []
+3 failed, 3 passed in 1.94s
