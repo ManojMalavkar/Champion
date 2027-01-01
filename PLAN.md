@@ -3422,3 +3422,6 @@ cases: .key.asc names ignored, an unrelated sed answer untouched). Adjusted exis
 files): CR-23.7 follow-up test uses real files; P6.2 normal-correction test creates the deck; P6.2 refusals keep the
 typed message without Champion's note in the session; the PyDyna tool lists include localize_includes. Full suite:
 1551 passed, 7 skipped (baseline 1531 + 20). Next: Linux acceptance (docs/acceptance/mcw-f9-f10-linux.md).
+Linux guide expanded (docs only, code stays 78dc15b): gates G1-G5 (code, suite, config with autonomy off, disposable
+copy, six local include files), sessions A/B/C with exact requests, byte check (independent difflib script, checked
+against localize_includes output LF+CRLF), undo, evidence package. No merge into main before the Linux test passes.
