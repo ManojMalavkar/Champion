@@ -65,3 +65,41 @@ PASS: no approval prompt; block shows "resolved: 5", "missing: 1", "unauthorized
       | tee $EV/R7_answers.txt
     cd $F9 && tar czf f9f10_r2.tgz -C $F9 evidence_r2 && sha256sum f9f10_r2.tgz > f9f10_r2.tgz.sha256
 Upload both files to /Users/t0018k6@inetpsa.com/f9f10_evidence/.
+
+## Retest after the memory history fix (R5 failed on 1 Jan 2027 at e0300f9)
+Cause and fix: PLAN.md "T1.5a-MC-W F9/F10 R5". Run everything below again; new evidence folder, the S1 sequence
+exactly as in the failed run (Memory on). Autonomous execution stays off.
+
+    cd $MC_WT && git fetch origin && git checkout work/model-check && git pull --ff-only
+    git log -1 --format='%H %s' | tee $F9/r3_head.txt
+    grep -c "def history_objects" champion/memory/working.py            # 1 = the fix is present
+    export EV=$F9/evidence_r3; mkdir -p $EV; mv $F9/r3_head.txt $EV/R0_head.txt
+    pip show openai-agents | grep -i '^version' | tee $EV/R0_sdk.txt
+    grep -nE "^memory:|^  enabled:|autonom" $CFG | tee $EV/R0_config.txt  # memory enabled: true; autonomy off
+    python -m pytest -q tests 2>&1 | tee $EV/R1_pytest_full.txt; echo "exit=${PIPESTATUS[0]}" | tee -a $EV/R1_pytest_full.txt
+    python -m pytest -q tests/pydyna/test_mcw_r5_memory_history_pairs.py 2>&1 | tee $EV/R1_r5_tests.txt   # 7 passed
+    rm -rf $WORK && cp -a $PROD_DIR $WORK && cp $F9/OTHER_DECK.k $WORK/ 2>/dev/null || true   # as R2/G4
+    sha256sum $WORK/PHASE4_V2_MASTER_MATERIAL_FILE_V2.key | tee $EV/R2_deck_before.txt          # ec5547ea...
+    date -u +%Y-%m-%dT%H:%M:%S | tee $EV/start_utc.txt
+
+PASS for R1: exit=0 and 0 failed (Linux R1 at e0300f9 was 1568 passed, 5 skipped; expect 7 more passed).
+(OTHER_DECK.k: use the same file as in the failed S1 run; if it was created differently, create it the same way.)
+
+Start one session `champf 2>&1 | tee $EV/S1_chat.txt` and type, in this order:
+1. `compare PHASE4_V2_MASTER_MATERIAL_FILE_V2.key and OTHER_DECK.k`
+2. `Edit that file and remove the path.`             -> "Which model file do you mean?", no prompt (R3)
+3. `list the include files of OTHER_DECK.k`
+4. `list the include files of OTHER_DECK.k`
+5. `list the include files of PHASE4_V2_MASTER_MATERIAL_FILE_V2.key`
+6. `Edit that file and remove the path.`             -> six-name diff, answer `n`; block NOT CHANGED, 6/6/0/0/0 (R4)
+7. `Edit that file and remove the path.`             -> answer `y` (R5, the step that failed)
+PASS for 7: no "BedrockError"/"toolResult" error; approval diff with the same six names; Champion's block shows
+"include references checked: 6 (include tree read again after the change)", resolved 6, missing 0, unauthorized 0,
+other 0, "overall status: PASSED - change #<n> applied; /undo takes it back".
+8. `list the include files of PHASE4_V2_MASTER_MATERIAL_FILE_V2.key`   -> answered, no error (history after y)
+9. `/undo <n>` then `/exit`.
+    sha256sum $WORK/PHASE4_V2_MASTER_MATERIAL_FILE_V2.key | tee $EV/R5_deck_after_undo.txt    # ec5547ea... again
+
+Then R6 (missing target) and R7 (close) exactly as above, with EV=$F9/evidence_r3, and in R7 pack
+`tar czf f9f10_r3.tgz -C $F9 evidence_r3 && sha256sum f9f10_r3.tgz > f9f10_r3.tgz.sha256`. Upload both to
+/Users/t0018k6@inetpsa.com/f9f10_evidence/. If any step fails, stop and send S1_chat.txt with the audit rows.

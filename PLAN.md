@@ -3444,3 +3444,37 @@ formal acceptance open (G2 empty, ambiguity not tested as written, recheck summa
    applied change (counts from the recheck of the include tree after the change). Execution, authorization,
    audit and undo of localize_includes unchanged. Regression tests for each case.
 4. Focused Linux retest (G2 + reference turns + summary lines); autonomy off; no merge into main before it passes.
+
+### T1.5a-MC-W F9/F10 R5: memory history compaction stored shortened tool outputs again (user approval 1 Jan 2027; NOT merged)
+Linux acceptance S1 (e0300f9, memory.enabled: true), R5: the 7th message ("Edit that file and remove the path.",
+answered y) failed before any model with Bedrock "The number of toolResult blocks at messages.10.content exceeds
+the number of toolUse blocks of previous turn" (again on retyping). Reproduced in the sandbox; independent of the
+F9/F10 follow-up (also without the ambiguity turn); the cause is in M6 (CR-2, 30da7bc, on main).
+Cause: with memory on, `make_session_callback` (RunConfig.session_input_callback) returns `select_history(...)`,
+which shortens tool outputs (> 2,000 chars) of turns older than the last 2 into NEW dict copies. Agents SDK
+`prepare_input_with_session` (checked in 0.24.0, the lower bound of the pin, and 0.30.0): the callback gets
+`copy.deepcopy` of the stored history and of the new input; the returned list is what the model gets; an item is
+treated as history when it is one of the history objects (identity) or equal in content to one, and EVERY other
+returned item is appended to the session as new input. The shortened copy is neither, so it was stored once more
+(a function_call_output without its function_call, placed before the next user message); Bedrock refuses the next
+request that carries it. Direct routes and Champion's own answers do not call Runner, so the first orchestrator
+run after a large tool output became "older" (turn 6) stored it and turn 7 failed.
+Fix (smallest): the callback puts the shortened text into the history object the SDK passed to it (its private
+deep copy, never the stored session) and returns that object, so the SDK recognises it as history (by identity and
+content) and stores nothing extra. `select_history` itself still never changes its input (L2 summaries of dropped
+turns still get the full texts). Unchanged: selection rule (8 turns, 16,000 tokens, 2,000 chars, last 2 turns
+whole), call ids, order, user words, audit rows, evidence files, memory off path (keep_last_turns).
+Tests (`tests/pydyna/test_mcw_r5_memory_history_pairs.py`): the exact R5 message sequence with memory on and off
+(ask, lists, n, y; every orchestrator request checked with the Bedrock Converse pairing rule via `to_converse`;
+stored session: each call/output once, output after its call, one user item per message; y applies the change);
+consecutive turns with two specialist calls per answer and large results (memory on/off); the callback returns the
+SDK's objects with ids/order/user words unchanged and only older outputs shortened; select_history input unchanged.
+Red before the fix, green after; full suite. Then a focused Linux retest of S1 (R5) and R6, R7; autonomy off.
+
+Status (1 Jan 2027, sandbox): built. New tests 7 in tests/pydyna/test_mcw_r5_memory_history_pairs.py: before the
+fix 3 failed (R5 sequence memory on: "orphan or repeated output tooluse_o1", the Linux defect; two specialist calls
+per turn memory on; callback identity), 4 passed (memory off cases and the L2/select_history guards); after the fix
+7 passed. Full suite: 1573 passed, 7 skipped (e0300f9 baseline 1566 + 7), no failures. Code change only
+champion/memory/working.py (Selection.shortened, history_objects). Linux retest guide: section "Retest after the
+memory history fix" in docs/acceptance/mcw-f9-f10-followup-linux.md (S1 again with Memory on, then R6, R7;
+evidence_r3, f9f10_r3.tgz). Not merged into main.
