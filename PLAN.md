@@ -3547,3 +3547,33 @@ by the live model. N4: one prompt, y, PASSED change #1, list OK, /undo BYTE-IDEN
 PRODUCTION-UNCHANGED, final deck ec5547ea. Result: R6 PASS; F9/F10 acceptance complete. Limitations: changes.undone_by
 holds the session change number, not the table id (pre-existing); the LLM's route choice varies between runs.
 Merge into main only after the user's approval.
+
+### T1.5a-MC-W F9/F10 merged into main (user approval 1 Jan 2027)
+
+* Merge commit 1873f15 (1873f15d28dbf0e61b0a7846079c5d0ad37fb4a0; --no-ff, parents 36cebfb and a2f12b8; tree
+  identical to the tested a2f12b8, implementation not modified).
+* Pre-merge checks: a2f12b8 present, working tree clean, diff against 36cebfb reviewed (28 files +2515/-34; the
+  branch also carries the docs-only S1 commits 582083f and 583e1e4). The 5 Linux skips are the 5 tests of
+  tests/pydyna/test_pydyna_data.py (knowledge-base data files not present; not F9/F10 safety tests).
+* Linux (f9f10_r4, c9930d1, SDK 0.27.0): 1582 passed, 5 skipped.
+* Post-merge full suite (sandbox, 1873f15, openai-agents 0.30.0): 1580 passed, 7 skipped, exit 0 (the 2 extra
+  skips are the bwrap tests of tests/test_m3e_sandbox.py, which run on Linux).
+* Autonomous execution remains disabled.
+* Remaining limitations (open, non-blocking):
+  - FU-R6-decline: a retry by another route after the user's "n" is still stopped only by the next prompt.
+  - model_edit blocking after a precondition refusal (write_gate) is verified by tests, not by live triggering
+    (the live Linux R6 run did not try model_edit).
+  - Duplicate file_edit audit entries for one approved change (f9f10_r4 audit 165, 166) remain under
+    investigation.
+  - changes.undone_by identifier mismatch (session change number, not the changes table id) remains open.
+  - Possible duplicate include parser (include_paths.includes() vs model_files._scan) remains for later review.
+
+### S1 reduced first implementation (user approval of scope 1 Jan 2027; plan review pending; NOT started)
+
+Approved scope: S1.1 skill loader (skill.yaml + instructions.md; read-only list_skills and load_skill;
+`champion skills check`; PyDyna/Model specialist only) and the pilot skill lsdyna.localize_includes (reuses the
+existing F9/F10 tools; procedural instructions move into the skill; include parsing and editing behavior unchanged;
+existing instructions kept until the skill passes regression and live Linux acceptance). Deferred:
+stamping.include_stamped_part, lsdyna.solver_error_diagnosis, personal checklists S1b, any general Skills framework
+expansion. Branch work/s1-skills from the updated main. No implementation or merge before the user approves the
+S1.1 and pilot plan; no F9/F10 refactoring; autonomous execution unchanged.
