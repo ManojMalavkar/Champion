@@ -3537,3 +3537,13 @@ turn: approval prompt after the refusal; the refusal not recorded; apply_check_c
 (6c99975 + 6), 0 failed (openai-agents 0.30.0). Evidence docs/acceptance/evidence/mcw-r6-precondition-gate/.
 Linux procedure: "R6 retest after the precondition gate" N0-N5 in docs/acceptance/mcw-f9-f10-followup-linux.md
 (evidence_r4, f9f10_r4.tgz). Declined-approval retry unchanged (FU-R6-decline, separate). Not merged into main.
+
+Linux acceptance (1 Jan 2027, f9f10_r4.tgz SHA-256 ef12929111592c045d4fa9838498d48bb31bf5595fc3b37b4c0b7ac1589b375c,
+c9930d1, SDK 0.27.0, Memory on, autonomous off): N1 1582 passed, 5 skipped; R6 tests 6 passed. N3 (missing
+phase4_gissmo.key.asc): 0 approval prompts, localize_includes deny x2 (audit 155, 159), no file_edit allow, FAILED
+5/1 block, deck unchanged ec5547ea. This time the Model agent did not try model_edit (PyDyna tried the Code
+sub-agent, whose model read was refused), so the write_gate path itself was exercised by the 6 tests on Linux, not
+by the live model. N4: one prompt, y, PASSED change #1, list OK, /undo BYTE-IDENTICAL, 0 Bedrock errors. N5:
+PRODUCTION-UNCHANGED, final deck ec5547ea. Result: R6 PASS; F9/F10 acceptance complete. Limitations: changes.undone_by
+holds the session change number, not the table id (pre-existing); the LLM's route choice varies between runs.
+Merge into main only after the user's approval.
