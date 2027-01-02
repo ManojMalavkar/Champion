@@ -3600,3 +3600,39 @@ Approved plan (chat 1 Jan 2027) plus the user's additional requirements:
 * Not changed: include_paths.py, model_edit.py, blocked_edits.py, model_paths.py, orchestrator, autonomy, Memory,
   approval. F9/F10, R5, R6 tests unchanged. S1.1 and pilot in separate commits. No merge / push to main without
   approval. Deferred: stamped parts, solver logs, personal checklists, other skills.
+
+### S1.1 skill loader and pilot lsdyna.localize_includes merged into main (user approval 2 Jan 2027)
+
+* Merge: work/s1-skills 0b2c08d into main a2316731 with --no-ff -> eb6ce77 (eb6ce776049674f1782c4e0cfff4893f6bf62565),
+  pushed as a normal fast-forward push (a231673..eb6ce77, no force); merged tree = branch tree 8ba087e (16 files,
+  +922/-3; protected code diff 0: include_paths, model_edit, model_paths, policy incl. blocked_edits, agents, tools,
+  core, memory, chat). Branch work/s1-skills kept at 0b2c08d with its history (2d9bce0 PLAN, 5263e2d S1.1,
+  6b80723 pilot, 717fbbd / 0ffdceb / 0b2c08d acceptance docs).
+* Tests on merged main: sandbox 1607 passed / 7 skipped (5 tests/pydyna/test_pydyna_data.py KB data absent,
+  2 tests/test_m3e_sandbox.py bwrap); Skills + all test_mcw_* (F9/F10, R5, R6, P6/P6.1/P6.2, undo) 175 passed.
+  Linux (branch 0b2c08d): 1609 passed / 5 skipped (KB data).
+* Linux acceptance PASS, 2 Jan 2027, evidence s1_r2_20270102_102600_1125699.tgz
+  (SHA-256 ad19a57f6e4d85e643daa09e01677eccff1e08dd57f9a00b62ed2c246ea20cfb), disposable folders
+  $F9/work/s1_{present,missing}_20270102_102600_1125699:
+  S1 skills check 1 valid / 0 rejected, exit 0; S2 TRANSCRIPT + AUDIT PASS (load_skill row 211 before
+  file_edit rows 213/214; one approval; PASSED change #1), UNDO BYTE-IDENTICAL; S3 TRANSCRIPT + AUDIT PASS
+  (BLOCKED phase4_gissmo.key.asc not found, deny row 220, zero approvals, no change), DECK UNCHANGED;
+  S4 production 0 of 28 files changed, existing $F9/work deck unchanged. Run r_20270102_092559_905999 is not
+  acceptance evidence (absolute working folder; the edit of $F9/work/$DECK was undone by the user).
+* Unchanged: the old F9/F10 Model instruction paragraph (removal needs a separate approval); autonomous
+  execution disabled; M3, AM5, P6/P6.1/P6.2, Memory, PyDyna, sandbox, authorization, audit and undo.
+* Follow-ups (not started):
+  * FU-S1-1 the S3 answer suggested a `cp` command to fetch the missing include (advice only, nothing ran);
+    the skill text names only sed/awk/perl - widen it to "no shell commands".
+  * FU-S1-2 after BLOCKED "missing context" (deck not named) the Model agent retried localize_includes and
+    PyDyna sent the task to the Code agent (blocked by policy); relates to FU-R6-decline; the skill text does
+    not prevent it.
+  * FU-S1-3 PyDyna delegated "show the full contents" but the Model agent performed the localization
+    (approval still required; matches the user's request).
+  * FU-S1-4 duplicate file_edit audit rows (213/214) persist; load_skill-first is an instruction, not a gate.
+  * FU-S1-5 s3_manifest.json lists the source hashes of all 7 files with the omitted one in "omitted";
+    6 were copied - clarify the manifest field.
+* Remaining risks: load_skill-first not enforced by code (FU-S1-4); retries / re-routing after BLOCKED
+  (FU-S1-2, policy blocked it); Linux suite on merged main still to be run; older open items FU-R6-decline,
+  changes.undone_by mismatch, possible duplicate include parser.
+* No further Skills or checklist work until the merged main is verified on Linux.
