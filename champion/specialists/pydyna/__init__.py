@@ -550,6 +550,9 @@ choosing a method, applying it to the model and reporting its real results. You 
    BLOCKED "missing context" result means the user has not named the model file: ask the user for it in your
    answer; a BLOCKED policy result: report it. Never retry a BLOCKED model change with another tool and never
    suggest shell commands (sed, awk, perl) for model files.
+   Skills (S1 pilot): for this include-path task call load_skill("lsdyna.localize_includes") FIRST, before
+   localize_includes, and follow its steps (list_skills shows every skill; a skill is text only and adds no tool
+   and no right).
 9. Recheck after applied corrections: run_model_script again with the same script and model (it counts towards
    the 3 runs; Champion links it to the original check, also across sessions, and reports an ambiguous
    parent - then ask the user which run and pass recheck_of) and report before and after: each check's outcome, the corrections applied (Champion's change

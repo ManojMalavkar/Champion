@@ -93,7 +93,8 @@ def test_pydyna_group_has_five_sub_agents_and_every_tool_a_policy_entry():  # T1
                                             "check_result", "apply_check_correction",  # T1.5a-MC-W P6
                                             "localize_includes",  # T1.5a-MC-W F9/F10
                                             "library_search", "library_use",  # T1.5a-F
-                                            "model_test_deck"]  # T1.5a-B
+                                            "model_test_deck",  # T1.5a-B
+                                            "list_skills", "load_skill"]  # S1.1
     assert PYDYNA.members[0].tool_names == ["keyword_fields", "lookup_keyword", "search_keyword", "validate_keyword_params",
                                             "lookup_api"]
     assert PYDYNA.members[1].tool_names == ["pydyna_template", "lookup_api", "search_pydyna_api", "docs_hits", "lookup_keyword",
@@ -113,8 +114,10 @@ def test_pydyna_group_has_five_sub_agents_and_every_tool_a_policy_entry():  # T1
                                                               "library_search", "library_use",  # T1.5a-F
                                                               "model_test_deck",  # T1.5a-B
                                                               "check_result", "apply_check_correction",  # P6
-                                                              "localize_includes"}  # F9/F10
+                                                              "localize_includes",  # F9/F10
+                                                              "list_skills", "load_skill"}  # S1.1
     assert rule_for("localize_includes").right == rule_for("model_edit").right  # F9/F10: same right as model_edit
+    assert rule_for("list_skills").right == "read" and rule_for("load_skill").right == "read"  # S1.1: text only
     assert rule_for("check_result").right == "read" and rule_for("apply_check_correction").right == "edit"
     assert rule_for("apply_check_correction").right == rule_for("model_edit").right
     assert rule_for("model_files").right == "read" and rule_for("run_model_script").right == "edit"

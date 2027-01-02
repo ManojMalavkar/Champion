@@ -932,6 +932,7 @@ from champion.specialists.pydyna.model_edit import make_model_edit_tool  # noqa:
 from champion.specialists.pydyna.include_paths import make_localize_includes_tool  # noqa: E402
 from champion.specialists.pydyna.library import make_library_tools  # noqa: E402
 from champion.specialists.pydyna.test_models import make_test_deck_tool  # noqa: E402
+from champion.skills import make_skill_tools  # noqa: E402
 
 from champion.specialists.pydyna.check_links import make_check_runs_tool, with_recheck_of  # noqa: E402
 from champion.specialists.pydyna.check_apply import make_tools as make_check_tools  # noqa: E402
@@ -950,4 +951,5 @@ MODEL_TOOLS = (model_files, model_preview, lookup_keyword, keyword_fields, searc
                file_hash, MODEL_EDIT, *make_check_tools(MODEL_EDIT), make_localize_includes_tool(MODEL_EDIT),  # F9/F10
                 # T1.5a-MC-W P6: check_result, apply_check_correction
                *make_library_tools(),  # T1.5a-F: library_search (read), library_use (edit)
-               make_test_deck_tool())  # T1.5a-B: Champion's generated test decks for trial runs  # T1.5a-MC5: approved corrections of the user's model
+               make_test_deck_tool(),  # T1.5a-B: Champion's generated test decks for trial runs  # T1.5a-MC5: approved corrections of the user's model
+               *make_skill_tools("pydyna_model"))  # S1.1: list_skills, load_skill (read only; Model only)

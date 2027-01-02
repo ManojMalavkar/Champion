@@ -3577,3 +3577,26 @@ existing instructions kept until the skill passes regression and live Linux acce
 stamping.include_stamped_part, lsdyna.solver_error_diagnosis, personal checklists S1b, any general Skills framework
 expansion. Branch work/s1-skills from the updated main. No implementation or merge before the user approves the
 S1.1 and pilot plan; no F9/F10 refactoring; autonomous execution unchanged.
+
+### S1.1 skill loader and pilot lsdyna.localize_includes (user approval 1 Jan 2027; branch work/s1-skills; NOT merged)
+
+Approved plan (chat 1 Jan 2027) plus the user's additional requirements:
+* Files: champion/skills/__init__.py (loader, validation, read-only list_skills / load_skill, check);
+  champion/skills/builtin/lsdyna.localize_includes/{skill.yaml, instructions.md}; champion/specialists/pydyna/tools.py
+  (skill tools in MODEL_TOOLS only); champion/specialists/pydyna/__init__.py (one added Model instruction line);
+  champion/cli.py (`champion skills list|check`); pyproject.toml (package data); tests/test_s1_skills.py,
+  tests/pydyna/test_s1_localize_includes_skill.py; tests/pydyna/test_pydyna_tools.py (tool list).
+* Validation before a skill is exposed to any agent (every list/load call and `champion skills check`): schema
+  version 1 only; exact key set (unknown or missing keys, duplicate YAML keys, wrong types rejected); id pattern =
+  folder name; duplicate ids (also case-insensitive folder names) rejected; specialists only pydyna_model; every
+  named tool exists on that specialist (the skill tools themselves excluded); library_scripts must be empty in
+  schema 1; instructions.md present, UTF-8, size-bounded; instructions_sha256 in skill.yaml = SHA-256 of
+  instructions.md; no symlinks (root, folder, files); only skill.yaml and instructions.md in a folder; every path
+  inside the skills root (no traversal; load_skill accepts only a valid id).
+* Skills are procedural text only: the loader imports no code, registers no tool, grants no right, changes no access
+  level and writes nothing; list_skills / load_skill are "read" tools through run_guarded (audit row each).
+* Pilot: the existing F9/F10 Model instruction paragraph stays unchanged; Linux acceptance must show load_skill
+  called before localize_includes in the same turn (a successful edit without load_skill does not count).
+* Not changed: include_paths.py, model_edit.py, blocked_edits.py, model_paths.py, orchestrator, autonomy, Memory,
+  approval. F9/F10, R5, R6 tests unchanged. S1.1 and pilot in separate commits. No merge / push to main without
+  approval. Deferred: stamped parts, solver logs, personal checklists, other skills.
